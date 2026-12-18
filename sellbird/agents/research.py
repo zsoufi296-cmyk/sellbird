@@ -56,7 +56,7 @@ def _public_http_url(value) -> bool:
 
 
 def _text(value, limit: int = 1200) -> str:
-    return " ".join(str(value or "").split())[:limit]
+    return " ".join(str("" if value is None else value).split())[:limit]
 
 
 def _positive_confidence(value) -> float:
