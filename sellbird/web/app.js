@@ -7195,7 +7195,8 @@ async function selectAgencyAcquisitionCompany(companyId) {
       escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
       '<p class="muted">This company has not been evaluated yet.</p>') +
     '<h3>Sales CRM pipeline</h3>' +
-     '<p class="muted">Manual company stage tracking only. Changing a stage does not send a message or create a meeting.</p>' +
+     '<p class="muted">Manual company stage tracking, with an optional sync from recorded Sellbird contact replies and meetings. Sync never sends a message or creates a meeting.</p>' +
+     '<button class="btn btn-secondary" type="button" onclick="syncAgencySalesPipelineFromContacts()">Sync stage from Sellbird contacts</button>' +
      '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-sales-stage">Stage</label><select class="form-input" id="agency-sales-stage">' +
        pipeline.stages.map(stage => '<option value="' + escHtml(stage) + '"' +
          (pipelineItem.stage === stage ? ' selected' : '') + '>' + escHtml(stage.replace(/_/g, ' ')) + '</option>').join('') +
@@ -7490,6 +7491,20 @@ async function loadAgencyProspectDemoVersions(demoId) {
       escHtml(item.created_at || '') + '</p><button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
       jsq(demoId) + ',' + Number(item.version) + ')">Preview this version</button></div>').join('') :
       '<p class="muted">No saved versions.</p>');
+}
+
+
+async function syncAgencySalesPipelineFromContacts() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/pipeline/sync-from-contacts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not sync CRM stage.', 'error');
+    return;
+  }
+  showToast(result.synced ? 'CRM stage advanced to ' + (result.stage || '').replace(/_/g, ' ') : (result.note || 'No CRM change needed.'), 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
 }
 
 
