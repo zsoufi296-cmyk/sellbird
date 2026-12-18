@@ -6982,8 +6982,645 @@ async function loadAgencyAcquisitionSummary() {
     '<div class="stat-card"><span class="muted">New leads</span><b>' + Number(runs.added || 0) + '</b></div>' +
     '<div class="stat-card"><span class="muted">Updated leads</span><b>' + Number(runs.updated || 0) + '</b></div>' +
     '</div><div class="muted" style="margin-top:8px">Recorded costs (kept separate by currency): ' +
-    (costs || 'No costs recorded yet.') + '</div>';
+    (costs || 'No costs recorded yet.') + '</div>' +
+    '<button class="btn btn-secondary btn-sm" type="button" onclick="syncAgencyAcquisitionRunCosts()">Sync Sellbird run costs</button>';
 }
+
+async function syncAgencyAcquisitionRunCosts() {
+  const result = await api('/api/agency/discovery/costs/sync', {method:'POST'});
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not sync discovery costs.', 'error');
+    return;
+  }
+  showToast('Imported ' + Number(result.synced || 0) + ' run cost(s) · 
+  const list = document.getElementById('agency-acq-leads-list');
+  if (!list) return;
+  list.innerHTML = '<span class="skel"></span><span class="skel"></span>';
+  const params = new URLSearchParams();
+  const q = document.getElementById('agency-acq-filter-q')?.value.trim();
+  const industry = document.getElementById('agency-acq-filter-industry')?.value.trim();
+  const location = document.getElementById('agency-acq-filter-location')?.value.trim();
+  if (q) params.set('q', q);
+  if (industry) params.set('industry', industry);
+  if (location) params.set('location', location);
+  params.set('limit', '200');
+  const data = await api('/api/agency/leads?' + params.toString());
+  if (!data) { list.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  if (!items.length) {
+    list.innerHTML = emptyState(icon('companies'), 'No matching companies',
+      'Import company records above or change the filters.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Company</th><th>Industry</th><th>Location</th><th>Source</th><th>Review</th></tr></thead><tbody>' +
+    items.map(company => '<tr><td><b>' + escHtml(company.name) + '</b><div class="muted">' +
+      escHtml(company.domain || company.website || '') + '</div></td><td>' +
+      escHtml(company.industry || '—') + '</td><td>' + escHtml(company.location || '—') +
+      '</td><td>' + escHtml(company.source || '—') + '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="selectAgencyAcquisitionCompany(\'' +
+      escHtml(company.id) + '\')">Open evidence</button></td></tr>').join('') +
+    '</tbody></table></div><p class="muted">' + Number(data.total || items.length) + ' companies in this result.</p>';
+}
+
+function parseAgencyCsv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell.length === 0) quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\\n') i++;
+      row.push(cell); cell = '';
+      if (row.some(value => value.trim())) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  if (quoted) throw new Error('CSV contains an unclosed quoted field.');
+  row.push(cell);
+  if (row.some(value => value.trim())) rows.push(row);
+  if (rows.length < 2) throw new Error('CSV must include a header row and at least one company.');
+  const headers = rows.shift().map(value => value.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[ -]+/g, '_'));
+  const aliases = {
+    name: ['name', 'company', 'company_name', 'business_name'],
+    website: ['website', 'url', 'site', 'company_website'],
+    domain: ['domain', 'website_domain'],
+    industry: ['industry', 'sector', 'category'],
+    location: ['location', 'city', 'country', 'address'],
+    description: ['description', 'about'],
+    source_url: ['source_url', 'evidence_url', 'profile_url'],
+    phone: ['phone', 'telephone', 'phone_number']
+  };
+  const columns = Object.fromEntries(Object.entries(aliases).map(([field, names]) =>
+    [field, headers.findIndex(header => names.includes(header))]));
+  if (columns.name < 0) throw new Error('CSV needs a name, company, or company_name column.');
+  const records = rows.map((values, index) => {
+    const item = {};
+    for (const [field, column] of Object.entries(columns)) {
+      if (column >= 0) item[field] = (values[column] || '').trim();
+    }
+    if (!item.name) throw new Error('Company name is missing on CSV data row ' + (index + 2) + '.');
+    return item;
+  });
+  if (records.length > 100) throw new Error('Import is limited to 100 companies per batch.');
+  return records;
+}
+
+async function importAgencyAcquisitionCsv() {
+  const input = document.getElementById('agency-acq-import-csv');
+  const output = document.getElementById('agency-acq-import-result');
+  const file = input?.files?.[0];
+  if (!file) { output.innerHTML = '<p class="muted">Choose a CSV file first.</p>'; return; }
+  if (file.size > 1024 * 1024) { output.innerHTML = '<p class="error">CSV file must be 1 MB or smaller.</p>'; return; }
+  try {
+    const records = parseAgencyCsv(await file.text());
+    document.getElementById('agency-acq-import-json').value = JSON.stringify(records);
+    if (!document.getElementById('agency-acq-query').value.trim()) {
+      document.getElementById('agency-acq-query').value = 'CSV import: ' + file.name.slice(0, 180);
+    }
+    await importAgencyAcquisitionLeads();
+    input.value = '';
+  } catch (error) {
+    output.innerHTML = '<p class="error">' + escHtml(error.message || 'Could not read CSV.') + '</p>';
+  }
+}
+
+async function importAgencyAcquisitionLeads() {
+  const output = document.getElementById('agency-acq-import-result');
+  let records;
+  try {
+    records = JSON.parse(document.getElementById('agency-acq-import-json').value || '[]');
+  } catch (error) {
+    output.innerHTML = '<p class="error">Invalid JSON: ' + escHtml(error.message) + '</p>';
+    return;
+  }
+  if (!Array.isArray(records) || !records.length) {
+    output.innerHTML = '<p class="muted">Paste a non-empty JSON array first.</p>';
+    return;
+  }
+  const result = await api('/api/agency/leads/import', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      source: document.getElementById('agency-acq-source').value || 'manual_import',
+      query: document.getElementById('agency-acq-query').value,
+      leads: records,
+    }),
+  });
+  if (!result || result.error) {
+    output.innerHTML = '<p class="error">' + escHtml(result?.error || 'Import failed.') + '</p>';
+    return;
+  }
+  output.innerHTML = '<p class="success">Imported ' + Number(result.seen) +
+    ' records: ' + Number(result.added) + ' added, ' + Number(result.updated) +
+    ' updated. No company was contacted.</p>';
+  document.getElementById('agency-acq-import-json').value = '';
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts(), loadAgencySalesPipelineBoard()]);
+}
+
+async function recordAgencyAcquisitionCost() {
+  const result = await api('/api/agency/discovery/costs', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      operation: document.getElementById('agency-acq-cost-operation').value,
+      amount: document.getElementById('agency-acq-cost-amount').value,
+      currency: document.getElementById('agency-acq-cost-currency').value,
+      provider: document.getElementById('agency-acq-cost-provider').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not record cost.', 'error');
+    return;
+  }
+  showToast('Cost recorded.', 'success');
+  await loadAgencyAcquisitionSummary();
+}
+
+async function selectAgencyAcquisitionCompany(companyId) {
+  selectedAcquisitionCompanyId = companyId;
+  const panel = document.getElementById('agency-acq-company-detail');
+  panel.innerHTML = '<span class="skel"></span>';
+  const [observations, audits, decisions, demos, pipeline, contacts] = await Promise.all([
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/contacts'),
+  ]);
+  if (!observations || !audits || !decisions || !demos || !pipeline || !contacts) { panel.innerHTML = offlineState(); return; }
+  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [], demoItems = demos.items || [], contactItems = contacts.items || [];
+  const pipelineItem = pipeline.item || {}, pipelineHistory = pipeline.history || [];
+  panel.innerHTML =
+    '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
+    '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
+    '<div id="agency-acq-email-readiness"></div>' +
+    '<h3>People and contacts (' + contactItems.length + ')</h3>' +
+    (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Phone</th><th>LinkedIn</th><th>Source</th></tr></thead><tbody>' +
+      contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
+        escHtml(person.title || '—') + '</td><td>' + escHtml(person.email || '—') + '</td><td>' +
+        escHtml(person.email_status || 'unverified') + '</td><td>' + escHtml(person.phone || '—') + '</td><td>' +
+        (person.linkedin_url ? '<a href="' + escHtml(person.linkedin_url) + '" target="_blank" rel="noopener noreferrer">Profile</a>' : '—') + '</td><td>' +
+        (person.source_url ? '<a href="' + escHtml(person.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : escHtml(person.source || '—')) +
+        '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No linked contacts yet.</p>') +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-first">First name</label><input class="form-input" id="agency-contact-first" maxlength="100" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-last">Last name</label><input class="form-input" id="agency-contact-last" maxlength="100" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-title">Job title</label><input class="form-input" id="agency-contact-title" maxlength="120" required></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-email">Email (stored as unverified)</label><input class="form-input" id="agency-contact-email" type="email" maxlength="254" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-source">Evidence URL</label><input class="form-input" id="agency-contact-source" type="url" placeholder="https://company.example/team" required></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-phone">Phone (optional)</label><input class="form-input" id="agency-contact-phone" maxlength="80"></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-linkedin">LinkedIn URL (optional)</label><input class="form-input" id="agency-contact-linkedin" type="url"></div></div>' +
+    '<button class="btn btn-secondary" type="button" onclick="addAgencyAcquisitionContact()">Add contact to Sellbird</button>' +
+    '<p class="muted">New contacts are linked to Sellbird with email status “guess”. This does not verify an address or send a message.</p>' +
+    '<h3>Observations (' + obs.length + ')</h3>' +
+    (obs.length ? '<div class="table-card"><table><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
+      obs.map(item => '<tr><td>' + escHtml(item.fact_type) + '</td><td>' +
+        escHtml(item.value_text || item.value_num || '') + '</td><td>' +
+        escHtml(item.source_name || '—') + '</td><td>' +
+        Math.round(Number(item.confidence) * 100) + '%</td><td>' +
+        (item.evidence_url ? '<a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Open evidence</a>' : '—') +
+        '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No observations recorded yet.</p>') +
+    '<h3>Add an evidence-backed observation</h3>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-fact">Fact type</label><input class="form-input" id="agency-acq-fact" maxlength="80" placeholder="booking_missing"></div>' +
+    '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-value">Observed fact</label><input class="form-input" id="agency-acq-value" maxlength="4000" placeholder="No booking option found on contact page"></div>' +
+    '<div class="form-group"><label class="form-label" for="agency-acq-confidence">Confidence (0–1)</label><input class="form-input" id="agency-acq-confidence" type="number" min="0" max="1" step="0.01" value="0.8"></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-source-name">Source name</label><input class="form-input" id="agency-acq-source-name" required placeholder="Manual website review"></div>' +
+    '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-evidence">Evidence URL</label><input class="form-input" id="agency-acq-evidence" type="url" placeholder="https://company.example/contact"></div></div>' +
+    '<button class="btn btn-secondary" type="button" onclick="addAgencyAcquisitionObservation()">Save observation</button>' +
+    '<h3>Website audits (' + auditItems.length + ')</h3>' +
+    (auditItems.length ? auditItems.map(a => '<div class="card"><b>Audit score: ' +
+      (a.score === null ? 'Not scored' : escHtml(a.score + '/100')) + '</b><p>' +
+      escHtml(a.summary || '') + '</p><span class="muted">' + escHtml(a.website) +
+      ' · ' + escHtml(a.created_at) + '</span></div>').join('') : '<p class="muted">No audit evidence recorded.</p>') +
+    '<h3>Latest decisions</h3>' +
+    (decisionItems.length ? decisionItems.slice(0,3).map(d => '<div class="card"><b>' +
+      escHtml(d.decision.toUpperCase()) + ' · ' + Number(d.score) + '/100</b><p class="muted">' +
+      escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
+      '<p class="muted">This company has not been evaluated yet.</p>') +
+    '<h3>Sales CRM pipeline</h3>' +
+     '<p class="muted">Manual company stage tracking, with an optional sync from recorded Sellbird contact replies and meetings. Sync never sends a message or creates a meeting.</p>' +
+     '<button class="btn btn-secondary" type="button" onclick="syncAgencySalesPipelineFromContacts()">Sync stage from Sellbird contacts</button>' +
+     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-sales-stage">Stage</label><select class="form-input" id="agency-sales-stage">' +
+       pipeline.stages.map(stage => '<option value="' + escHtml(stage) + '"' +
+         (pipelineItem.stage === stage ? ' selected' : '') + '>' + escHtml(stage.replace(/_/g, ' ')) + '</option>').join('') +
+       '</select></div><div class="form-group" style="flex:2"><label class="form-label" for="agency-sales-next-action">Next action</label>' +
+       '<input class="form-input" id="agency-sales-next-action" maxlength="500" value="' + escHtml(pipelineItem.next_action || '') + '" placeholder="Review proposal draft"></div>' +
+       '<div class="form-group"><label class="form-label" for="agency-sales-next-at">Next action time (ISO with timezone)</label>' +
+       '<input class="form-input" id="agency-sales-next-at" value="' + escHtml(pipelineItem.next_action_at || '') + '" placeholder="2026-12-20T10:00:00+01:00"></div></div>' +
+     '<div class="form-group"><label class="form-label" for="agency-sales-notes">Internal notes</label>' +
+       '<textarea class="form-input" id="agency-sales-notes" rows="3" maxlength="4000">' + escHtml(pipelineItem.notes || '') + '</textarea></div>' +
+     '<div class="form-group"><label class="form-label" for="agency-sales-reason">Reason for stage change (optional)</label>' +
+       '<input class="form-input" id="agency-sales-reason" maxlength="500" placeholder="Why this opportunity moved stage"></div>' +
+     '<button class="btn btn-secondary" type="button" onclick="saveAgencySalesPipeline()">Save CRM stage</button>' +
+     (pipelineHistory.length ? '<h4>Stage history</h4>' + pipelineHistory.slice(0,10).map(event =>
+       '<p class="muted">' + escHtml(event.from_stage || 'start') + ' → ' + escHtml(event.to_stage) +
+       ' · ' + escHtml(event.reason || '') + ' · ' + escHtml(event.created_at) + '</p>').join('') :
+       '<p class="muted">No stage changes recorded yet.</p>') +
+     '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>' +
+     '<h3>Prospect demo websites (' + demoItems.length + ')</h3>' +
+     (demoItems.length ? demoItems.map(d => '<div class="card"><b>' + escHtml(d.name) + '</b><p class="muted">Version ' +
+       Number(d.current_version) + ' · ' + escHtml(d.status) + ' · Local model: ' + escHtml(d.model) + '</p>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
+       jsq(d.id) + ',' + Number(d.current_version) + ')">Preview sandbox</button>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="loadAgencyProspectDemoVersions(' +
+       jsq(d.id) + ')">Version history</button>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="runAgencyProspectDemoQa(' +
+       jsq(d.id) + ',' + Number(d.current_version) + ')">Run QA</button></div>').join('') :
+       '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
+     '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div><div id="agency-acq-demo-qa"></div>';
+}
+
+async function checkAgencyEmailReadiness() {
+  if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-email-readiness');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/email-readiness');
+  if (!result || result.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'DNS check unavailable.') + '</p>';
+    return;
+  }
+  const checks = result.checks || {};
+  const labels = {mx:'MX records',spf:'SPF',dmarc:'DMARC',dkim:'DKIM'};
+  panel.innerHTML = '<div class="card"><b>Email domain readiness · ' + escHtml(result.domain) + '</b>' +
+    '<p class="muted">Status: ' + escHtml(result.status) + '</p>' +
+    Object.keys(labels).map(key => {
+      const item = checks[key] || {};
+      const details = (item.records || item.selectors || []).join(', ');
+      return '<p><b>' + labels[key] + ':</b> ' + escHtml(item.status || 'unknown') +
+        (item.policy ? ' · policy: ' + escHtml(item.policy) : '') +
+        (details ? ' · ' + escHtml(details) : '') + '</p>';
+    }).join('') +
+    '<p class="muted">' + escHtml(result.note || '') + '</p></div>';
+}
+
+
+async function addAgencyAcquisitionContact() {
+  if (!selectedAcquisitionCompanyId) return;
+  const value = id => (document.getElementById(id)?.value || '').trim();
+  const payload = {
+    first_name: value('agency-contact-first'),
+    last_name: value('agency-contact-last'),
+    title: value('agency-contact-title'),
+    email: value('agency-contact-email'),
+    source_url: value('agency-contact-source'),
+    phone: value('agency-contact-phone'),
+    linkedin_url: value('agency-contact-linkedin'),
+    source: 'manual_research',
+  };
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/contacts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not add contact.', 'error');
+    return;
+  }
+  showToast(result.created ? 'Contact linked. Email remains unverified.' : 'Existing contact reused.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+
+async function addAgencyAcquisitionObservation() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/observations', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      fact_type: document.getElementById('agency-acq-fact').value,
+      value_text: document.getElementById('agency-acq-value').value,
+      confidence: document.getElementById('agency-acq-confidence').value,
+      source_name: document.getElementById('agency-acq-source-name').value,
+      evidence_url: document.getElementById('agency-acq-evidence').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save observation.', 'error');
+    return;
+  }
+  showToast('Evidence-backed observation saved.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+async function evaluateAgencyAcquisitionLead() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Evaluation failed.', 'error');
+    return;
+  }
+  const reasons = (result.reasons || []).map(item =>
+    item.rule + ': ' + item.points + ' points — ' + item.evidence).join('\n');
+  showToast('Decision: ' + result.decision.toUpperCase() + ' · score ' + result.score + '/100', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  const panel = document.getElementById('agency-acq-company-detail');
+  const resultBox = document.createElement('pre');
+  resultBox.className = 'card';
+  resultBox.textContent = 'Latest evaluation: ' + result.decision.toUpperCase() +
+    ' · ' + result.score + '/100\n' + reasons;
+  panel.prepend(resultBox);
+}
+
+
+async function scanAgencyAcquisitionWebsite() {
+  if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-company-detail');
+  panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning up to five same-origin public HTML pages…</p>');
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  const status = document.getElementById('agency-acq-scan-status');
+  if (!result || result.error) {
+    if (status) status.textContent = 'Scan not completed: ' + (result?.error || 'Unknown error');
+    return;
+  }
+  showToast('Website scan completed · score ' + result.score + '/100', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  const target = document.getElementById('agency-acq-company-detail');
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = '<b>Latest website scan · ' + Number(result.score) + '/100</b><p>' +
+    escHtml(result.summary || '') + '</p><p class="muted">Primary page HTTP ' +
+    Number(result.http_status) + ' · ' + Number(result.metrics?.response_ms || 0) +
+    ' ms · ' + Number(result.metrics?.site_total_html_bytes || result.metrics?.html_bytes || 0) +
+    ' total HTML bytes</p>' +
+    (result.pages || []).map(page => '<p><b>' + escHtml(page.url) + '</b> · score ' +
+      Number(page.score) + '/100 · HTTP ' + Number(page.http_status) + ' · ' +
+      Number(page.metrics?.response_ms || 0) + ' ms</p>').join('') +
+    (result.skipped_pages || []).map(page => '<p class="muted">Not scanned: ' +
+      escHtml(page.url) + ' · ' + escHtml(page.reason) + '</p>').join('');
+  target.prepend(card);
+}
+
+
+async function loadAgencyAcquisitionCohorts() {
+  const el = document.getElementById('agency-acq-cohorts-list');
+  if (!el) return;
+  const data = await api('/api/agency/cohorts');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  if (!items.length) {
+    el.innerHTML = '<p class="muted">No saved cohorts yet.</p>';
+    return;
+  }
+  el.innerHTML = '<div class="table-card"><table><thead><tr><th>Cohort</th><th>Rules</th><th>Latest snapshot</th><th>Actions</th></tr></thead><tbody>' +
+    items.map(item => '<tr><td><b>' + escHtml(item.name) + '</b><div class="muted">' + escHtml(item.description || '') +
+      '</div></td><td>' + Number((item.rules || []).length) + ' conditions</td><td>' +
+      (item.latest_snapshot_id ? Number(item.latest_member_count || 0) + ' companies · ' + escHtml(item.latest_refreshed_at || '') : 'Not refreshed') +
+      '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="refreshAgencyAcquisitionCohort(' + jsq(item.id) + ')">Refresh</button> ' +
+      '<button class="btn btn-secondary btn-sm" type="button" onclick="viewAgencyAcquisitionCohort(' + jsq(item.id) + ')">View members</button></td></tr>').join('') +
+    '</tbody></table></div>';
+}
+
+async function createAgencyAcquisitionCohort() {
+  const output = document.getElementById('agency-acq-cohorts-list');
+  let rules;
+  try {
+    rules = JSON.parse(document.getElementById('agency-acq-cohort-rules').value || '[]');
+  } catch (error) {
+    output.insertAdjacentHTML('afterbegin', '<p class="error">Invalid cohort JSON: ' + escHtml(error.message) + '</p>');
+    return;
+  }
+  const result = await api('/api/agency/cohorts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      name: document.getElementById('agency-acq-cohort-name').value,
+      description: document.getElementById('agency-acq-cohort-description').value,
+      rules,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save cohort.', 'error');
+    return;
+  }
+  showToast('Cohort saved. Refresh it to capture matching companies.', 'success');
+  await loadAgencyAcquisitionCohorts();
+}
+
+async function refreshAgencyAcquisitionCohort(id) {
+  const result = await api('/api/agency/cohorts/' + encodeURIComponent(id) + '/refresh', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not refresh cohort.', 'error');
+    return;
+  }
+  showToast('Snapshot saved · ' + Number(result.member_count) + ' companies.', 'success');
+  await loadAgencyAcquisitionCohorts();
+  await viewAgencyAcquisitionCohort(id);
+}
+
+async function viewAgencyAcquisitionCohort(id) {
+  const el = document.getElementById('agency-acq-cohort-members');
+  if (!el) return;
+  el.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/cohorts/' + encodeURIComponent(id) + '/members');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  el.innerHTML = '<h3>Snapshot members (' + items.length + ')</h3>' +
+    (data.snapshot ? '<p class="muted">Captured ' + escHtml(data.snapshot.created_at || '') + '</p>' : '<p class="muted">Refresh this cohort to create its first snapshot.</p>') +
+    (items.length ? '<div class="table-card"><table><thead><tr><th>Company</th><th>Domain</th></tr></thead><tbody>' +
+      items.map(item => '<tr><td>' + escHtml(item.company_name) + '</td><td>' + escHtml(item.domain || '—') + '</td></tr>').join('') +
+      '</tbody></table></div>' : '');
+}
+
+
+async function createAgencyLeadPersonalization() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/personalize', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not prepare drafts.', 'error');
+    return;
+  }
+  const panel = document.getElementById('agency-acq-company-detail');
+  const draft = document.createElement('section');
+  draft.className = 'card';
+  const report = document.createElement('pre');
+  report.textContent = result.report_text || '';
+  const message = document.createElement('textarea');
+  message.className = 'form-input';
+  message.rows = 7;
+  message.readOnly = true;
+  message.value = result.message_draft || '';
+  const followup = document.createElement('textarea');
+  followup.className = 'form-input';
+  followup.rows = 5;
+  followup.readOnly = true;
+  followup.value = result.follow_up_draft || '';
+  const heading = document.createElement('h3');
+  heading.textContent = 'Personalized drafts · ' + (result.service_recommendation || 'Service fit');
+  const note = document.createElement('p');
+  note.className = 'muted';
+  note.textContent = 'Drafts only. Verify evidence before use. Nothing was sent.';
+  draft.append(heading, note, report, message, followup);
+  panel.prepend(draft);
+  showToast('Personalized report and message drafts prepared locally.', 'success');
+}
+
+
+async function generateAgencyProspectDemo() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/demos/generate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model: 'qwen2.5:3b'}),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Local demo generation failed. Check Ollama.', 'error');
+    return;
+  }
+  showToast('Private concept demo generated locally. Not published.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+async function previewAgencyProspectDemo(demoId, version, pageIndex = 0) {
+  const panel = document.getElementById('agency-acq-demo-preview');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/preview?version=' +
+    Number(version || 0) + '&page=' + Number(pageIndex || 0));
+  if (!data || data.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(data?.error || 'Preview unavailable.') + '</p>';
+    return;
+  }
+  panel.innerHTML = '<h3>Sandboxed concept preview · ' + escHtml(data.page_name || 'Page') +
+    ' · version ' + Number(data.version) + '</h3>';
+  if (Number(data.page_count) > 1) {
+    const selector = document.createElement('select');
+    selector.className = 'form-input';
+    selector.setAttribute('aria-label', 'Demo page');
+    for (let i = 0; i < Number(data.page_count); i++) {
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = ['Home', 'Services', 'About', 'Contact'][i] || ('Page ' + (i + 1));
+      selector.appendChild(option);
+    }
+    selector.value = String(data.page_index);
+    selector.addEventListener('change', () => previewAgencyProspectDemo(demoId, version, Number(selector.value)));
+    panel.appendChild(selector);
+  }
+  const frame = document.createElement('iframe');
+  frame.title = 'Unofficial prospect concept website preview';
+  frame.setAttribute('sandbox', '');
+  frame.style.width = '100%';
+  frame.style.height = '720px';
+  frame.style.border = '1px solid var(--line)';
+  frame.style.borderRadius = '12px';
+  frame.srcdoc = data.html;
+  panel.appendChild(frame);
+}
+
+async function runAgencyProspectDemoQa(demoId, version) {
+  const panel = document.getElementById('agency-acq-demo-qa');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const result = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/qa?version=' + Number(version || 0));
+  if (!result || result.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'QA report unavailable.') + '</p>';
+    return;
+  }
+  panel.innerHTML = '<div class="card"><b>Local demo QA · ' + escHtml(result.status) + '</b>' +
+    '<p class="muted">Version ' + Number(result.version) + ' · ' + Number(result.page_count || 0) + ' pages</p>' +
+    (result.pages || []).map(page => '<p>' + escHtml(page.name) + ': ' +
+      (page.has_h1 ? 'H1 found' : 'H1 missing') + ' · ' + Number(page.rendered_bytes) + ' bytes</p>').join('') +
+    (result.findings || []).map(item => '<p><b>' + escHtml(item.severity) + ' · ' +
+      escHtml(item.code) + ':</b> ' + escHtml(item.detail) + '</p>').join('') +
+    '<p class="muted">' + escHtml(result.note || '') + '</p></div>';
+}
+
+
+async function loadAgencyProspectDemoVersions(demoId) {
+  const panel = document.getElementById('agency-acq-demo-history');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/versions');
+  if (!data || data.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(data?.error || 'Version history unavailable.') + '</p>';
+    return;
+  }
+  const items = data.items || [];
+  panel.innerHTML = '<h3>Saved demo versions</h3>' +
+    (items.length ? items.map(item => '<div class="card"><b>Version ' + Number(item.version) +
+      '</b><p class="muted">' + escHtml(item.change_note || '') + ' · ' +
+      escHtml(item.created_at || '') + '</p><button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
+      jsq(demoId) + ',' + Number(item.version) + ')">Preview this version</button></div>').join('') :
+      '<p class="muted">No saved versions.</p>');
+}
+
+
+async function syncAgencySalesPipelineFromContacts() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/pipeline/sync-from-contacts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not sync CRM stage.', 'error');
+    return;
+  }
+  showToast(result.synced ? 'CRM stage advanced to ' + (result.stage || '').replace(/_/g, ' ') : (result.note || 'No CRM change needed.'), 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+
+async function saveAgencySalesPipeline() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/pipeline', {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      stage: document.getElementById('agency-sales-stage').value,
+      next_action: document.getElementById('agency-sales-next-action').value,
+      next_action_at: document.getElementById('agency-sales-next-at').value,
+      notes: document.getElementById('agency-sales-notes').value,
+      reason: document.getElementById('agency-sales-reason').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save CRM stage.', 'error');
+    return;
+  }
+  showToast('CRM stage saved manually.', 'success');
+  await Promise.all([
+    selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId),
+    loadAgencySalesPipelineBoard(),
+  ]);
+}
+
+
+async function loadAgencySalesPipelineBoard() {
+  const board = document.getElementById('agency-sales-pipeline-board');
+  if (!board) return;
+  const data = await api('/api/agency/pipeline');
+  if (!data) { board.innerHTML = offlineState(); return; }
+  const stages = data.stages || [];
+  const items = data.items || [];
+  const grouped = {};
+  stages.forEach(stage => { grouped[stage] = []; });
+  items.forEach(item => {
+    if (grouped[item.stage]) grouped[item.stage].push(item);
+  });
+  board.innerHTML = '<div style="display:flex;gap:12px;overflow-x:auto;padding:4px 2px 14px">' +
+    stages.map(stage => '<div style="min-width:220px;max-width:280px;flex:1;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px">' +
+      '<h4 style="margin:0 0 10px;text-transform:capitalize">' + escHtml(stage.replace(/_/g,' ')) +
+      ' <span class="muted">(' + (data.counts?.[stage] || 0) + ')</span></h4>' +
+      (grouped[stage].length ? grouped[stage].map(item => '<div class="card" style="margin:8px 0;padding:10px">' +
+        '<b>' + escHtml(item.name) + '</b><p class="muted">' + escHtml(item.industry || item.location || '') +
+        '</p>' + (item.next_action ? '<p>' + escHtml(item.next_action) + '</p>' : '') +
+        '<button class="btn btn-secondary btn-sm" type="button" onclick="selectAgencyAcquisitionCompany(' +
+        jsq(item.company_id) + ')">Open lead</button></div>').join('') :
+        '<p class="muted">No opportunities</p>') +
+      '</div>').join('') + '</div>';
+}
+ + String(result.total_usd || '0'), 'success');
+  await loadAgencyAcquisitionSummary();
+}
+
 
 async function loadAgencyAcquisitionLeads() {
   const list = document.getElementById('agency-acq-leads-list');
