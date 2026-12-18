@@ -7222,9 +7222,11 @@ async function selectAgencyAcquisitionCompany(companyId) {
        '<button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
        jsq(d.id) + ',' + Number(d.current_version) + ')">Preview sandbox</button>' +
        '<button class="btn btn-secondary btn-sm" type="button" onclick="loadAgencyProspectDemoVersions(' +
-       jsq(d.id) + ')">Version history</button></div>').join('') :
+       jsq(d.id) + ')">Version history</button>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="runAgencyProspectDemoQa(' +
+       jsq(d.id) + ',' + Number(d.current_version) + ')">Run QA</button></div>').join('') :
        '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
-     '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div>';
+     '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div><div id="agency-acq-demo-qa"></div>';
 }
 
 async function checkAgencyEmailReadiness() {
@@ -7501,6 +7503,25 @@ async function previewAgencyProspectDemo(demoId, version, pageIndex = 0) {
   frame.srcdoc = data.html;
   panel.appendChild(frame);
 }
+
+async function runAgencyProspectDemoQa(demoId, version) {
+  const panel = document.getElementById('agency-acq-demo-qa');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const result = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/qa?version=' + Number(version || 0));
+  if (!result || result.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'QA report unavailable.') + '</p>';
+    return;
+  }
+  panel.innerHTML = '<div class="card"><b>Local demo QA · ' + escHtml(result.status) + '</b>' +
+    '<p class="muted">Version ' + Number(result.version) + ' · ' + Number(result.page_count || 0) + ' pages</p>' +
+    (result.pages || []).map(page => '<p>' + escHtml(page.name) + ': ' +
+      (page.has_h1 ? 'H1 found' : 'H1 missing') + ' · ' + Number(page.rendered_bytes) + ' bytes</p>').join('') +
+    (result.findings || []).map(item => '<p><b>' + escHtml(item.severity) + ' · ' +
+      escHtml(item.code) + ':</b> ' + escHtml(item.detail) + '</p>').join('') +
+    '<p class="muted">' + escHtml(result.note || '') + '</p></div>';
+}
+
 
 async function loadAgencyProspectDemoVersions(demoId) {
   const panel = document.getElementById('agency-acq-demo-history');
