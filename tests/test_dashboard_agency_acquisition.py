@@ -121,3 +121,41 @@ def test_acquisition_endpoints_require_dashboard_auth():
     with TestClient(dash.app, base_url=ORIGIN) as unauthenticated:
         response = unauthenticated.get("/api/agency/leads")
     assert response.status_code in {401, 403}
+
+
+def test_single_page_scanner_persists_audit_and_observations(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+    html = """<!doctype html><html><head><title>Existing Studio</title>
+      <meta name="description" content="A fictional studio">
+      <meta name="viewport" content="width=device-width, initial-scale=1"></head>
+      <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/contact">Contact us</a></body></html>"""
+    monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
+        "https://existing.example/", html, 200, len(html.encode("utf-8"))
+    ))
+    response = client.post(f"/api/agency/leads/{company_id}/scan", json={})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "scanned"
+    assert result["metrics"]["mobile_viewport"] is True
+    assert result["metrics"]["images_missing_alt"] == 1
+    audits = client.get(f"/api/agency/leads/{company_id}/audits").json()["items"]
+    assert audits[0]["status"] == "scanned"
+    observations = client.get(f"/api/agency/leads/{company_id}/observations").json()["items"]
+    assert any(item["fact_type"] == "booking_missing" for item in observations)
+
+
+def test_scanner_blocks_private_dns_results(monkeypatch):
+    monkeypatch.setattr(acquisition.socket, "getaddrinfo", lambda *args, **kwargs: [
+        (acquisition.socket.AF_INET, acquisition.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
+    ])
+    with pytest.raises(ValueError, match="non-public"):
+        acquisition._resolve_public_host("example.test", 443)
+
+
+def test_html_audit_reports_mobile_seo_and_conversion_findings():
+    report = acquisition._analyse_html(
+        "https://public.example/", "<html><body><img src='/x.png'></body></html>", 3000, 1200
+    )
+    categories = {item["category"] for item in report["findings"]}
+    assert {"mobile", "seo", "conversion", "performance"} <= categories
+    assert report["score"] < 100
