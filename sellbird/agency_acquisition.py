@@ -783,6 +783,7 @@ def _set_scan_timeout(connection, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("website scan exceeded its total time limit")
+    connection.timeout = remaining
     sock = getattr(connection, "sock", None)
     if sock is not None:
         sock.settimeout(remaining)
@@ -820,6 +821,7 @@ def _fetch_robots(raw_url: str):
     )
     deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
     try:
+        _set_scan_timeout(connection, deadline)
         connection.request("GET", "/robots.txt", headers={
             "User-Agent": "Sellbird-Site-Audit/1.0 (+operator-initiated; no tracking)",
             "Accept": "text/plain,*/*;q=0.1",
@@ -887,6 +889,7 @@ def _fetch_public_html(raw_url: str):
             else _PinnedHTTPConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS)
         )
         try:
+            _set_scan_timeout(connection, deadline)
             connection.request("GET", path, headers={
                 "User-Agent": "Sellbird-Site-Audit/1.0 (+operator-initiated; no tracking)",
                 "Accept": "text/html,application/xhtml+xml;q=0.9",
