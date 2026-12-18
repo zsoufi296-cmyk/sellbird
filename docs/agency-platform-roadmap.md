@@ -115,10 +115,12 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 
 The current scanner is not a full multi-page Lighthouse/PageSpeed audit.
 Discovery is still manual import; no third-party search provider is connected.
-Saved cohorts, configurable signal/rule authoring, multi-source research
-automation, AI reasoning and personalization remain future work. Phase 5's
-demo-site generator exists as a separate local-first website studio and needs
-the acquisition evidence-to-demo workflow to be connected.
+Saved cohorts with allow-listed AND filters and dated membership snapshots,
+plus evidence-linked personalization briefs and editable message/follow-up
+drafts, are now present. Configurable signal/rule authoring, multi-source
+research automation and AI reasoning remain future work. Phase 5's demo-site
+generator exists as a separate local-first website studio and needs the
+acquisition evidence-to-demo workflow to be connected.
 
 No email mailbox is accessed, no message is sent, no WhatsApp outreach is
 performed, no website is published, and no paid discovery provider is enabled.
