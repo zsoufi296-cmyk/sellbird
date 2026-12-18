@@ -114,7 +114,8 @@ async def _db():
       id TEXT PRIMARY KEY, run_id TEXT REFERENCES agency_discovery_runs(id) ON DELETE SET NULL,
       provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD', amount_micros INTEGER NOT NULL,
-      note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+      note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+      source_run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS agency_discovery_run_items (
       id TEXT PRIMARY KEY,
@@ -128,6 +129,10 @@ async def _db():
     CREATE INDEX IF NOT EXISTS idx_agency_run_items_company
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
+    cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+    if "source_run_id" not in cost_columns:
+        await db.execute("ALTER TABLE agency_cost_events ADD COLUMN source_run_id TEXT NOT NULL DEFAULT ''")
+    await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_cost_source_run ON agency_cost_events(source_run_id) WHERE source_run_id != ''")
     return db
 
 
@@ -774,6 +779,63 @@ async def record_discovery_cost(request: Request):
         )
         await db.commit()
         return {"id":item_id,"amount":str(amount),"currency":currency,"success":True}
+    finally:
+        await db.close()
+
+
+@router.post("/discovery/costs/sync")
+async def sync_sellbird_discovery_costs():
+    """Idempotently copy completed core Sellbird run costs into the agency ledger."""
+    db = await _db()
+    try:
+        table = await (await db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'"
+        )).fetchone()
+        if not table:
+            return {"synced":0,"skipped":0,"total_usd":"0","note":"Sellbird run ledger is not initialized."}
+        rows = await (await db.execute(
+            """SELECT id,stage,provider,records,cost_usd,status,started_at
+               FROM runs WHERE status != 'running' AND cost_usd > 0
+               ORDER BY started_at,id"""
+        )).fetchall()
+        await db.execute("BEGIN IMMEDIATE")
+        synced, skipped, total = 0, 0, Decimal("0")
+        for row in rows:
+            try:
+                amount = Decimal(str(row["cost_usd"]))
+                if not amount.is_finite() or amount <= 0:
+                    skipped += 1
+                    continue
+                micros = int((amount * 1_000_000).to_integral_value())
+                if micros <= 0 or micros > MAX_COST_MICROS:
+                    skipped += 1
+                    continue
+            except (InvalidOperation,TypeError,ValueError):
+                skipped += 1
+                continue
+            run_id = _clean(row["id"],100)
+            cursor = await db.execute(
+                """INSERT OR IGNORE INTO agency_cost_events
+                (id,run_id,provider,operation,currency,amount_micros,note,created_at,source_run_id)
+                VALUES(?,NULL,?,?,'USD',?,?,?,?)""",
+                (_id(),_clean(row["provider"],80) or "sellbird",
+                 _clean(row["stage"],100) or "run",micros,
+                 f"Imported from Sellbird run {run_id}; {int(row['records'] or 0)} records; status {_clean(row['status'],32)}",
+                 _now(),run_id)
+            )
+            if cursor.rowcount:
+                synced += 1
+                total += amount
+            else:
+                skipped += 1
+        await db.commit()
+        return {
+            "synced":synced,"skipped":skipped,"total_usd":str(total),
+            "note":"Completed Sellbird run costs only. USD amounts are copied once by source run ID; no provider is called and no money is spent.",
+        }
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()
 
