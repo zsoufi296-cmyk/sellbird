@@ -29,6 +29,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /leads/{company_id}/observations\`
 - \`POST /leads/{company_id}/observations\`
 - `POST /leads/{company_id}/research` / `GET /leads/{company_id}/research` — build and retrieve versioned evidence briefs from current observations and audits; no browsing or AI provider is called.
+  - The first Research Agent keeps facts, unverified observations, audit-derived hypotheses and unknowns separate. A fact is promoted only when it has confidence ≥0.70, a public HTTP(S) evidence URL and a timestamp within 180 days. Audit warnings are opportunities to investigate, not verified company facts. Brief versions are stored locally; this agent makes no network or paid-model calls.
 - \`GET /leads/{company_id}/audits\`
 - \`POST /leads/{company_id}/audits\` — record a manually prepared audit for the company's registered domain.
 - `POST /leads/{company_id}/scan` — scan up to five same-origin public HTML pages under a 40-second overall budget.
