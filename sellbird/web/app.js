@@ -7110,7 +7110,7 @@ async function importAgencyAcquisitionLeads() {
     ' records: ' + Number(result.added) + ' added, ' + Number(result.updated) +
     ' updated. No company was contacted.</p>';
   document.getElementById('agency-acq-import-json').value = '';
-  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts()]);
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts(), loadAgencySalesPipelineBoard()]);
 }
 
 async function recordAgencyAcquisitionCost() {
