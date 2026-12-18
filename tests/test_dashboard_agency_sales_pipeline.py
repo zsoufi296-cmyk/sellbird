@@ -47,6 +47,9 @@ def test_manual_pipeline_transitions_and_immutable_history(client, pipeline_env)
     assert initial["item"]["stage"] == "new_lead"
     assert initial["history"] == []
 
+    created = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage":"new_lead"})
+    assert created.status_code == 200
+
     invalid = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage":"won"})
     assert invalid.status_code == 409
 
