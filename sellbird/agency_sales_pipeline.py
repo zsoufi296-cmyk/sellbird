@@ -1,8 +1,9 @@
 """Company-level sales pipeline for the AI Business System.
 
 Stages are operator-entered or advanced from recorded Sellbird contact
-statuses. Historical contacts can be reconciled explicitly. This does not
-read inboxes, send messages, book meetings or trigger external actions.
+statuses and classified conversation activity. Historical activity can be
+reconciled explicitly. This does not read inboxes, send messages, book
+meetings or trigger external actions.
 """
 import uuid
 from datetime import datetime, timezone
