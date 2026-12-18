@@ -10,6 +10,7 @@ import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
+from sellbird.models.conversation import Conversation
 from sellbird.state import StateManager
 
 ORIGIN = "http://127.0.0.1:5555"
@@ -743,6 +744,51 @@ def test_manual_pipeline_sync_reconciles_contact_replies_recorded_before_crm_set
     assert synced.status_code == 200
     assert synced.json()["synced"] is True
     assert synced.json()["stage"] == "interested"
+
+
+def test_classified_accepted_offer_advances_company_crm_to_proposal(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name":"Avery","last_name":"Example","title":"Owner",
+        "email":"avery@example.com","source_url":"https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    client.get(f"/api/agency/leads/{company_id}/pipeline")
+
+    async def classify():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id,"replied")
+        conversation = Conversation(
+            id="", prospect_id=contact_id, intent="accepted_offer", stage="closing"
+        )
+        conversation_id = await state.add_conversation(conversation)
+        await state.update_conversation(conversation_id,intent="accepted_offer",stage="closing")
+    asyncio.run(classify())
+
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert current.json()["item"]["stage"] == "proposal"
+
+
+def test_classified_objection_and_no_intent_advance_or_close_company_crm(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name":"Morgan","last_name":"Example","title":"Director",
+        "email":"morgan@example.com","source_url":"https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    client.get(f"/api/agency/leads/{company_id}/pipeline")
+
+    async def classify(intent, stage):
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        conversation = Conversation(id="",prospect_id=contact_id,intent=intent,stage=stage)
+        conversation_id = await state.add_conversation(conversation)
+        await state.update_conversation(conversation_id,intent=intent,stage=stage)
+    asyncio.run(classify("objection","negotiating"))
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "interested"
+    asyncio.run(classify("not_interested","closed_lost"))
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "lost"
 
 
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
