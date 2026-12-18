@@ -292,10 +292,11 @@ async def import_global_leads(request: Request):
 async def list_lead_sources(company_id: str):
     db = await _db()
     try:
-        exists = await (await db.execute(
-            "SELECT id FROM companies WHERE id=?", (company_id,)
+        company = await (await db.execute(
+            "SELECT id,source,source_url,external_id,created_at,updated_at FROM companies WHERE id=?",
+            (company_id,)
         )).fetchone()
-        if not exists:
+        if not company:
             return JSONResponse({"error": "company not found"}, 404)
         rows = await (await db.execute(
             """SELECT id,run_id,source,source_url,external_id,query,imported_at
@@ -303,7 +304,24 @@ async def list_lead_sources(company_id: str):
                WHERE company_id=? ORDER BY imported_at DESC LIMIT 200""",
             (company_id,)
         )).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        items = [{**dict(row), "origin": "import_history"} for row in rows]
+        # Native Sellbird Discover has always written into the same companies
+        # registry. Surface its existing source fields even for records created
+        # before agency-level per-run provenance was introduced.
+        native_source = str(company["source"] or "")
+        native_url = str(company["source_url"] or "")
+        if native_source and not any(
+            item["source"] == native_source and item["source_url"] == native_url
+            for item in items
+        ):
+            items.append({
+                "id": "", "run_id": "", "source": native_source,
+                "source_url": native_url, "external_id": company["external_id"] or "",
+                "query": "", "imported_at": company["updated_at"] or company["created_at"] or "",
+                "origin": "company_record",
+            })
+        items.sort(key=lambda item: str(item.get("imported_at") or ""), reverse=True)
+        return {"items": items}
     finally:
         await db.close()
 
