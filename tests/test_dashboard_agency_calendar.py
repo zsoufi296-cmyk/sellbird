@@ -59,7 +59,7 @@ def test_internal_appointment_conflict_and_status(client, calendar_env):
     created = client.post("/api/agency/appointments", json=payload)
     assert created.status_code == 200
     appointment_id = created.json()["id"]
-    assert created.json()["start_at"] == "2027-03-01T09:00+00:00"
+    assert created.json()["start_at"] == "2027-03-01T09:00:00+00:00"
 
     conflict = client.post("/api/agency/appointments", json={
         **payload,
@@ -80,6 +80,10 @@ def test_internal_appointment_conflict_and_status(client, calendar_env):
         "end_at": "2027-03-01T10:30:00Z",
     })
     assert allowed_after_cancel.status_code == 200
+    # Reopening the first cancelled appointment must not create a new overlap.
+    assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
+        "status": "planned"
+    }).status_code == 409
 
 
 def test_appointment_requires_timezone_and_valid_interval(client, calendar_env):
