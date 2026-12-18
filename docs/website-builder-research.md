@@ -173,7 +173,9 @@ sellbird/web/README.md. The editor code has not yet been exercised in a browser.
 Starter templates for general business, real estate, consulting and dental
 clinic sites are available. An optional local-Ollama brief generator creates a
 four-page editable draft from structured business details; it does not call a
-hosted model API. Multi-page static ZIP export is available from the editor.
-Asset upload, customer review portal, custom-domain routing, hosting adapter and
-production publishing remain unimplemented. A draft record or local export is
-not a live customer website. No customer site has been published.
+hosted model API. Multi-page static ZIP export is available from the editor. A basic local,
+client-scoped asset library now supports PNG/JPEG/WEBP/PDF upload and authenticated
+download; direct integration with the GrapesJS Asset Manager is still pending.
+Customer review portal, custom-domain routing, hosting adapter and production
+publishing remain unimplemented. A draft record or local export is not a live
+customer website. No customer site has been published.
