@@ -218,6 +218,25 @@ async def list_prospect_demos(company_id: str):
         await db.close()
 
 
+@router.get("/demos/{demo_id}/versions")
+async def list_prospect_demo_versions(demo_id: str):
+    db = await _db()
+    try:
+        exists = await (await db.execute(
+            "SELECT id FROM agency_prospect_demos WHERE id=?", (demo_id,)
+        )).fetchone()
+        if not exists:
+            return JSONResponse({"error":"demo not found"},404)
+        rows = await (await db.execute(
+            "SELECT id,version,change_note,created_at FROM agency_prospect_demo_versions "
+            "WHERE demo_id=? ORDER BY version DESC LIMIT 100",
+            (demo_id,)
+        )).fetchall()
+        return {"items":[dict(row) for row in rows]}
+    finally:
+        await db.close()
+
+
 @router.get("/demos/{demo_id}/versions/{version}")
 async def get_prospect_demo_version(demo_id: str, version: int):
     db = await _db()
