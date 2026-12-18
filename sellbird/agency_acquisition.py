@@ -165,6 +165,7 @@ async def import_global_leads(request: Request):
     source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
     if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
         return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
+
     db = await _db()
     run_id, added, updated = _id(), 0, 0
     stamp = _now()
@@ -187,17 +188,39 @@ async def import_global_leads(request: Request):
                 website = "https://" + website
             location = _clean(record.get("location"), 180)
             industry = _clean(record.get("industry"), 120)
+            company_size = _clean(record.get("company_size") or record.get("size"), 80)
+            external_id = _clean(record.get("external_id"), 240)
+            record_source = _clean(record.get("source"), 80) or source or "manual_import"
             source_url = _http_url(record.get("source_url"))
-            existing = None
+
+            by_domain = None
             if domain:
-                existing = await (await db.execute(
-                    "SELECT id FROM companies WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1", (domain,)
+                by_domain = await (await db.execute(
+                    "SELECT id,external_id FROM companies "
+                    "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
+                    (domain,)
                 )).fetchone()
+            by_external_id = None
+            if external_id:
+                by_external_id = await (await db.execute(
+                    "SELECT id,domain FROM companies WHERE external_id=? LIMIT 1", (external_id,)
+                )).fetchone()
+            if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
+                raise ValueError("domain and external_id identify different existing companies")
+            if by_external_id and domain and by_external_id["domain"] and by_external_id["domain"].lower().removeprefix("www.") != domain:
+                raise ValueError("external_id is already linked to a different company domain")
+
+            existing = by_domain or by_external_id
             if not existing:
                 existing = await (await db.execute(
-                    "SELECT id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
+                    "SELECT id,external_id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
                     "AND lower(trim(location))=lower(trim(?)) LIMIT 1", (name, location)
                 )).fetchone()
+                if existing and external_id and existing["external_id"] and existing["external_id"] != external_id:
+                    raise ValueError("company name and location match a record with a different external_id")
+
+            description = _clean(record.get("description"), 2000)
+            phone = _clean(record.get("phone"), 80)
             if existing:
                 company_id = existing["id"]
                 await db.execute(
@@ -206,27 +229,29 @@ async def import_global_leads(request: Request):
                     domain=CASE WHEN ?='' THEN domain ELSE ? END,
                     website=CASE WHEN ?='' THEN website ELSE ? END,
                     industry=CASE WHEN ?='' THEN industry ELSE ? END,
+                    company_size=CASE WHEN ?='' THEN company_size ELSE ? END,
                     location=CASE WHEN ?='' THEN location ELSE ? END,
                     description=CASE WHEN ?='' THEN description ELSE ? END,
                     source=CASE WHEN ?='' THEN source ELSE ? END,
                     source_url=CASE WHEN ?='' THEN source_url ELSE ? END,
                     phone=CASE WHEN ?='' THEN phone ELSE ? END,
+                    external_id=CASE WHEN ?='' THEN external_id ELSE ? END,
                     updated_at=CURRENT_TIMESTAMP WHERE id=?""",
                     (name,name,domain,domain,website,website,industry,industry,
-                     location,location,_clean(record.get("description"),2000),
-                     _clean(record.get("description"),2000),source,source,source_url,
-                     source_url,_clean(record.get("phone"),80),_clean(record.get("phone"),80),
-                     company_id)
+                     company_size,company_size,location,location,description,description,
+                     record_source,record_source,source_url,source_url,phone,phone,
+                     external_id,external_id,company_id)
                 )
                 updated += 1
             else:
                 company_id = _id()
                 await db.execute(
                     """INSERT INTO companies
-                    (id,name,domain,website,description,industry,location,source,source_url,phone,created_at,updated_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (company_id,name,domain,website,_clean(record.get("description"),2000),
-                     industry,location,source,source_url,_clean(record.get("phone"),80),stamp,stamp)
+                    (id,name,domain,website,description,industry,company_size,location,
+                     source,source_url,phone,external_id,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (company_id,name,domain,website,description,industry,company_size,location,
+                     record_source,source_url,phone,external_id,stamp,stamp)
                 )
                 added += 1
         await db.execute(
