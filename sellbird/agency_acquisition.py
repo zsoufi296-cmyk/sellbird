@@ -100,6 +100,18 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_decisions_company
       ON agency_lead_decisions(company_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_lead_cohorts (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+      filters_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agency_personalization_drafts (
+      id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      service_recommendation TEXT NOT NULL, report_text TEXT NOT NULL,
+      message_draft TEXT NOT NULL, follow_up_draft TEXT NOT NULL,
+      evidence_json TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_personalization_company
+      ON agency_personalization_drafts(company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_cost_events (
       id TEXT PRIMARY KEY, run_id TEXT REFERENCES agency_discovery_runs(id) ON DELETE SET NULL,
       provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
@@ -949,5 +961,200 @@ async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
             (snapshot["id"],)
         )).fetchall()
         return {"snapshot": dict(snapshot), "items": [dict(row) for row in rows]}
+    finally:
+        await db.close()
+
+
+# ── Reusable cohorts and human-review personalization drafts ───────────────
+COHORT_FIELDS = {"industry", "location", "source", "has_website"}
+
+
+def _validate_cohort_filters(filters):
+    if not isinstance(filters, dict) or len(filters) > len(COHORT_FIELDS):
+        raise ValueError("filters must be an object with supported fields")
+    clean = {}
+    for key, value in filters.items():
+        if key not in COHORT_FIELDS:
+            raise ValueError(f"unsupported cohort filter: {key}")
+        if key == "has_website":
+            if not isinstance(value, bool):
+                raise ValueError("has_website must be true or false")
+            clean[key] = value
+        else:
+            value = _clean(value, 160)
+            if not value:
+                raise ValueError(f"{key} filter cannot be empty")
+            clean[key] = value
+    return clean
+
+
+def _cohort_where(filters):
+    clauses, params = [], []
+    for key in ("industry", "location", "source"):
+        if key in filters:
+            clauses.append(f"{key} LIKE ?")
+            params.append("%" + filters[key] + "%")
+    if "has_website" in filters:
+        clauses.append("(website!='')" if filters["has_website"] else "(website='' OR website IS NULL)")
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+
+@router.get("/cohorts")
+async def list_lead_cohorts():
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT * FROM agency_lead_cohorts ORDER BY updated_at DESC"
+        )).fetchall()
+        return {"items":[{**dict(row),"filters":json.loads(row["filters_json"])} for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.post("/cohorts")
+async def create_lead_cohort(request: Request):
+    payload = await request.json()
+    try:
+        name = _clean(payload.get("name"),120)
+        if not name:
+            raise ValueError("cohort name is required")
+        filters = _validate_cohort_filters(payload.get("filters",{}))
+    except (ValueError,TypeError) as exc:
+        return JSONResponse({"error":str(exc)},400)
+    db = await _db()
+    try:
+        cohort_id = _id()
+        stamp = _now()
+        await db.execute(
+            "INSERT INTO agency_lead_cohorts(id,name,description,filters_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+            (cohort_id,name,_clean(payload.get("description"),1000),
+             json.dumps(filters,ensure_ascii=False),stamp,stamp)
+        )
+        await db.commit()
+        return {"id":cohort_id,"name":name,"filters":filters,"success":True}
+    finally:
+        await db.close()
+
+
+@router.get("/cohorts/{cohort_id}/members")
+async def get_lead_cohort_members(cohort_id: str, limit: int = 200, offset: int = 0):
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            "SELECT filters_json FROM agency_lead_cohorts WHERE id=?", (cohort_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"cohort not found"},404)
+        filters = json.loads(row["filters_json"])
+        where, params = _cohort_where(filters)
+        limit = max(1,min(int(limit),500))
+        offset = max(0,min(int(offset),1_000_000))
+        rows = await (await db.execute(
+            "SELECT id,name,domain,website,industry,location,source FROM companies" +
+            where + " ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?",
+            (*params,limit,offset)
+        )).fetchall()
+        return {"items":[dict(item) for item in rows],"filters":filters,"limit":limit,"offset":offset}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/personalize")
+async def create_lead_personalization(company_id: str):
+    """Create editable local drafts from recorded evidence; never sends anything."""
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
+            (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        observations = await (await db.execute(
+            "SELECT fact_type,value_text,evidence_url,confidence,observed_at "
+            "FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 30",
+            (company_id,)
+        )).fetchall()
+        audit = await (await db.execute(
+            "SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits "
+            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+        )).fetchone()
+        decision = await (await db.execute(
+            "SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions "
+            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+        )).fetchone()
+        facts = [dict(item) for item in observations]
+        signal_types = {item["fact_type"].lower() for item in facts}
+        recommendations = []
+        if {"booking_missing","no_booking"} & signal_types:
+            recommendations.append("CRM and appointment-booking workflow")
+        if {"poor_mobile","slow_site","website_audit_score"} & signal_types:
+            recommendations.append("Responsive website redesign and conversion optimization")
+        if {"weak_conversion","no_contact_form"} & signal_types:
+            recommendations.append("Lead-capture forms and CRM follow-up")
+        if not recommendations:
+            recommendations.append("Discovery call and website/conversion assessment")
+        service = "; ".join(dict.fromkeys(recommendations))
+        evidence = []
+        for fact in facts:
+            evidence.append({
+                "type":fact["fact_type"],"value":fact["value_text"],
+                "url":fact["evidence_url"],"confidence":fact["confidence"],
+                "observed_at":fact["observed_at"],
+            })
+        if audit:
+            evidence.extend(json.loads(audit["evidence_json"]))
+        verified_names = ", ".join(sorted({item["type"] for item in evidence if item.get("type")}))
+        company_name = company["name"]
+        report = (
+            f"Prospect research brief: {company_name}\\n"
+            f"Industry: {company['industry'] or 'Not verified'}\\n"
+            f"Location: {company['location'] or 'Not verified'}\\n"
+            f"Website: {company['website'] or 'Not recorded'}\\n"
+            f"Potential service fit: {service}\\n"
+            f"Latest audit: {audit['summary'] if audit else 'No website audit recorded.'}\\n"
+            f"Evidence types recorded: {verified_names or 'None'}\\n"
+            "Verification note: confirm every factual claim against its linked source before using externally."
+        )
+        message = (
+            f"Hello {company_name} team,\\n\\n"
+            f"I was reviewing your public website and noticed a possible opportunity around {service.lower()}. "
+            "I prepared a short, clearly-labelled concept showing how this could work for your business. "
+            "If this is relevant, you can review it and decide whether a conversation would be useful.\\n\\n"
+            "This is an editable draft. Verify the observations and personalize it before any use."
+        )
+        followup = (
+            f"Hello {company_name} team,\\n\\n"
+            "I wanted to follow up on the concept I prepared. If improving the website or lead-handling process "
+            "is not a current priority, no problem. Please let me know if you would prefer no further contact."
+        )
+        item_id = _id()
+        await db.execute(
+            """INSERT INTO agency_personalization_drafts
+            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (item_id,company_id,service,report,message,followup,
+             json.dumps(evidence,ensure_ascii=False),_now())
+        )
+        await db.commit()
+        return {
+            "id":item_id,"company_id":company_id,"service_recommendation":service,
+            "report_text":report,"message_draft":message,"follow_up_draft":followup,
+            "evidence":evidence,"decision":dict(decision) if decision else None,
+            "note":"Saved as editable drafts only. Nothing was sent and no prospect was contacted."
+        }
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/personalizations")
+async def list_lead_personalizations(company_id: str):
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT * FROM agency_personalization_drafts WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
+            (company_id,)
+        )).fetchall()
+        return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows]}
     finally:
         await db.close()
