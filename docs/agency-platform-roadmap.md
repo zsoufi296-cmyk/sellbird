@@ -65,9 +65,12 @@ the roadmap:
   Webstudio, Craft.js and Payload CMS. GrapesJS core is the leading embedded
   editor candidate; no dependency has been installed yet.
 
-The current website screen creates and tracks drafts only. It does not yet
-provide the visual drag-and-drop editor, rendered preview, asset manager,
-HTML/CSS export, approval records or production deployment. Service
+The current website screen creates and tracks drafts only. The product requirement
+is a real independent business website for each client, managed from Sellbird.
+It does not yet provide the visual drag-and-drop editor, rendered preview,
+asset manager, HTML/CSS export, client review/approval records or production
+deployment. The detailed multi-client website lifecycle and isolation
+requirements are recorded in docs/website-builder-research.md. Service
 catalogues, proposals, onboarding checklists, tasks, milestones, invoicing and
 client logins also remain future work. Tests have been authored but must pass
 in a real test run before this work is considered validated.
