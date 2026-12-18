@@ -1,5 +1,7 @@
 """Evidence-led agency acquisition API tests. All company data is fictional."""
 import asyncio
+import csv
+import io
 import sqlite3
 
 import pytest
@@ -161,6 +163,28 @@ def test_email_readiness_flags_null_mx_domains(client, acquisition_env, monkeypa
     assert response.status_code == 200
     assert response.json()["checks"]["mx"]["status"] == "null_mx"
     assert response.json()["status"] == "needs_review"
+
+
+def test_global_leads_csv_export_filters_and_neutralizes_formula_cells(client, acquisition_env):
+    imported = client.post("/api/agency/leads/import",json={
+        "source":"csv_export_test",
+        "leads":[{
+            "name":"=HYPERLINK(\"https://evil.example\",\"click\")",
+            "domain":"formula.example","website":"https://formula.example",
+            "industry":"Real Estate","location":"Dubai, UAE",
+            "description":"Public company profile",
+        }],
+    })
+    assert imported.status_code == 200
+    response = client.get("/api/agency/leads/export.csv?industry=Real%20Estate")
+    assert response.status_code == 200
+    assert "text/csv" in response.headers["content-type"]
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    exported = next(row for row in rows if row["domain"] == "formula.example")
+    assert exported["name"].startswith("'=HYPERLINK(")
+    assert exported["industry"] == "Real Estate"
+    assert "email" not in exported
+    assert response.headers["x-export-truncated"] == "false"
 
 
 def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acquisition_env):
