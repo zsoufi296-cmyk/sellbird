@@ -7161,7 +7161,7 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-fact">Fact type</label><input class="form-input" id="agency-acq-fact" maxlength="80" placeholder="booking_missing"></div>' +
     '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-value">Observed fact</label><input class="form-input" id="agency-acq-value" maxlength="4000" placeholder="No booking option found on contact page"></div>' +
     '<div class="form-group"><label class="form-label" for="agency-acq-confidence">Confidence (0–1)</label><input class="form-input" id="agency-acq-confidence" type="number" min="0" max="1" step="0.01" value="0.8"></div></div>' +
-    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-source-name">Source name</label><input class="form-input" id="agency-acq-source-name" placeholder="Manual website review"></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-source-name">Source name</label><input class="form-input" id="agency-acq-source-name" required placeholder="Manual website review"></div>' +
     '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-evidence">Evidence URL</label><input class="form-input" id="agency-acq-evidence" type="url" placeholder="https://company.example/contact"></div></div>' +
     '<button class="btn btn-secondary" type="button" onclick="addAgencyAcquisitionObservation()">Save observation</button>' +
     '<h3>Website audits (' + auditItems.length + ')</h3>' +
