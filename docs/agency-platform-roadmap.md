@@ -56,6 +56,9 @@ the roadmap:
   with planning/active/on-hold/completed/cancelled states, descriptions,
   target due dates, internal notes, protected API routes and a dashboard
   register.
+- **Task foundation:** project-owned tasks with todo/in-progress/blocked/done/
+  cancelled states, priority, due date, assignee label, internal notes, protected
+  CRUD API routes and a dashboard task register.
 - **Tests authored:** fictional-data persistence and dashboard API tests for
   the client and project foundations.
 - **Website draft foundation:** project-owned website records, bounded editor
@@ -74,9 +77,8 @@ real browser test. The product requirement remains real independent business
 websites for each client. Customer review/approval, asset upload, AI brief-to-site
 generation, domain routing, hosting and production deployment are not yet
 implemented. The detailed multi-client website lifecycle and isolation
-requirements are recorded in docs/website-builder-research.md. Service
-catalogues, proposals, onboarding checklists, tasks, milestones, invoicing and
-client logins also remain future work. Tests have been authored but must pass
+requirements are recorded in docs/website-builder-research.md. Service catalogues, proposals, onboarding checklists, milestones, invoicing
+and client logins also remain future work. Tests have been authored but must pass
 in a real test run before this work is considered validated.
 
 ## Phased roadmap
