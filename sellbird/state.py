@@ -1166,6 +1166,123 @@ class StateManager:
                 await db.commit()
         return await self.get_project(project_id)
 
+    # ── Agency project tasks ──
+
+    async def add_agency_task(self, task) -> str:
+        from sellbird.models.task import AgencyTask
+        if not isinstance(task, AgencyTask):
+            task = AgencyTask.model_validate(task)
+        if not task.id:
+            task.id = _new_id()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT 1 FROM agency_projects WHERE id = ?", (task.project_id,)
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    raise ValueError("project_id must refer to an existing agency project")
+            await db.execute(
+                """INSERT INTO agency_tasks
+                   (id, project_id, title, description, status, priority, due_date,
+                    assigned_to, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (task.id, task.project_id, task.title, task.description, task.status,
+                 task.priority, task.due_date, task.assigned_to, task.notes,
+                 task.created_at.isoformat(), task.updated_at.isoformat()),
+            )
+            await db.commit()
+        return task.id
+
+    async def get_agency_task(self, task_id: str) -> dict | None:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT t.*, p.name AS project_name, p.client_id,
+                          co.name AS company_name
+                   FROM agency_tasks t
+                   JOIN agency_projects p ON p.id = t.project_id
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id
+                   WHERE t.id = ?""", (task_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def list_agency_tasks(self, *, project_id: str | None = None,
+                                status: str | None = None,
+                                limit: int = 200) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        query = """SELECT t.*, p.name AS project_name, p.client_id,
+                          co.name AS company_name
+                   FROM agency_tasks t
+                   JOIN agency_projects p ON p.id = t.project_id
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id"""
+        clauses, params = [], []
+        if project_id:
+            clauses.append("t.project_id = ?")
+            params.append(project_id)
+        if status:
+            clauses.append("t.status = ?")
+            params.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += """ ORDER BY CASE t.priority WHEN 'urgent' THEN 0
+                     WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,
+                     CASE WHEN t.due_date = '' THEN 1 ELSE 0 END,
+                     t.due_date, t.created_at DESC LIMIT ?"""
+        params.append(limit)
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(query, tuple(params)) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
+
+    async def update_agency_task(self, task_id: str, *, title: str | None = None,
+                                 description: str | None = None,
+                                 status: str | None = None,
+                                 priority: str | None = None,
+                                 due_date: str | None = None,
+                                 assigned_to: str | None = None,
+                                 notes: str | None = None) -> dict | None:
+        from sellbird.models.task import AgencyTask
+        sets, params = [], []
+        if title is not None:
+            title = str(title).strip()
+            if not title:
+                raise ValueError("task title is required")
+            sets.append("title = ?")
+            params.append(title[:180])
+        if description is not None:
+            sets.append("description = ?")
+            params.append(str(description).strip()[:8000])
+        if status is not None:
+            status = AgencyTask.clean_status(status)
+            sets.append("status = ?")
+            params.append(status)
+        if priority is not None:
+            priority = AgencyTask.clean_priority(priority)
+            sets.append("priority = ?")
+            params.append(priority)
+        if due_date is not None:
+            due_date = AgencyTask.clean_date(due_date)
+            sets.append("due_date = ?")
+            params.append(due_date)
+        if assigned_to is not None:
+            sets.append("assigned_to = ?")
+            params.append(str(assigned_to).strip()[:180])
+        if notes is not None:
+            sets.append("notes = ?")
+            params.append(str(notes).strip()[:4000])
+        if sets:
+            sets.append("updated_at = ?")
+            params.extend([_utcnow().isoformat(), task_id])
+            async with self._connect() as db:
+                await db.execute(
+                    f"UPDATE agency_tasks SET {', '.join(sets)} WHERE id = ?",
+                    tuple(params),
+                )
+                await db.commit()
+        return await self.get_agency_task(task_id)
+
     # ── Agency website drafts and version history ──
 
     async def create_website(self, website, initial_project_data: dict) -> str:
