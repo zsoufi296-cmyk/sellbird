@@ -161,22 +161,27 @@ def test_html_audit_reports_mobile_seo_and_conversion_findings():
     assert report["score"] < 100
 
 
-def test_cohort_filters_are_saved_and_members_are_queryable(client, acquisition_env):
+def test_cohort_rules_are_saved_and_membership_snapshots_are_queryable(client, acquisition_env):
     created = client.post("/api/agency/cohorts", json={
         "name": "Consulting companies with websites",
         "description": "A reusable fictional test cohort",
-        "filters": {"industry": "Consulting", "has_website": True},
+        "rules": [
+            {"field": "industry", "operator": "contains", "value": "Consulting"},
+            {"field": "website", "operator": "has_value"},
+        ],
     })
     assert created.status_code == 200
     cohort_id = created.json()["id"]
+    refreshed = client.post(f"/api/agency/cohorts/{cohort_id}/refresh", json={})
+    assert refreshed.status_code == 200
+    assert refreshed.json()["member_count"] == 1
     members = client.get(f"/api/agency/cohorts/{cohort_id}/members")
     assert members.status_code == 200
-    assert [item["id"] for item in members.json()["items"]] == [acquisition_env["company_id"]]
+    assert [item["company_id"] for item in members.json()["items"]] == [acquisition_env["company_id"]]
     invalid = client.post("/api/agency/cohorts", json={
-        "name": "Unsafe", "filters": {"sql": "DROP TABLE companies"},
+        "name": "Unsafe", "rules": [{"field": "industry", "operator": "raw_sql", "value": "x"}],
     })
     assert invalid.status_code == 400
-
 
 def test_personalization_creates_local_drafts_from_recorded_evidence(client, acquisition_env):
     company_id = acquisition_env["company_id"]
