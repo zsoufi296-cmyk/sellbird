@@ -24,9 +24,13 @@ def advanced_env(tmp_path,monkeypatch):
         company=await state.add_company(Company(name="Acme",domain="acme.example"))
         client_id=await state.add_client(Client(company_id=company,status="active"))
         project_id=await state.add_project(Project(client_id=client_id,name="Website build"))
-        return client_id,project_id
-    client_id,project_id=asyncio.run(seed())
-    return {"token":dash.token_store.get(),"client_id":client_id,"project_id":project_id}
+        other_company=await state.add_company(Company(name="Other Client",domain="other.example"))
+        other_client_id=await state.add_client(Client(company_id=other_company,status="active"))
+        other_project_id=await state.add_project(Project(client_id=other_client_id,name="Other project"))
+        return client_id,project_id,other_client_id,other_project_id
+    client_id,project_id,other_client_id,other_project_id=asyncio.run(seed())
+    return {"token":dash.token_store.get(),"client_id":client_id,"project_id":project_id,
+            "other_client_id":other_client_id,"other_project_id":other_project_id}
 
 @pytest.fixture
 def client(advanced_env):
@@ -52,6 +56,12 @@ def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     assert client.patch(f"/api/agency/services/{sid}",json={"active":False}).json()["success"] is True
     assert client.get("/api/agency/services?active_only=true").json()["items"]==[]
 
+    wrong_project=client.post("/api/agency/proposals",json={
+        "client_id":client_id,"project_id":advanced_env["other_project_id"],"title":"Wrong project",
+        "items":[{"description":"Work","quantity":1,"unit_price_minor":100}]
+    })
+    assert wrong_project.status_code==400
+
     proposal=client.post("/api/agency/proposals",json={
         "client_id":client_id,"project_id":project,"title":"Website proposal",
         "items":[{"description":"Design and build","quantity":2,"unit_price_minor":150000,"service_id":sid}]
@@ -71,6 +81,8 @@ def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     assert client.get("/api/agency/onboarding?client_id="+client_id).json()["items"][0]["status"]=="done"
 
 def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
+    assert client.post("/api/agency/proposals",json={"client_id":advanced_env["client_id"],"title":"Fractional minor unit","items":[{"description":"Work","quantity":1,"unit_price_minor":1.5}]}).status_code==400
+    assert client.post("/api/agency/proposals",json={"client_id":advanced_env["client_id"],"title":"NaN quantity","items":[{"description":"Work","quantity":"NaN","unit_price_minor":100}]}).status_code==400
     assert client.post("/api/agency/milestones",json={"project_id":"missing","title":"Orphan"}).status_code==404
     assert client.post("/api/agency/milestones",json={"project_id":advanced_env["project_id"],"title":"Bad date","due_date":"next week"}).status_code==400
     assert client.post("/api/agency/services",json={"name":"Bad service","price_minor":-1}).status_code==400
