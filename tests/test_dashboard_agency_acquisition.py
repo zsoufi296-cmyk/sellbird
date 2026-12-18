@@ -430,6 +430,40 @@ def test_sales_pipeline_records_valid_transitions_and_history(client, acquisitio
     assert len(current["history"]) == 2
 
 
+def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Director",
+        "email": "jane@example.com", "source_url": "https://existing.example/team",
+    })
+    assert contact.status_code == 200
+    contact_id = contact.json()["contact_id"]
+
+    async def update_status(status):
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id, status)
+    asyncio.run(update_status("replied"))
+
+    synced = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert synced.status_code == 200
+    assert synced.json()["synced"] is True
+    assert synced.json()["stage"] == "interested"
+    assert "replied=1" in synced.json()["note"]
+
+    asyncio.run(update_status("meeting"))
+    meeting = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert meeting.status_code == 200
+    assert meeting.json()["stage"] == "meeting"
+
+    proposal = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage":"proposal"})
+    assert proposal.status_code == 200
+    preserved = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert preserved.status_code == 200
+    assert preserved.json()["synced"] is False
+    assert preserved.json()["stage"] == "proposal"
+
+
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "new_lead"})
