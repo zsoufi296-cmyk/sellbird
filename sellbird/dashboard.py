@@ -1164,6 +1164,17 @@ async def get_agency_website_versions(website_id: str, limit: int = 50):
     return await state.get_website_versions(website_id, limit=limit, include_data=False)
 
 
+@app.get("/api/agency/websites/{website_id}/versions/{version}")
+async def get_agency_website_version(website_id: str, version: int):
+    """Load one exact saved editor version for the future visual editor."""
+    state = _state()
+    await state.init_db()
+    record = await state.get_website_version(website_id, version)
+    if record is None:
+        return _refuse("No such website version.", 404)
+    return record
+
+
 @app.post("/api/agency/websites/{website_id}/versions")
 async def create_agency_website_version(website_id: str, request: Request):
     """Append a new immutable editor draft version; never publish it."""
