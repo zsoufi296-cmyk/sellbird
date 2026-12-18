@@ -65,13 +65,16 @@ def test_research_agent_only_promotes_fresh_high_confidence_source_linked_facts(
         {"fact_type":"booking_link","value_text":"https://booking.example.com",
          "confidence":0.99,"source_name":"Bad source","source_url":"file:///etc/passwd",
          "observed_at":"2026-12-18T10:00:00Z"},
+        {"fact_type":"decision_maker","value_text":"Private endpoint",
+         "confidence":0.99,"source_name":"Bad source","source_url":"http://127.0.0.1/admin",
+         "observed_at":"2026-12-18T10:00:00Z"},
     ]
     brief = ResearchAgent.build_brief(
         {"name":"Fictional Studio","industry":"Consulting","website":"https://example.com"},
         observations,None,contact_count=0,now=now,
     )
     assert [fact["fact_type"] for fact in brief["verified_facts"]] == ["services"]
-    assert len(brief["unverified_observations"]) == 3
+    assert len(brief["unverified_observations"]) == 4
     assert "Target customers: no current source-backed observation." in brief["unknowns"]
     assert brief["audit_status"] == "missing"
 
