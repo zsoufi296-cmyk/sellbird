@@ -406,6 +406,10 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     safe_preview = client.get(f"/api/agency/demos/{demo['id']}/preview?version=2").json()["html"]
     assert "<script" not in safe_preview.lower()
     assert "alert(1)" not in safe_preview
+    malformed = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": ["not-a-page-object"]},
+    })
+    assert malformed.status_code == 400
 
 
 def test_demo_preview_renderer_bounds_deep_trees_and_escapes_untrusted_text():
