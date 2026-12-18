@@ -91,10 +91,14 @@ def _transition_path(start: str, target: str) -> list[str]:
     }
     preferred_path = preferred.get((start,target))
     if preferred_path:
-        current = start
-        if all((step in TRANSITIONS.get(current,set()) and not (current := step) is None) for step in preferred_path):
-            if current == target:
-                return preferred_path
+        current, valid = start, True
+        for step in preferred_path:
+            if step not in TRANSITIONS.get(current,set()):
+                valid = False
+                break
+            current = step
+        if valid and current == target:
+            return preferred_path
     queue = [(start, [])]
     visited = {start}
     while queue:
