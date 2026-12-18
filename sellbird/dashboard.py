@@ -5203,3 +5203,8 @@ app.include_router(agency_acquisition_router)
 # Private prospect demo-site drafts and sandboxed local previews; no publication.
 from sellbird.agency_prospect_demos import router as agency_prospect_demos_router
 app.include_router(agency_prospect_demos_router)
+
+
+# Manual company-level sales pipeline; stage updates never trigger outreach.
+from sellbird.agency_sales_pipeline import router as agency_sales_pipeline_router
+app.include_router(agency_sales_pipeline_router)
