@@ -1569,9 +1569,10 @@ class StateManager:
                 "Could not synchronize agency CRM for prospect %s", prospect_id
             )
 
-    async def _sync_agency_company_pipeline(self, prospect_id: str, status: str):
+    async def _sync_agency_company_pipeline(self, prospect_id: str, status: str, conversation_stage: str = ""):
         """Advance the optional company CRM from linked contact or conversation activity."""
         target = (
+            "negotiation" if conversation_stage in {"negotiating", "closing"} else
             "meeting" if status in {"meeting", "meeting_booked"} else
             "proposal" if status == "accepted_offer" else
             "lost" if status in {"lost", "not_interested", "unsubscribe"} else
@@ -4007,10 +4008,10 @@ class StateManager:
             try:
                 async with self._connect() as db:
                     row = await (await db.execute(
-                        "SELECT prospect_id,intent FROM conversations WHERE id=?", (convo_id,)
+                        "SELECT prospect_id,intent,stage FROM conversations WHERE id=?", (convo_id,)
                     )).fetchone()
                 if row:
-                    await self._sync_agency_company_pipeline(row[0],row[1])
+                    await self._sync_agency_company_pipeline(row[0],row[1],row[2])
             except Exception:
                 logging.getLogger(__name__).exception(
                     "Could not synchronize agency CRM from conversation %s", convo_id
