@@ -2544,7 +2544,7 @@ async function loadAgencyWebsites() {
   document.getElementById('website-add').disabled = !projects.length;
   if (!websites.length) {
     list.innerHTML = emptyState(icon('companies'), 'No website drafts yet',
-      'Create a draft inside a delivery project, then open it in the visual editor to build and export the customer's site.');
+      "Create a draft inside a delivery project, then open it in the visual editor to build and export the customer's site.");
     return;
   }
   list.innerHTML = '<div class="table-card"><table><thead><tr><th>Website</th><th>Client / project</th><th>Status</th><th>Saved version</th><th>History</th></tr></thead><tbody>' +
