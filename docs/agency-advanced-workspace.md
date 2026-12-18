@@ -36,10 +36,12 @@ work; these endpoints have not yet been runtime-tested in this environment.
 The Projects workspace now includes screens for:
 - Creating, listing and updating milestones.
 - Creating and activating/deactivating catalogue services.
-- Creating draft proposals with a single priced line item and updating internal status.
+- Creating multi-line proposal drafts and updating internal status.
 - Creating and updating client onboarding checklist items.
+- Creating multi-line invoice drafts and viewing currency-separated finance totals.
+- Planning internal client appointments with overlap checks.
 
-The dashboard uses USD for the current service and proposal entry forms. The API stores integer minor currency units, and the proposal form creates one line item per draft. Multi-line proposal editing, printable/PDF proposal rendering, client-facing approval, payment processing, AI-generated proposal content, and customer notifications are not implemented. Internal invoice drafts and currency-separated finance summaries are documented in `docs/agency-finance-workspace.md`.
+The dashboard currently uses USD for service, proposal and invoice entry forms. The API stores integer minor currency units; proposal and invoice forms support multiple line items. Printable/PDF proposal rendering, client-facing approval, payment processing, AI-generated proposal content, and customer notifications are not implemented. Internal invoice drafts and currency-separated finance summaries are documented in `docs/agency-finance-workspace.md`.
 
 ## Validation
 
