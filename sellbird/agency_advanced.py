@@ -136,6 +136,15 @@ async def add_proposal(r:Request):
    project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
    if not project:return JSONResponse({"error":"project not found"},404)
    if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
+  for line in normalized:
+   service_id=clean(line.get("service_id"),64)
+   if service_id:
+    service=await (await d.execute("SELECT id,currency FROM agency_services WHERE id=?",(service_id,))).fetchone()
+    if not service:return JSONResponse({"error":"proposal references an unknown service"},404)
+    if service["currency"]!=currency:return JSONResponse({"error":"service currency does not match proposal currency"},400)
+    line["service_id"]=service_id
+   else:
+    line["service_id"]=None
   i=ident(); t=now()
   await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t)); await d.commit()
   return {"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
