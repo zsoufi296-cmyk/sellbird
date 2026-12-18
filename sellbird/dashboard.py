@@ -1161,7 +1161,7 @@ async def get_agency_website_versions(website_id: str, limit: int = 50):
     await state.init_db()
     if await state.get_website(website_id) is None:
         return _refuse("No such agency website.", 404)
-    return await state.get_website_versions(website_id, limit=limit)
+    return await state.get_website_versions(website_id, limit=limit, include_data=False)
 
 
 @app.post("/api/agency/websites/{website_id}/versions")
