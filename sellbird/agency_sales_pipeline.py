@@ -20,7 +20,7 @@ STAGES = (
     "meeting", "proposal", "negotiation", "won", "lost",
 )
 TRANSITIONS = {
-    "new_lead": {"contacted", "interested", "qualified", "lost"},
+    "new_lead": {"contacted", "interested", "qualified", "meeting", "lost"},
     "contacted": {"interested", "qualified", "meeting", "lost"},
     "interested": {"qualified", "meeting", "proposal", "lost"},
     "qualified": {"meeting", "proposal", "negotiation", "lost"},
@@ -141,6 +141,76 @@ async def get_company_pipeline(company_id: str):
             "next_action":"","next_action_at":"","notes":"","created_at":None,"updated_at":None,
         }
         return {"item":current,"history":[dict(event) for event in events],"stages":list(STAGES)}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/pipeline/sync-from-contacts")
+async def sync_pipeline_from_contacts(company_id: str):
+    """Advance company CRM from existing Sellbird contact states; never sends."""
+    db = await _db()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        company = await (await db.execute(
+            "SELECT id FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            await db.rollback()
+            return JSONResponse({"error":"company not found"},404)
+        rows = await (await db.execute(
+            "SELECT status,COUNT(*) AS count FROM prospects WHERE company_id=? GROUP BY status",
+            (company_id,)
+        )).fetchall()
+        counts = {str(row["status"] or "new"):int(row["count"]) for row in rows}
+        target = ""
+        if counts.get("meeting",0) or counts.get("meeting_booked",0):
+            target = "meeting"
+        elif any(counts.get(status,0) for status in ("interested","replied","accepted_offer")):
+            target = "interested"
+        elif counts.get("contacted",0):
+            target = "contacted"
+        current = await (await db.execute(
+            "SELECT * FROM agency_sales_pipeline WHERE company_id=?", (company_id,)
+        )).fetchone()
+        if not target:
+            await db.commit()
+            return {"synced":False,"stage":current["stage"] if current else "",
+                    "contact_counts":counts,"note":"No contact activity can advance the company stage."}
+        old_stage = current["stage"] if current else "new_lead"
+        rank = {stage:index for index,stage in enumerate(STAGES)}
+        if old_stage in {"won","lost"} or rank.get(target,-1) <= rank.get(old_stage,-1):
+            await db.commit()
+            return {"synced":False,"stage":old_stage,"contact_counts":counts,
+                    "note":"Existing company stage was preserved; contact sync never moves a stage backwards or reopens a terminal stage."}
+        if target not in TRANSITIONS.get(old_stage,set()):
+            await db.commit()
+            return {"synced":False,"stage":old_stage,"contact_counts":counts,
+                    "note":f"Stage transition {old_stage} to {target} requires manual review."}
+        stamp = _now()
+        reason = "Synced from Sellbird contact states: " + ", ".join(
+            f"{key}={counts[key]}" for key in sorted(counts)
+        )
+        if current:
+            await db.execute(
+                "UPDATE agency_sales_pipeline SET stage=?,updated_at=? WHERE company_id=?",
+                (target,stamp,company_id)
+            )
+        else:
+            await db.execute(
+                """INSERT INTO agency_sales_pipeline
+                (id,company_id,stage,next_action,next_action_at,notes,updated_at,created_at)
+                VALUES(?,?,?,'','','',?,?)""",
+                (_id(),company_id,target,stamp,stamp)
+            )
+        await db.execute(
+            """INSERT INTO agency_sales_stage_events
+            (id,company_id,from_stage,to_stage,reason,created_at)
+            VALUES(?,?,?,?,?,?)""",
+            (_id(),company_id,old_stage,target,reason,stamp)
+        )
+        await db.commit()
+        return {"synced":True,"from_stage":old_stage,"stage":target,
+                "contact_counts":counts,"note":"Company CRM advanced from recorded Sellbird contact activity. No message was sent."}
     finally:
         await db.close()
 
