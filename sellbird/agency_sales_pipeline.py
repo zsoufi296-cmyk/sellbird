@@ -1,7 +1,8 @@
-"""Manual company-level sales pipeline for the AI Business System.
+"""Company-level sales pipeline for the AI Business System.
 
-This records operator-entered CRM stages only. It does not read inboxes,
-send messages, book meetings or trigger external actions.
+Stages are operator-entered, with an optional explicit sync from existing
+Sellbird contact statuses. It does not read inboxes, send messages, book
+meetings or trigger external actions.
 """
 import uuid
 from datetime import datetime, timezone
