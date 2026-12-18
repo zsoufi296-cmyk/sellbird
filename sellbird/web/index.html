@@ -552,6 +552,29 @@
     <div id="agency-proposals-list" style="margin-top:14px"></div>
   </section>
   <section class="sec">
+    <h2>Invoice drafts</h2>
+    <p class="muted">Internal bookkeeping only. Saving or changing a status never sends an invoice or collects payment.</p>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (optional)</label><select class="form-input" id="invoice-project"><option value="">No project</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-title">Invoice title</label><input class="form-input" id="invoice-title" maxlength="180" placeholder="Website delivery"></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-description">Line description</label><input class="form-input" id="invoice-description" maxlength="500" placeholder="Design and development"></div>
+      <div class="form-group"><label class="form-label" for="invoice-quantity">Quantity</label><input class="form-input" id="invoice-quantity" type="number" min="0.01" step="0.01" value="1"></div>
+      <div class="form-group"><label class="form-label" for="invoice-unit-price">Unit price (USD)</label><input class="form-input" id="invoice-unit-price" type="number" min="0" step="0.01" placeholder="1500"></div>
+      <div class="form-group"><label class="form-label" for="invoice-tax">Tax amount (USD)</label><input class="form-input" id="invoice-tax" type="number" min="0" step="0.01" value="0"></div>
+      <div class="form-group"><label class="form-label" for="invoice-due">Due date</label><input class="form-input" id="invoice-due" type="date"></div>
+    </div>
+    <button class="btn btn-primary" id="invoice-add" type="button" onclick="addAgencyInvoice()">Save invoice draft</button>
+    <div id="agency-invoices-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
+    <h2>Finance overview</h2>
+    <p class="muted">Amounts stay separated by currency; approved invoices are shown as outstanding and paid status is recorded manually.</p>
+    <div id="agency-finance-summary"></div>
+  </section>
+  <section class="sec">
     <h2>Client onboarding checklist</h2>
     <div class="form-row">
       <div class="form-group" style="flex:2"><label class="form-label" for="onboarding-client">Client</label><select class="form-input" id="onboarding-client"><option value="">Choose a client…</option></select></div>
