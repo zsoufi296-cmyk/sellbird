@@ -1,0 +1,480 @@
+"""Evidence-led acquisition workspace: global leads, observations, audits, scoring and cost control.
+
+This module is local-first. It never crawls, contacts, emails, books, publishes or
+calls a paid provider. Discovery records are imported or entered by the operator.
+"""
+import json
+import re
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
+
+import aiosqlite
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from sellbird.paths import PROJECT_ROOT
+
+DB = PROJECT_ROOT / "data" / "sellbird.db"
+router = APIRouter(prefix="/api/agency", tags=["agency-acquisition"])
+
+MAX_BATCH = 100
+MAX_COST_MICROS = 10_000_000_000
+
+
+def _id():
+    return uuid.uuid4().hex
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _clean(value, limit=500):
+    return str(value or "").strip()[:limit]
+
+
+def _domain(value):
+    raw = _clean(value, 2048)
+    if not raw:
+        return ""
+    candidate = raw if "://" in raw else "https://" + raw
+    parsed = urlsplit(candidate)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("website must be a valid http(s) URL or domain")
+    if parsed.username or parsed.password:
+        raise ValueError("website URL cannot contain credentials")
+    host = parsed.hostname.lower().rstrip(".")
+    if host == "localhost" or "." not in host:
+        raise ValueError("website must use a public domain")
+    return host.encode("idna").decode("ascii")
+
+
+def _http_url(value, required=False):
+    raw = _clean(value, 2048)
+    if not raw and not required:
+        return ""
+    parsed = urlsplit(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("evidence_url must be an absolute http(s) URL")
+    if parsed.username or parsed.password:
+        raise ValueError("evidence_url cannot contain credentials")
+    return raw
+
+
+async def _db():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(DB, timeout=15)
+    db.row_factory = aiosqlite.Row
+    await db.execute("PRAGMA foreign_keys=ON")
+    await db.executescript("""
+    CREATE TABLE IF NOT EXISTS agency_discovery_runs (
+      id TEXT PRIMARY KEY, source TEXT NOT NULL, query TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'completed', records_seen INTEGER NOT NULL DEFAULT 0,
+      records_added INTEGER NOT NULL DEFAULT 0, records_updated INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT NOT NULL, completed_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agency_company_observations (
+      id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      fact_type TEXT NOT NULL, value_text TEXT NOT NULL DEFAULT '',
+      value_num REAL, source_name TEXT NOT NULL DEFAULT '',
+      evidence_url TEXT NOT NULL DEFAULT '', confidence REAL NOT NULL,
+      observed_at TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_obs_company
+      ON agency_company_observations(company_id, observed_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_website_audits (
+      id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      website TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
+      score INTEGER, findings_json TEXT NOT NULL DEFAULT '[]',
+      summary TEXT NOT NULL DEFAULT '', evidence_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_audits_company
+      ON agency_website_audits(company_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_lead_decisions (
+      id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      decision TEXT NOT NULL, score INTEGER NOT NULL, reasons_json TEXT NOT NULL,
+      rules_version TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_decisions_company
+      ON agency_lead_decisions(company_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_cost_events (
+      id TEXT PRIMARY KEY, run_id TEXT REFERENCES agency_discovery_runs(id) ON DELETE SET NULL,
+      provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'USD', amount_micros INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    );
+    """)
+    return db
+
+
+def _lead_dict(row):
+    item = dict(row)
+    return item
+
+
+@router.get("/leads")
+async def list_global_leads(q: str = "", industry: str = "", location: str = "",
+                            source: str = "", limit: int = 100, offset: int = 0):
+    db = await _db()
+    try:
+        clauses, params = [], []
+        for column, value in (("name", q), ("industry", industry),
+                              ("location", location), ("source", source)):
+            value = _clean(value, 160)
+            if value:
+                clauses.append(f"{column} LIKE ?")
+                params.append("%" + value + "%")
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, min(int(offset), 1_000_000))
+        rows = await (await db.execute(
+            "SELECT id,name,domain,website,description,industry,company_size,location,"
+            "source,source_url,phone,external_id,created_at,updated_at FROM companies"
+            + where + " ORDER BY updated_at DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset)
+        )).fetchall()
+        count = await (await db.execute(
+            "SELECT COUNT(*) FROM companies" + where, tuple(params)
+        )).fetchone()
+        return {"items": [_lead_dict(row) for row in rows], "total": int(count[0]),
+                "limit": limit, "offset": offset}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/import")
+async def import_global_leads(request: Request):
+    payload = await request.json()
+    records = payload.get("leads") if isinstance(payload, dict) else None
+    source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
+    if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
+        return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
+    db = await _db()
+    run_id, added, updated = _id(), 0, 0
+    stamp = _now()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        await db.execute(
+            "INSERT INTO agency_discovery_runs(id,source,query,status,records_seen,started_at,completed_at) "
+            "VALUES(?,?,?,'running',?,?,?)",
+            (run_id, source or "manual_import", _clean(payload.get("query"), 500), len(records), stamp, stamp)
+        )
+        for record in records:
+            if not isinstance(record, dict):
+                raise ValueError("each lead must be an object")
+            name = _clean(record.get("name"), 180)
+            if not name:
+                raise ValueError("each lead requires a company name")
+            domain = _domain(record.get("website") or record.get("domain"))
+            website = _clean(record.get("website"), 2048)
+            if website and "://" not in website:
+                website = "https://" + website
+            location = _clean(record.get("location"), 180)
+            industry = _clean(record.get("industry"), 120)
+            source_url = _http_url(record.get("source_url"))
+            existing = None
+            if domain:
+                existing = await (await db.execute(
+                    "SELECT id FROM companies WHERE lower(domain)=? LIMIT 1", (domain,)
+                )).fetchone()
+            if not existing:
+                existing = await (await db.execute(
+                    "SELECT id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
+                    "AND lower(trim(location))=lower(trim(?)) LIMIT 1", (name, location)
+                )).fetchone()
+            if existing:
+                company_id = existing["id"]
+                await db.execute(
+                    """UPDATE companies SET
+                    name=CASE WHEN ?='' THEN name ELSE ? END,
+                    domain=CASE WHEN ?='' THEN domain ELSE ? END,
+                    website=CASE WHEN ?='' THEN website ELSE ? END,
+                    industry=CASE WHEN ?='' THEN industry ELSE ? END,
+                    location=CASE WHEN ?='' THEN location ELSE ? END,
+                    description=CASE WHEN ?='' THEN description ELSE ? END,
+                    source=CASE WHEN ?='' THEN source ELSE ? END,
+                    source_url=CASE WHEN ?='' THEN source_url ELSE ? END,
+                    phone=CASE WHEN ?='' THEN phone ELSE ? END,
+                    updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                    (name,name,domain,domain,website,website,industry,industry,
+                     location,location,_clean(record.get("description"),2000),
+                     _clean(record.get("description"),2000),source,source,source_url,
+                     source_url,_clean(record.get("phone"),80),_clean(record.get("phone"),80),
+                     company_id)
+                )
+                updated += 1
+            else:
+                company_id = _id()
+                await db.execute(
+                    """INSERT INTO companies
+                    (id,name,domain,website,description,industry,location,source,source_url,phone,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (company_id,name,domain,website,_clean(record.get("description"),2000),
+                     industry,location,source,source_url,_clean(record.get("phone"),80),stamp,stamp)
+                )
+                added += 1
+        await db.execute(
+            "UPDATE agency_discovery_runs SET status='completed',records_added=?,records_updated=?,completed_at=? WHERE id=?",
+            (added, updated, _now(), run_id)
+        )
+        await db.commit()
+        return {"run_id": run_id, "seen": len(records), "added": added, "updated": updated,
+                "message": "Imported into Global Leads. No company was contacted."}
+    except (ValueError, TypeError) as exc:
+        await db.rollback()
+        return JSONResponse({"error": str(exc)}, 400)
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/observations")
+async def list_observations(company_id: str):
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT * FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 500",
+            (company_id,)
+        )).fetchall()
+        return {"items": [dict(row) for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/observations")
+async def add_observation(company_id: str, request: Request):
+    payload = await request.json()
+    try:
+        fact_type = _clean(payload.get("fact_type"), 80)
+        value_text = _clean(payload.get("value_text"), 4000)
+        value_num = payload.get("value_num")
+        confidence = float(payload.get("confidence", 1.0))
+        if not fact_type or (not value_text and value_num is None):
+            raise ValueError("fact_type and a text or numeric value are required")
+        if not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+        if value_num is not None:
+            value_num = float(value_num)
+            if value_num != value_num or value_num in (float("inf"), float("-inf")):
+                raise ValueError("value_num must be finite")
+        evidence_url = _http_url(payload.get("evidence_url"))
+        observed_at = _clean(payload.get("observed_at"), 64) or _now()
+        datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    db = await _db()
+    try:
+        exists = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
+        if not exists:
+            return JSONResponse({"error": "company not found"}, 404)
+        item_id = _id()
+        await db.execute(
+            """INSERT INTO agency_company_observations
+            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (item_id,company_id,fact_type,value_text,value_num,_clean(payload.get("source_name"),120),
+             evidence_url,confidence,observed_at,_now())
+        )
+        await db.commit()
+        return {"id": item_id, "success": True}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/audits")
+async def save_website_audit(company_id: str, request: Request):
+    payload = await request.json()
+    findings = payload.get("findings", [])
+    evidence = payload.get("evidence", [])
+    if not isinstance(findings, list) or len(findings) > 200 or not isinstance(evidence, list) or len(evidence) > 200:
+        return JSONResponse({"error": "findings and evidence must be lists of at most 200 items"}, 400)
+    try:
+        score = payload.get("score")
+        if score is not None and (isinstance(score, bool) or int(score) < 0 or int(score) > 100):
+            raise ValueError("score must be an integer from 0 to 100")
+        normalized_findings = []
+        for finding in findings:
+            if not isinstance(finding, dict):
+                raise ValueError("each finding must be an object")
+            normalized_findings.append({
+                "category": _clean(finding.get("category"), 60),
+                "severity": _clean(finding.get("severity"), 20),
+                "title": _clean(finding.get("title"), 180),
+                "detail": _clean(finding.get("detail"), 1200),
+            })
+        normalized_evidence = []
+        for item in evidence:
+            if not isinstance(item, dict):
+                raise ValueError("each evidence item must be an object")
+            normalized_evidence.append({
+                "url": _http_url(item.get("url"), required=True),
+                "description": _clean(item.get("description"), 500),
+                "captured_at": _clean(item.get("captured_at"), 64) or _now(),
+            })
+        website = _clean(payload.get("website"), 2048)
+        if website:
+            _domain(website)
+        else:
+            raise ValueError("website is required")
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    db = await _db()
+    try:
+        company = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
+        if not company:
+            return JSONResponse({"error": "company not found"}, 404)
+        audit_id = _id()
+        await db.execute(
+            """INSERT INTO agency_website_audits
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
+            VALUES(?,?,?,'recorded',?,?,?,?,?)""",
+            (audit_id,company_id,website,int(score) if score is not None else None,
+             json.dumps(normalized_findings,ensure_ascii=False),
+             _clean(payload.get("summary"),4000),
+             json.dumps(normalized_evidence,ensure_ascii=False),_now())
+        )
+        await db.commit()
+        return {"id": audit_id, "success": True, "status": "recorded",
+                "note": "Audit evidence recorded; this endpoint does not crawl or fetch the website."}
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/audits")
+async def list_website_audits(company_id: str):
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT * FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
+            (company_id,)
+        )).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["findings"] = json.loads(item.pop("findings_json"))
+            item["evidence"] = json.loads(item.pop("evidence_json"))
+            items.append(item)
+        return {"items": items}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/evaluate")
+async def evaluate_lead(company_id: str):
+    """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,website,industry,location FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error": "company not found"}, 404)
+        observations = await (await db.execute(
+            "SELECT fact_type,value_text,value_num,confidence FROM agency_company_observations WHERE company_id=?",
+            (company_id,)
+        )).fetchall()
+        audit = await (await db.execute(
+            "SELECT score,findings_json FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
+            (company_id,)
+        )).fetchone()
+        score, reasons = 0, []
+        if company["website"]:
+            score += 15; reasons.append({"rule":"has_website","points":15,"evidence":"Website recorded"})
+        else:
+            reasons.append({"rule":"no_website","points":-5,"evidence":"No website recorded"})
+        if company["industry"]:
+            score += 10; reasons.append({"rule":"industry_known","points":10,"evidence":company["industry"]})
+        if company["location"]:
+            score += 5; reasons.append({"rule":"location_known","points":5,"evidence":company["location"]})
+        if observations:
+            score += min(20, len(observations) * 4)
+            reasons.append({"rule":"research_depth","points":min(20,len(observations)*4),"evidence":f"{len(observations)} observations"})
+        if audit and audit["score"] is not None:
+            gap = 100 - int(audit["score"])
+            points = min(30, max(0, round(gap * 0.3)))
+            score += points
+            reasons.append({"rule":"website_audit_gap","points":points,"evidence":f"Latest audit score {audit['score']}/100"})
+        high = [o for o in observations if o["fact_type"].lower() in {"booking_missing","no_booking","slow_site","poor_mobile","weak_conversion"} and float(o["confidence"]) >= 0.7]
+        if high:
+            score += min(20, len(high)*10)
+            reasons.append({"rule":"verified_pain_signals","points":min(20,len(high)*10),"evidence":f"{len(high)} high-confidence pain signals"})
+        score = max(0,min(100,score))
+        decision = "accept" if score >= 60 else "review" if score >= 30 else "reject"
+        if not company["website"] and not observations:
+            decision = "review"
+        decision_id = _id()
+        await db.execute(
+            "INSERT INTO agency_lead_decisions(id,company_id,decision,score,reasons_json,rules_version,created_at) VALUES(?,?,?,?,?,?,?)",
+            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),"rules-v1",_now())
+        )
+        await db.commit()
+        return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
+                "reasons":reasons,"rules_version":"rules-v1",
+                "note":"Decision is a recommendation for human review, not permission to contact the company."}
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/decisions")
+async def list_lead_decisions(company_id: str):
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT * FROM agency_lead_decisions WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
+            (company_id,)
+        )).fetchall()
+        return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.post("/discovery/costs")
+async def record_discovery_cost(request: Request):
+    payload = await request.json()
+    try:
+        currency = _clean(payload.get("currency","USD"),3).upper()
+        if len(currency)!=3 or not currency.isascii() or not currency.isalpha():
+            raise ValueError("currency must be a three-letter ISO-style code")
+        amount = Decimal(str(payload.get("amount",0)))
+        if not amount.is_finite() or amount < 0:
+            raise ValueError("amount must be a finite non-negative number")
+        micros = int((amount * 1_000_000).to_integral_value())
+        if micros > MAX_COST_MICROS:
+            raise ValueError("cost amount exceeds the supported limit")
+        operation = _clean(payload.get("operation"),100)
+        if not operation:
+            raise ValueError("operation is required")
+        run_id = _clean(payload.get("run_id"),64)
+    except (ValueError,TypeError,InvalidOperation) as exc:
+        return JSONResponse({"error":str(exc)},400)
+    db = await _db()
+    try:
+        if run_id and not await (await db.execute("SELECT id FROM agency_discovery_runs WHERE id=?",(run_id,))).fetchone():
+            return JSONResponse({"error":"discovery run not found"},404)
+        item_id = _id()
+        await db.execute(
+            "INSERT INTO agency_cost_events(id,run_id,provider,operation,currency,amount_micros,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (item_id,run_id or None,_clean(payload.get("provider","manual"),80),operation,currency,micros,_clean(payload.get("note"),500),_now())
+        )
+        await db.commit()
+        return {"id":item_id,"amount":str(amount),"currency":currency,"success":True}
+    finally:
+        await db.close()
+
+
+@router.get("/discovery/summary")
+async def discovery_summary():
+    db = await _db()
+    try:
+        runs = await (await db.execute(
+            "SELECT COUNT(*) AS count,COALESCE(SUM(records_seen),0) AS seen,COALESCE(SUM(records_added),0) AS added,COALESCE(SUM(records_updated),0) AS updated FROM agency_discovery_runs"
+        )).fetchone()
+        costs = await (await db.execute(
+            "SELECT currency,COUNT(*) AS events,SUM(amount_micros) AS amount_micros FROM agency_cost_events GROUP BY currency ORDER BY currency"
+        )).fetchall()
+        return {"runs":dict(runs),"costs_by_currency":[dict(row) for row in costs],
+                "note":"Costs are grouped by currency; no currencies are combined."}
+    finally:
+        await db.close()
