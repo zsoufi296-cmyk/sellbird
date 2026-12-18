@@ -11,6 +11,16 @@ router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
 def ident(): return uuid.uuid4().hex[:12]
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
 def clean(v,n=500): return str(v or "").strip()[:n]
+def minor_units(value):
+ try:
+  amount=Decimal(str(value))
+  if isinstance(value,bool) or not amount.is_finite() or amount != amount.to_integral_value():
+   raise ValueError("price_minor must be a finite integer")
+  result=int(amount)
+  if result<0 or result>999999999999:raise ValueError("price_minor is outside the allowed range")
+  return result
+ except (InvalidOperation,TypeError,ValueError) as e:
+  raise ValueError(str(e) or "price_minor must be an integer")
 async def dbopen():
  DB.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(DB,timeout=15); d.row_factory=aiosqlite.Row
  await d.execute("PRAGMA foreign_keys=ON")
@@ -69,9 +79,9 @@ async def services(active_only:bool=False):
 @router.post("/services")
 async def add_service(r:Request):
  x=await r.json(); name=clean(x.get("name"),180); cur=clean(x.get("currency","USD"),3).upper(); billing=clean(x.get("billing_type","one_time"),20)
- try: price=int(x.get("price_minor",0))
- except (ValueError,TypeError):return JSONResponse({"error":"price_minor must be integer"},400)
- if not name or len(cur)!=3 or billing not in {"one_time","monthly","yearly"} or price<0:return JSONResponse({"error":"invalid service name, currency, billing type or price"},400)
+ try: price=minor_units(x.get("price_minor",0))
+ except ValueError as e:return JSONResponse({"error":str(e)},400)
+ if not name or len(cur)!=3 or not cur.isascii() or not cur.isalpha() or billing not in {"one_time","monthly","yearly"}:return JSONResponse({"error":"invalid service name, currency or billing type"},400)
  d=await dbopen()
  try:
   i=ident(); t=now(); await d.execute("INSERT INTO agency_services VALUES(?,?,?,?,?,?,?,?,?,?)",(i,name,clean(x.get("description"),4000),clean(x.get("category"),80),cur,price,billing,1,t,t)); await d.commit()
@@ -83,10 +93,11 @@ async def edit_service(i:str,r:Request):
  try:
   old=await (await d.execute("SELECT * FROM agency_services WHERE id=?",(i,))).fetchone()
   if not old:return JSONResponse({"error":"service not found"},404)
-  try:price=int(x.get("price_minor",old["price_minor"]))
-  except (ValueError,TypeError):return JSONResponse({"error":"invalid price"},400)
-  if price<0:return JSONResponse({"error":"price cannot be negative"},400)
-  await d.execute("UPDATE agency_services SET name=?,description=?,category=?,price_minor=?,active=?,updated_at=? WHERE id=?",(clean(x.get("name",old["name"]),180) or old["name"],clean(x.get("description",old["description"]),4000),clean(x.get("category",old["category"]),80),price,int(bool(x.get("active",old["active"]))),now(),i)); await d.commit(); return {"success":True}
+  try:price=minor_units(x.get("price_minor",old["price_minor"]))
+  except ValueError as e:return JSONResponse({"error":str(e)},400)
+  active=x.get("active",old["active"])
+  if not isinstance(active,(bool,int)) or int(active) not in {0,1}:return JSONResponse({"error":"active must be a boolean"},400)
+  await d.execute("UPDATE agency_services SET name=?,description=?,category=?,price_minor=?,active=?,updated_at=? WHERE id=?",(clean(x.get("name",old["name"]),180) or old["name"],clean(x.get("description",old["description"]),4000),clean(x.get("category",old["category"]),80),price,int(active),now(),i)); await d.commit(); return {"success":True}
  finally:await d.close()
 @router.get("/proposals")
 async def proposals(client_id:str=""):
