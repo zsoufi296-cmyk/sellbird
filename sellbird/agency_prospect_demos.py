@@ -65,10 +65,15 @@ async def _db():
     return db
 
 
-def _safe_node(node):
-    """Render only allow-listed GrapesJS JSON nodes as inert HTML."""
+def _safe_node(node, depth=0, budget=None):
+    """Render bounded, allow-listed GrapesJS JSON nodes as inert HTML."""
+    if budget is None:
+        budget = [5000]
+    if depth > 40 or budget[0] <= 0:
+        return ""
+    budget[0] -= 1
     if isinstance(node, list):
-        return "".join(_safe_node(item) for item in node[:5000])
+        return "".join(_safe_node(item, depth + 1, budget) for item in node[:5000])
     if isinstance(node, str):
         return html.escape(node)
     if not isinstance(node, dict):
@@ -95,7 +100,7 @@ def _safe_node(node):
     if tag == "a" and href.startswith("#") and not href.startswith("#//"):
         attrs.append(f' href="{html.escape(href, quote=True)}"')
     children = node.get("components", [])
-    inner = _safe_node(children)
+    inner = _safe_node(children, depth + 1, budget)
     if tag in {"img", "input", "meta", "link"}:
         return ""
     return f"<{tag}{''.join(attrs)}>{inner}</{tag}>"
