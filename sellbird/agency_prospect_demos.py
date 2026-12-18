@@ -81,7 +81,7 @@ def _safe_node(node, depth=0, budget=None):
     if node.get("type") == "textnode":
         return html.escape(_clean(node.get("content"), 12000))
     if node.get("type") == "text":
-        return _safe_node(node.get("components", []))
+        return _safe_node(node.get("components", []), depth + 1, budget)
     tag = str(node.get("tagName") or "div").lower()
     allowed_tags = {
         "main", "header", "footer", "section", "article", "div", "span",
