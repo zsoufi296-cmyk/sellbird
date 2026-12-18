@@ -1114,6 +1114,89 @@ async def update_agency_project(project_id: str, request: Request):
     return {"success": True, "project": record}
 
 
+# ── Agency project tasks ──
+
+
+@app.get("/api/agency/tasks")
+async def get_agency_tasks(project_id: str | None = None, status: str | None = None,
+                           limit: int = 200):
+    """List internal delivery tasks; no customer communication is triggered."""
+    from sellbird.models.task import AgencyTask
+    if status is not None:
+        try:
+            status = AgencyTask.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_agency_tasks(project_id=project_id, status=status, limit=limit)
+
+
+@app.post("/api/agency/tasks")
+async def create_agency_task(request: Request):
+    """Create an internal project task using fictional or operator-entered data."""
+    from sellbird.models.task import AgencyTask
+    body = await _json_body(request)
+    try:
+        task = AgencyTask(
+            project_id=str(body.get("project_id") or "").strip(),
+            title=str(body.get("title") or ""),
+            description=str(body.get("description") or "")[:8000],
+            status=body.get("status", "todo"),
+            priority=body.get("priority", "normal"),
+            due_date=str(body.get("due_date") or "")[:32],
+            assigned_to=str(body.get("assigned_to") or "")[:180],
+            notes=str(body.get("notes") or "")[:4000],
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid agency task: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        task_id = await state.add_agency_task(task)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_agency_task(task_id)
+    await state.log_action("agency_task_created", _who(request),
+                           {"task_id": task_id, "project_id": task.project_id})
+    return JSONResponse({"success": True, "task": record}, status_code=201)
+
+
+@app.patch("/api/agency/tasks/{task_id}")
+async def update_agency_task(task_id: str, request: Request):
+    """Update internal task progress; no external action is performed."""
+    from sellbird.models.task import AgencyTask
+    body = await _json_body(request)
+    allowed = ("title", "description", "status", "priority", "due_date", "assigned_to", "notes")
+    if not any(key in body for key in allowed):
+        return _refuse("Provide at least one task field to update.", 400)
+    values = {}
+    for key in ("status", "priority", "due_date"):
+        if key in body:
+            try:
+                cleaner = {"status": AgencyTask.clean_status,
+                           "priority": AgencyTask.clean_priority,
+                           "due_date": AgencyTask.clean_date}[key]
+                values[key] = cleaner(str(body.get(key) or ""))
+            except ValueError as exc:
+                return _refuse(str(exc), 400)
+    for key, maximum in (("title", 180), ("description", 8000),
+                         ("assigned_to", 180), ("notes", 4000)):
+        if key in body:
+            values[key] = str(body.get(key) or "")[:maximum]
+    state = _state()
+    await state.init_db()
+    try:
+        record = await state.update_agency_task(task_id, **values)
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
+    if record is None:
+        return _refuse("No such agency task.", 404)
+    await state.log_action("agency_task_updated", _who(request),
+                           {"task_id": task_id, "fields": sorted(body.keys())})
+    return {"success": True, "task": record}
+
+
 # ── Agency website drafts ──
 
 
