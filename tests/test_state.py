@@ -83,6 +83,28 @@ async def test_prospect_status_update(state):
 
 
 @pytest.mark.asyncio
+async def test_status_update_cannot_move_an_opted_out_contact_back_to_replied(state):
+    prospect_id = await state.add_prospect(Prospect(
+        first_name="Opted", last_name="Out", email="opted@example.com", title="Owner"
+    ))
+    await state.update_prospect_status(prospect_id,"opted_out")
+    await state.update_prospect_status(prospect_id,"replied")
+    saved = await state.get_prospect(prospect_id)
+    assert saved.status == "opted_out"
+
+
+@pytest.mark.asyncio
+async def test_status_update_cannot_move_a_booked_meeting_back_to_replied(state):
+    prospect_id = await state.add_prospect(Prospect(
+        first_name="Meeting", last_name="Booked", email="meeting@example.com", title="Owner"
+    ))
+    await state.update_prospect_status(prospect_id,"meeting")
+    await state.update_prospect_status(prospect_id,"replied")
+    saved = await state.get_prospect(prospect_id)
+    assert saved.status == "meeting"
+
+
+@pytest.mark.asyncio
 async def test_usage_tracking(state):
     """Usage increment should use UPSERT, not insert duplicate rows."""
     await state.increment_usage()
