@@ -636,6 +636,63 @@ async def get_company_research_brief(company_id: str):
         await db.close()
 
 
+@router.get("/leads/{company_id}/research/versions")
+async def list_company_research_versions(company_id: str):
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        rows = await (await db.execute(
+            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
+               WHERE company_id=? ORDER BY version DESC LIMIT 50""",
+            (company_id,)
+        )).fetchall()
+        items = []
+        for row in rows:
+            try:
+                brief = json.loads(row["brief_json"])
+                if not isinstance(brief,dict):
+                    brief = {}
+            except (TypeError,ValueError):
+                brief = {}
+            items.append({
+                "brief_id":row["id"],"version":row["version"],
+                "created_at":row["created_at"],
+                "summary":_clean(brief.get("summary"),500),
+                "audit_status":_clean(brief.get("audit_status"),24),
+                "verified_fact_count":len(brief.get("verified_facts") or []),
+                "unknown_count":len(brief.get("unknowns") or []),
+            })
+        return {"items":items,"total":len(items)}
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/research/versions/{version}")
+async def get_company_research_version(company_id: str, version: int):
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
+               WHERE company_id=? AND version=?""",
+            (company_id,version)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"research brief version not found"},404)
+        try:
+            brief = json.loads(row["brief_json"])
+            if not isinstance(brief,dict):
+                raise ValueError("saved research brief must be an object")
+        except (TypeError,ValueError):
+            return JSONResponse({"error":"saved research brief is unreadable"},500)
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
+    finally:
+        await db.close()
+
+
 @router.get("/leads/{company_id}/sources")
 async def list_lead_sources(company_id: str):
     db = await _db()
