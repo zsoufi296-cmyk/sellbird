@@ -43,6 +43,9 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /cohorts/{cohort_id}/members\`
 - \`POST /discovery/costs\`
 - \`GET /discovery/summary\`
+- \`GET /pipeline\`
+- \`GET /leads/{company_id}/pipeline\`
+- \`PUT /leads/{company_id}/pipeline\` — manual stage and next-action updates with transition history.
 
 ## Global Leads import and source discovery
 
