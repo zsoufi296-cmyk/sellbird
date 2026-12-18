@@ -1064,7 +1064,9 @@ async def _scan_call_with_deadline(function, *args, deadline):
     try:
         return await asyncio.wait_for(asyncio.to_thread(function,*args),timeout=remaining)
     except asyncio.TimeoutError as exc:
-        raise TimeoutError("website scan exceeded its overall time budget") from exc
+        if time.monotonic() >= deadline:
+            raise TimeoutError("website scan exceeded its overall time budget") from exc
+        raise
 
 
 async def _scan_public_site(raw_url: str):
@@ -1072,7 +1074,7 @@ async def _scan_public_site(raw_url: str):
     started = time.monotonic()
     deadline = started + SCAN_TOTAL_BUDGET_SECONDS
     queue, queued = [raw_url], {_scan_page_key(raw_url)}
-    pages, skipped, evidence = [], [], []
+    pages, skipped, evidence, scanned = [], [], [], set()
     while queue and len(pages) < SCAN_MAX_PAGES:
         if time.monotonic() >= deadline:
             skipped.append({"url":queue[0],"reason":"overall scan time budget reached"})
@@ -1090,6 +1092,10 @@ async def _scan_public_site(raw_url: str):
                 _fetch_public_html,page_url,deadline=deadline
             )
             elapsed_ms = int((time.monotonic()-page_started)*1000)
+            final_key = _scan_page_key(final_url)
+            if final_key in scanned:
+                continue
+            scanned.add(final_key)
             report = _analyse_html(final_url,html,elapsed_ms,byte_count)
             report["url"] = final_url
             report["http_status"] = status_code
