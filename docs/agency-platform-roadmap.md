@@ -61,15 +61,18 @@ the roadmap:
 - **Website draft foundation:** project-owned website records, bounded editor
   JSON payloads, append-only version history, protected local APIs, and a
   dashboard register for creating drafts and viewing saved version summaries.
-- **Builder research:** `docs/website-builder-research.md` compares GrapesJS,
-  Webstudio, Craft.js and Payload CMS. GrapesJS core is the leading embedded
-  editor candidate; no dependency has been installed yet.
+- **Website editor foundation:** GrapesJS 0.23.9 is pinned in
+  `sellbird/web/package.json`; a local asset-vendoring script, editor shell,
+  project JSON load/save, desktop/tablet/mobile device widths and standalone
+  HTML export are implemented in the dashboard code. Run the setup in
+  `sellbird/web/README.md` to install the browser bundles locally.
 
-The current website screen creates and tracks drafts only. The product requirement
-is a real independent business website for each client, managed from Sellbird.
-It does not yet provide the visual drag-and-drop editor, rendered preview,
-asset manager, HTML/CSS export, client review/approval records or production
-deployment. The detailed multi-client website lifecycle and isolation
+The website studio now has code for visual editing and HTML export, but the
+local GrapesJS browser assets must be installed and the editor still needs a
+real browser test. The product requirement remains real independent business
+websites for each client. Customer review/approval, asset upload, AI brief-to-site
+generation, domain routing, hosting and production deployment are not yet
+implemented. The detailed multi-client website lifecycle and isolation
 requirements are recorded in docs/website-builder-research.md. Service
 catalogues, proposals, onboarding checklists, tasks, milestones, invoicing and
 client logins also remain future work. Tests have been authored but must pass
@@ -112,7 +115,10 @@ leakage.
 ### Phase 3 — Website and automation studio
 
 - Generate website drafts from an approved brief, brand kit and content.
-- Provide preview and revision history before any deployment.
+- Provide a visual page editor, responsive preview, standalone export and
+  immutable revision history before any deployment.
+- Add asset management, customer review links and version-bound approvals.
+- Add isolated hosting/domain adapters with explicit publish and rollback approvals.
 - Add reusable automation templates for lead capture, CRM updates,
   appointment requests and customer follow-up.
 - Require a test run with synthetic data before enabling an integration.
