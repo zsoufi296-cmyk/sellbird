@@ -586,6 +586,9 @@ def _fetch_public_html(raw_url: str):
             if response.status < 200 or response.status >= 300:
                 raise ValueError(f"website returned HTTP {response.status}")
             content_type = (response.getheader("Content-Type") or "").lower()
+            content_encoding = (response.getheader("Content-Encoding") or "identity").lower()
+            if content_encoding not in {"", "identity"}:
+                raise ValueError("compressed website responses are not accepted")
             if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
                 raise ValueError("website response is not HTML")
             body = response.read(SCAN_MAX_BYTES + 1)
@@ -738,7 +741,7 @@ async def scan_company_website(company_id: str):
         metrics = report["metrics"]
         observations = [
             ("website_audit_score",str(report["score"]),float(report["score"])/100),
-            ("mobile_viewport",str(metrics["mobile_viewport"]),0.98),
+            ("poor_mobile",str(not metrics["mobile_viewport"]),0.98),
             ("booking_missing",str(not metrics["booking_link"]),0.90),
             ("weak_conversion",str(not (metrics["forms"] or metrics["contact_link"])),0.90),
         ]
