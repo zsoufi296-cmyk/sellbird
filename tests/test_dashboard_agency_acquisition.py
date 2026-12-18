@@ -287,6 +287,61 @@ def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, 
     assert "not permission to contact" in result["note"]
 
 
+def test_research_agent_builds_versioned_evidence_only_company_brief(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    fresh = client.post(f"/api/agency/leads/{company_id}/observations",json={
+        "fact_type":"services","value_text":"Commercial property management",
+        "source_name":"company website","evidence_url":"https://existing.example/services",
+        "confidence":0.95,
+    })
+    stale = client.post(f"/api/agency/leads/{company_id}/observations",json={
+        "fact_type":"technology","value_text":"Old CRM platform",
+        "source_name":"old profile","evidence_url":"https://existing.example/old-profile",
+        "confidence":0.99,"observed_at":"2000-01-01T00:00:00",
+    })
+    low = client.post(f"/api/agency/leads/{company_id}/observations",json={
+        "fact_type":"booking_provider","value_text":"Possibly Acme Booking",
+        "source_name":"unverified note","evidence_url":"https://existing.example/contact",
+        "confidence":0.4,
+    })
+    assert fresh.status_code == stale.status_code == low.status_code == 200
+
+    async def save_audit():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                """INSERT INTO agency_website_audits
+                (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("research-audit",company_id,"https://existing.example/","scanned",62,
+                 '[{"code":"booking_link_not_detected","severity":"warning","detail":"No booking link detected","page_url":"https://existing.example/"}]',
+                 "Current public audit","[]",acquisition._now()),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+    asyncio.run(save_audit())
+
+    built = client.post(f"/api/agency/leads/{company_id}/research")
+    assert built.status_code == 200
+    brief = built.json()
+    assert brief["agent"] == "ResearchAgent"
+    assert brief["version"] == 1
+    assert brief["audit_status"] == "fresh"
+    assert [fact["fact_type"] for fact in brief["verified_facts"]] == ["services"]
+    assert {item["fact_type"] for item in brief["unverified_observations"]} == {"technology","booking_provider"}
+    assert brief["opportunity_hypotheses"][0]["status"] == "requires_manual_confirmation"
+    assert any(item.startswith("Technology stack:") for item in brief["unknowns"])
+    assert "does not browse" in brief["evidence_policy"]
+
+    saved = client.get(f"/api/agency/leads/{company_id}/research")
+    assert saved.status_code == 200
+    assert saved.json()["brief_id"] == brief["brief_id"]
+    again = client.post(f"/api/agency/leads/{company_id}/research")
+    assert again.status_code == 200
+    assert again.json()["version"] == 2
+
+
 def test_stale_website_audit_is_not_used_for_lead_scoring(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     async def save_stale_audit():
