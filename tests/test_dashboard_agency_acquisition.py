@@ -467,6 +467,8 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
     })
     assert contact.status_code == 200
     contact_id = contact.json()["contact_id"]
+    # Create the agency CRM tables before the contact receives reply activity.
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").status_code == 200
 
     async def update_status(status):
         state = StateManager(db_path=str(dash.DB_PATH))
@@ -474,16 +476,19 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
         await state.update_prospect_status(contact_id, status)
     asyncio.run(update_status("replied"))
 
+    automatic = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert automatic.status_code == 200
+    assert automatic.json()["item"]["stage"] == "interested"
     synced = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
     assert synced.status_code == 200
-    assert synced.json()["synced"] is True
+    assert synced.json()["synced"] is False
     assert synced.json()["stage"] == "interested"
     assert synced.json()["contact_counts"]["replied"] == 1
 
     asyncio.run(update_status("meeting"))
-    meeting = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    meeting = client.get(f"/api/agency/leads/{company_id}/pipeline")
     assert meeting.status_code == 200
-    assert meeting.json()["stage"] == "meeting"
+    assert meeting.json()["item"]["stage"] == "meeting"
 
     proposal = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage":"proposal"})
     assert proposal.status_code == 200
