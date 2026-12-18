@@ -94,6 +94,10 @@ def test_audit_records_evidence_but_does_not_fetch_the_site(client, acquisition_
     assert audit["score"] == 42
     assert audit["findings"][0]["title"] == "No booking CTA"
     assert "does not crawl" in response.json()["note"]
+    mismatch = client.post(f"/api/agency/leads/{company_id}/audits", json={
+        "website": "https://unrelated.example", "findings": [], "evidence": [],
+    })
+    assert mismatch.status_code == 400
 
 
 def test_cost_control_groups_currency_and_rejects_invalid_values(client):
