@@ -109,7 +109,7 @@ Only after the operator-led acquisition system demonstrates repeatable results: 
 - Reusable cohorts support allow-listed company-field rules and immutable dated membership snapshots.
 - Personalization prepares editable evidence-linked research briefs, service recommendations, message drafts and follow-up drafts; it does not send them.
 - Discovery cost events are recorded in integer micro-units and summarized by currency.
-- Existing local website builder and local Ollama copy generation are reusable foundations, but per-prospect demo generation and public preview hosting still need dedicated workflows.
+- Prospect-specific demo generation now reuses the local Ollama copy generator, stores immutable JSON versions and renders an allow-listed HTML preview inside a sandboxed iframe with an unofficial-demo banner. It does not scrape brand assets, generate images, host or publish the demo. Visual editing and broader QA remain outstanding.
 - Existing CRM, proposals, appointments, reporting and asset library remain available.
 - Tests have been added for the acquisition APIs. They must pass in CI before this feature is considered validated.
 
