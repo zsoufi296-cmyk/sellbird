@@ -12,6 +12,9 @@ const target = resolve(webRoot, 'vendor');
 await mkdir(target, { recursive: true });
 await copyFile(resolve(source, 'grapes.min.js'), resolve(target, 'grapes.min.js'));
 await copyFile(resolve(source, 'css/grapes.min.css'), resolve(target, 'grapes.min.css'));
+const jszipEntry = require.resolve('jszip');
+const jszipRoot = dirname(dirname(jszipEntry));
+await copyFile(resolve(jszipRoot, 'dist/jszip.min.js'), resolve(target, 'jszip.min.js'));
 await cp(resolve(source, 'fonts'), resolve(target, 'fonts'), {recursive: true, force: true}).catch((error) => {
   if (error.code !== 'ENOENT') throw error;
 });
