@@ -108,8 +108,8 @@ def _safe_node(node, depth=0, budget=None):
 
 def _render_preview(name, project_data):
     pages = project_data.get("pages") if isinstance(project_data, dict) else []
-    if not isinstance(pages, list) or not pages:
-        raise ValueError("demo version has no pages")
+    if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
+        raise ValueError("demo version has no valid pages")
     body = _safe_node(pages[0].get("component", {}))
     title = html.escape(_clean(name, 180) or "Concept demo")
     return f"""<!doctype html>
@@ -283,6 +283,8 @@ async def preview_prospect_demo(demo_id: str, version: int = 0, page: int = 0):
         if not isinstance(pages,list) or page < 0 or page >= len(pages):
             return JSONResponse({"error":"requested demo page does not exist"},400)
         selected_page = pages[page]
+        if not isinstance(selected_page, dict):
+            return JSONResponse({"error":"demo page must be an object"},400)
         try:
             rendered = _render_preview(demo["name"],{"pages":[selected_page]})
         except ValueError as exc:
@@ -299,8 +301,10 @@ async def preview_prospect_demo(demo_id: str, version: int = 0, page: int = 0):
 async def save_prospect_demo_version(demo_id: str, request: Request):
     payload = await request.json()
     project_data = payload.get("project_data") if isinstance(payload,dict) else None
-    if not isinstance(project_data,dict) or not isinstance(project_data.get("pages"),list):
-        return JSONResponse({"error":"project_data with a pages list is required"},400)
+    pages = project_data.get("pages") if isinstance(project_data,dict) else None
+    if (not isinstance(pages,list) or not 1 <= len(pages) <= 20
+            or any(not isinstance(page,dict) for page in pages)):
+        return JSONResponse({"error":"project_data must contain 1-20 page objects"},400)
     encoded = json.dumps(project_data,ensure_ascii=False)
     if len(encoded.encode("utf-8")) > MAX_PROJECT_BYTES:
         return JSONResponse({"error":"project data exceeds the 2 MB limit"},413)
