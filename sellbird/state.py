@@ -20,6 +20,7 @@ import aiosqlite
 
 from sellbird.models.company import Company
 from sellbird.models.client import Client
+from sellbird.models.project import Project
 from sellbird.models.prospect import Prospect
 from sellbird.models.campaign import Campaign, EmailStep  # noqa: F401 (EmailStep re-exported)
 from sellbird.models.conversation import Conversation, Message  # noqa: F401
@@ -696,6 +697,25 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_agency_clients_status
       ON agency_clients(status, updated_at);
     """,
+    # ── v25: agency delivery projects ──
+    # Projects belong to an agency client, never directly to a prospect.
+    # This keeps delivery records separate from outreach and sales activity.
+    """
+    CREATE TABLE IF NOT EXISTS agency_projects (
+      id TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL REFERENCES agency_clients(id),
+      name TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'planning',
+      start_date TEXT DEFAULT '',
+      due_date TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_projects_client
+      ON agency_projects(client_id, status, updated_at);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -1013,6 +1033,94 @@ class StateManager:
                 )
                 await db.commit()
         return await self.get_client(client_id)
+
+    # ── Agency delivery projects ──
+
+    async def add_project(self, project: Project) -> str:
+        """Create a delivery project for an existing agency client."""
+        if not project.id:
+            project.id = _new_id()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT 1 FROM agency_clients WHERE id = ?", (project.client_id,)
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    raise ValueError("client_id must refer to an existing agency client")
+            await db.execute(
+                """INSERT INTO agency_projects
+                   (id, client_id, name, description, status, start_date, due_date,
+                    notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (project.id, project.client_id, project.name, project.description,
+                 project.status, project.start_date, project.due_date, project.notes,
+                 project.created_at.isoformat(), project.updated_at.isoformat()),
+            )
+            await db.commit()
+        return project.id
+
+    async def get_project(self, project_id: str) -> dict | None:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT p.*, c.company_id, co.name AS company_name
+                   FROM agency_projects p
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id
+                   WHERE p.id = ?""", (project_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def list_projects(self, *, client_id: str | None = None,
+                            status: str | None = None, limit: int = 100) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        query = """SELECT p.*, c.company_id, co.name AS company_name
+                   FROM agency_projects p
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id"""
+        clauses, params = [], []
+        if client_id:
+            clauses.append("p.client_id = ?")
+            params.append(client_id)
+        if status:
+            clauses.append("p.status = ?")
+            params.append(status)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY p.updated_at DESC, p.id LIMIT ?"
+        params.append(limit)
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(query, tuple(params)) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
+
+    async def update_project(self, project_id: str, *, status: str | None = None,
+                             description: str | None = None, due_date: str | None = None,
+                             notes: str | None = None) -> dict | None:
+        sets, params = [], []
+        if status is not None:
+            status = Project.clean_status(status)
+            sets.append("status = ?")
+            params.append(status)
+        if description is not None:
+            sets.append("description = ?")
+            params.append(str(description).strip()[:8000])
+        if due_date is not None:
+            sets.append("due_date = ?")
+            params.append(str(due_date).strip()[:32])
+        if notes is not None:
+            sets.append("notes = ?")
+            params.append(str(notes).strip()[:4000])
+        if sets:
+            sets.append("updated_at = ?")
+            params.extend([_utcnow().isoformat(), project_id])
+            async with self._connect() as db:
+                await db.execute(
+                    f"UPDATE agency_projects SET {', '.join(sets)} WHERE id = ?",
+                    tuple(params),
+                )
+                await db.commit()
+        return await self.get_project(project_id)
 
     # ── Prospects (Contacts) ──
 
