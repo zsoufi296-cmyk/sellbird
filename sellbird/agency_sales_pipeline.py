@@ -178,6 +178,9 @@ async def update_company_pipeline(company_id: str, request: Request):
                     (_id(),company_id,old_stage,stage,reason,stamp)
                 )
         else:
+            if stage != "new_lead":
+                await db.rollback()
+                return JSONResponse({"error":"a new company pipeline entry must start at new_lead"},409)
             await db.execute(
                 "INSERT INTO agency_sales_pipeline(id,company_id,stage,next_action,next_action_at,notes,updated_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
                 (_id(),company_id,stage,next_action,next_action_at,notes,stamp,stamp)
