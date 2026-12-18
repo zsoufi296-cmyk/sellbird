@@ -70,6 +70,10 @@ validated production release:
   use a model running on the same computer to generate structured copy and a
   four-page editable website draft. It requires Ollama and a local model to be
   installed; no hosted AI API is called by this feature.
+- **Client asset library:** local client-scoped storage for PNG, JPEG, WEBP and
+  PDF files, with 8 MiB upload limits, file-signature checks, random storage
+  names, optional project ownership and authenticated downloads. SVG and
+  arbitrary HTML are rejected.
 - **Tests and documentation:** dedicated API tests and implementation notes
   have been added for the new agency modules.
 
