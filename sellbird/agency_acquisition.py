@@ -779,6 +779,29 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
+def _set_scan_timeout(connection, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("website scan exceeded its total time limit")
+    sock = getattr(connection, "sock", None)
+    if sock is not None:
+        sock.settimeout(remaining)
+
+
+def _read_scan_body(response, connection, limit, deadline, label):
+    """Read in bounded chunks against one total deadline, not a per-read timeout."""
+    body = bytearray()
+    while len(body) <= limit:
+        _set_scan_timeout(connection, deadline)
+        chunk = response.read1(min(64 * 1024, limit + 1 - len(body)))
+        if not chunk:
+            break
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ValueError(f"{label} exceeds the {limit // 1024} KB limit")
+    return bytes(body)
+
+
 def _fetch_robots(raw_url: str):
     """Fetch robots.txt through the same pinned-public-IP transport and fail closed."""
     parsed = urlsplit(raw_url)
@@ -795,6 +818,7 @@ def _fetch_robots(raw_url: str):
         if parsed.scheme == "https"
         else _PinnedHTTPConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS)
     )
+    deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
     try:
         connection.request("GET", "/robots.txt", headers={
             "User-Agent": "Sellbird-Site-Audit/1.0 (+operator-initiated; no tracking)",
@@ -802,6 +826,7 @@ def _fetch_robots(raw_url: str):
             "Accept-Encoding": "identity",
             "Connection": "close",
         })
+        _set_scan_timeout(connection, deadline)
         response = connection.getresponse()
         if response.status in {404, 410}:
             return True, robots_url
@@ -831,6 +856,7 @@ def _fetch_public_html(raw_url: str):
     current = raw_url
     original_host = None
     https_required = False
+    deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
     for redirect_count in range(SCAN_MAX_REDIRECTS + 1):
         parsed = urlsplit(current)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -867,10 +893,10 @@ def _fetch_public_html(raw_url: str):
                 "Accept-Encoding": "identity",
                 "Connection": "close",
             })
+            _set_scan_timeout(connection, deadline)
             response = connection.getresponse()
             if response.status in {301, 302, 303, 307, 308}:
                 location = response.getheader("Location", "")
-                response.read(1024)
                 if not location or redirect_count >= SCAN_MAX_REDIRECTS:
                     raise ValueError("website redirect limit reached or missing Location")
                 current = urljoin(current, location)
@@ -883,9 +909,7 @@ def _fetch_public_html(raw_url: str):
                 raise ValueError("compressed website responses are not accepted")
             if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
                 raise ValueError("website response is not HTML")
-            body = response.read(SCAN_MAX_BYTES + 1)
-            if len(body) > SCAN_MAX_BYTES:
-                raise ValueError("HTML response exceeds the 2 MB scan limit")
+            body = _read_scan_body(response, connection, SCAN_MAX_BYTES, deadline, "HTML response")
             charset = response.headers.get_content_charset() or "utf-8"
             try:
                 html = body.decode(charset, errors="replace")
