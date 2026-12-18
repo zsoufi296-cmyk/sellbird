@@ -7135,14 +7135,16 @@ async function selectAgencyAcquisitionCompany(companyId) {
   selectedAcquisitionCompanyId = companyId;
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
-  const [observations, audits, decisions, demos] = await Promise.all([
+  const [observations, audits, decisions, demos, pipeline] = await Promise.all([
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
   ]);
-  if (!observations || !audits || !decisions || !demos) { panel.innerHTML = offlineState(); return; }
+  if (!observations || !audits || !decisions || !demos || !pipeline) { panel.innerHTML = offlineState(); return; }
   const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [], demoItems = demos.items || [];
+  const pipelineItem = pipeline.item || {}, pipelineHistory = pipeline.history || [];
   panel.innerHTML =
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
     '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
@@ -7174,7 +7176,25 @@ async function selectAgencyAcquisitionCompany(companyId) {
       escHtml(d.decision.toUpperCase()) + ' · ' + Number(d.score) + '/100</b><p class="muted">' +
       escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
       '<p class="muted">This company has not been evaluated yet.</p>') +
-    '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>' +
+    '<h3>Sales CRM pipeline</h3>' +
+     '<p class="muted">Manual company stage tracking only. Changing a stage does not send a message or create a meeting.</p>' +
+     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-sales-stage">Stage</label><select class="form-input" id="agency-sales-stage">' +
+       pipeline.stages.map(stage => '<option value="' + escHtml(stage) + '"' +
+         (pipelineItem.stage === stage ? ' selected' : '') + '>' + escHtml(stage.replace(/_/g, ' ')) + '</option>').join('') +
+       '</select></div><div class="form-group" style="flex:2"><label class="form-label" for="agency-sales-next-action">Next action</label>' +
+       '<input class="form-input" id="agency-sales-next-action" maxlength="500" value="' + escHtml(pipelineItem.next_action || '') + '" placeholder="Review proposal draft"></div>' +
+       '<div class="form-group"><label class="form-label" for="agency-sales-next-at">Next action time (ISO with timezone)</label>' +
+       '<input class="form-input" id="agency-sales-next-at" value="' + escHtml(pipelineItem.next_action_at || '') + '" placeholder="2026-12-20T10:00:00+01:00"></div></div>' +
+     '<div class="form-group"><label class="form-label" for="agency-sales-notes">Internal notes</label>' +
+       '<textarea class="form-input" id="agency-sales-notes" rows="3" maxlength="4000">' + escHtml(pipelineItem.notes || '') + '</textarea></div>' +
+     '<div class="form-group"><label class="form-label" for="agency-sales-reason">Reason for stage change (optional)</label>' +
+       '<input class="form-input" id="agency-sales-reason" maxlength="500" placeholder="Why this opportunity moved stage"></div>' +
+     '<button class="btn btn-secondary" type="button" onclick="saveAgencySalesPipeline()">Save CRM stage</button>' +
+     (pipelineHistory.length ? '<h4>Stage history</h4>' + pipelineHistory.slice(0,10).map(event =>
+       '<p class="muted">' + escHtml(event.from_stage || 'start') + ' → ' + escHtml(event.to_stage) +
+       ' · ' + escHtml(event.reason || '') + ' · ' + escHtml(event.created_at) + '</p>').join('') :
+       '<p class="muted">No stage changes recorded yet.</p>') +
+     '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>' +
      '<h3>Prospect demo websites (' + demoItems.length + ')</h3>' +
      (demoItems.length ? demoItems.map(d => '<div class="card"><b>' + escHtml(d.name) + '</b><p class="muted">Version ' +
        Number(d.current_version) + ' · ' + escHtml(d.status) + ' · Local model: ' + escHtml(d.model) + '</p>' +
@@ -7427,4 +7447,25 @@ async function loadAgencyProspectDemoVersions(demoId) {
       escHtml(item.created_at || '') + '</p><button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
       jsq(demoId) + ',' + Number(item.version) + ')">Preview this version</button></div>').join('') :
       '<p class="muted">No saved versions.</p>');
+}
+
+
+async function saveAgencySalesPipeline() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/pipeline', {
+    method: 'PUT', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      stage: document.getElementById('agency-sales-stage').value,
+      next_action: document.getElementById('agency-sales-next-action').value,
+      next_action_at: document.getElementById('agency-sales-next-at').value,
+      notes: document.getElementById('agency-sales-notes').value,
+      reason: document.getElementById('agency-sales-reason').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save CRM stage.', 'error');
+    return;
+  }
+  showToast('CRM stage saved manually.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
 }
