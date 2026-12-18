@@ -99,12 +99,12 @@ class ResearchAgent:
                 "source_url": source_url,
                 "observed_at": _text(item.get("observed_at"), 80),
             }
-            if _fresh(item.get("observed_at"), now) and confidence >= 0.70 and _public_http_url(source_url) and value:
+            if _fresh(item.get("observed_at"), now) and confidence >= 0.70 and _valid_evidence_url(source_url) and value:
                 verified_facts.append(record)
             else:
                 record["review_reason"] = (
                     "stale_or_missing_timestamp" if not _fresh(item.get("observed_at"), now)
-                    else "missing_or_invalid_source_url" if not _public_http_url(source_url)
+                    else "missing_or_invalid_source_url" if not _valid_evidence_url(source_url)
                     else "confidence_below_0.70" if confidence < 0.70
                     else "empty_value"
                 )
@@ -131,7 +131,7 @@ class ResearchAgent:
                         "code": _text(finding.get("code"), 100),
                         "severity": _text(finding.get("severity"), 24),
                         "detail": detail,
-                        "evidence_url": evidence_url if _public_http_url(evidence_url) else "",
+                        "evidence_url": evidence_url if _valid_evidence_url(evidence_url) else "",
                     }
                     website_findings.append(entry)
                     if detail and entry["severity"].lower() in {"warning", "error"}:
