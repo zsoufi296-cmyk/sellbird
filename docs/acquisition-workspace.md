@@ -13,7 +13,7 @@ The first acquisition foundation is implemented as a local, authenticated API.
 
 ## API
 
-All endpoints are under `/api/acquisition` and inherit the dashboard's existing authentication guard.
+All endpoints are under `/api/agency` and inherit the dashboard's existing authentication guard.
 
 - `GET /leads`
 - `POST /leads`
