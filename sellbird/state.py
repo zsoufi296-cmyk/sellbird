@@ -2304,6 +2304,12 @@ class StateManager:
             await db.execute("UPDATE prospects SET status = 'meeting', updated_at = ? WHERE id = ?",
                              (_utcnow().isoformat(), prospect_id))
             await db.commit()
+        try:
+            await self._sync_agency_company_pipeline(prospect_id,"meeting")
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not synchronize agency CRM for booked meeting prospect %s", prospect_id
+            )
         change = await self.set_stage(prospect_id, "meeting_booked", by=by, reason="meeting booked",
                                       manual=by != "sellbird")
         await self.record_event("meeting.booked", {
