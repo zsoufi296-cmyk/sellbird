@@ -809,9 +809,12 @@ def _fetch_robots(raw_url: str):
     if parsed.username or parsed.password or not parsed.hostname:
         raise ValueError("robots check refuses credentials or invalid hosts")
     host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if parsed.scheme not in {"http", "https"} or port not in {80, 443}:
+    if parsed.scheme not in {"http", "https"}:
         raise ValueError("robots check only supports standard public HTTP/HTTPS")
+    expected_port = 443 if parsed.scheme == "https" else 80
+    if parsed.port is not None and parsed.port != expected_port:
+        raise ValueError("robots check only supports the standard port for its scheme")
+    port = expected_port
     pinned_ip = _resolve_public_host(host, port)
     robots_url = f"{parsed.scheme}://{host}/robots.txt"
     connection = (
@@ -874,9 +877,10 @@ def _fetch_public_html(raw_url: str):
             original_host = host
         elif host != original_host:
             raise ValueError("cross-host redirects are blocked")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        if port not in {80, 443}:
-            raise ValueError("only standard HTTP and HTTPS ports are allowed")
+        expected_port = 443 if parsed.scheme == "https" else 80
+        if parsed.port is not None and parsed.port != expected_port:
+            raise ValueError("only the standard port for the HTTP/HTTPS scheme is allowed")
+        port = expected_port
         pinned_ip = _resolve_public_host(host, port)
         path = parsed.path or "/"
         if parsed.query:
