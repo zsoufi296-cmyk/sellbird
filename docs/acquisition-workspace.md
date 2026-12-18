@@ -9,7 +9,7 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 3. Save reusable AND-rule cohorts and refresh them to create dated membership snapshots.
 4. Review native Sellbird observations alongside agency-specific facts with source, evidence URL, timestamp and confidence.
 5. Run an operator-initiated, bounded same-origin public website scan (up to five HTML pages).
-6. Evaluate the company using deterministic, explainable rules; repeated facts are deduplicated and evidence older than 180 days (or missing a valid timestamp) is excluded from qualification scoring.
+6. Evaluate the company using deterministic, explainable rules-v2; repeated facts are deduplicated and observations/audits older than 180 days (or missing a valid timestamp) are excluded from qualification scoring.
 7. Prepare an evidence-linked research brief and editable message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer.
 8. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
 9. Record manual discovery costs, sync completed Sellbird run costs idempotently and view totals grouped by currency.
