@@ -46,40 +46,46 @@ competing CRM.
 
 ## Implementation status
 
-The current development branch contains the first, deliberately small slice of
-the roadmap:
+The current development branch now contains a broad internal agency-workspace
+foundation. These are implemented code paths and authored tests, not yet a
+validated production release:
 
-- **Client foundation:** a client record linked one-to-one to an existing
-  company, lifecycle status, internal notes, protected list/create/update API,
-  and a dashboard register.
-- **Project foundation:** delivery project records linked to agency clients,
-  with planning/active/on-hold/completed/cancelled states, descriptions,
-  target due dates, internal notes, protected API routes and a dashboard
-  register.
-- **Task foundation:** project-owned tasks with todo/in-progress/blocked/done/
-  cancelled states, priority, due date, assignee label, internal notes, protected
-  CRUD API routes and a dashboard task register.
-- **Tests authored:** fictional-data persistence and dashboard API tests for
-  the client and project foundations.
-- **Website draft foundation:** project-owned website records, bounded editor
-  JSON payloads, append-only version history, protected local APIs, and a
-  dashboard register for creating drafts and viewing saved version summaries.
-- **Website editor foundation:** GrapesJS 0.23.9 is pinned in
-  `sellbird/web/package.json`; a local asset-vendoring script, editor shell,
-  project JSON load/save, general-business/real-estate/consulting/dental starter
-templates, multi-page editing, desktop/tablet/mobile device widths and static
-multi-page ZIP export are implemented in the dashboard code. Run the setup in
-  `sellbird/web/README.md` to install the browser bundles locally.
+- **Client and project foundation:** agency client records linked to existing
+  companies; delivery projects linked to clients; protected APIs and dashboard
+  management.
+- **Delivery execution:** project tasks, milestones, due dates, priorities,
+  blockers and per-client onboarding checklists.
+- **Commercial foundation:** reusable service catalogue, internal proposal
+  drafts with calculated line items, invoice drafts with multiple line items
+  and tax, invoice status tracking, and finance summaries grouped by currency.
+  No proposal or invoice is sent and no payment is collected.
+- **Internal scheduling:** client/project appointment plans with timezone-aware
+  UTC storage, overlap checks and planned/completed/cancelled states. This is
+  not connected to Google Calendar or another booking provider; it sends no
+  invitations and creates no external booking.
+- **Website studio:** project-owned website drafts, append-only version history,
+  a GrapesJS visual editor integration, responsive device widths, multi-page
+  editing and static ZIP export.
+- **Local-model website copy generation:** an optional Ollama integration can
+  use a model running on the same computer to generate structured copy and a
+  four-page editable website draft. It requires Ollama and a local model to be
+  installed; no hosted AI API is called by this feature.
+- **Tests and documentation:** dedicated API tests and implementation notes
+  have been added for the new agency modules.
 
-The website studio now has code for visual editing and HTML export, but the
-local GrapesJS browser assets must be installed and the editor still needs a
-real browser test. The product requirement remains real independent business
-websites for each client. Customer review/approval, asset upload, AI brief-to-site
-generation, domain routing, hosting and production deployment are not yet
-implemented. The detailed multi-client website lifecycle and isolation
-requirements are recorded in docs/website-builder-research.md. Service catalogues, proposals, onboarding checklists, milestones, invoicing
-and client logins also remain future work. Tests have been authored but must pass
-in a real test run before this work is considered validated.
+**Validation still outstanding:** the Python test suite has not been run, no
+GitHub Actions run has been observed for the current pull request, and the
+GrapesJS/JSZip browser bundles have not yet been installed or exercised in a
+real browser. Local Ollama generation is covered with a stubbed test only; no
+real model call has been run. Do not treat these modules as production-ready
+until those checks pass.
+
+The next major gaps are client-facing review and version-bound approvals,
+client-scoped asset storage, richer multi-line proposal editing and printable
+documents, calendar-provider availability adapters, automation templates,
+role-based client/staff access, and isolated hosting/domain deployment with
+explicit approval and rollback. No external communications, calendar bookings,
+website publishing, payment processing or autopilot have been enabled.
 
 ## Phased roadmap
 
