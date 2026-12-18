@@ -478,6 +478,36 @@
     <h2>Project register</h2>
     <div id="agency-projects-list"><span class="skel"></span><span class="skel"></span></div>
   </section>
+  <section class="sec">
+    <h2>Delivery tasks</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="task-project">Project</label>
+        <select class="form-input" id="task-project"><option value="">Loading projects…</option></select>
+      </div>
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="task-title">Task</label>
+        <input class="form-input" id="task-title" maxlength="180" placeholder="Prepare homepage content">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="task-priority">Priority</label>
+        <select class="form-input" id="task-priority">
+          <option value="normal">Normal</option><option value="low">Low</option>
+          <option value="high">High</option><option value="urgent">Urgent</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="task-due">Due date</label>
+        <input class="form-input" id="task-due" type="date">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="task-assignee">Assigned to</label>
+        <input class="form-input" id="task-assignee" maxlength="180" placeholder="Team member">
+      </div>
+    </div>
+    <button class="btn btn-primary" type="button" id="task-add" onclick="addAgencyTask()">Add task</button>
+    <div id="agency-tasks-list" style="margin-top:16px"><span class="skel"></span></div>
+  </section>
 </div>
 
 <!-- Agency website studio drafts -->
