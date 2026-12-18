@@ -295,7 +295,7 @@ async def _dns_records(name: str, record_type: str):
         return records
     except (dns.resolver.NoAnswer,dns.resolver.NXDOMAIN):
         return []
-    except (dns.resolver.NoNameservers,dns.exception.Timeout,OSError):
+    except (dns.exception.DNSException,OSError):
         return None
 
 
