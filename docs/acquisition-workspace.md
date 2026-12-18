@@ -57,7 +57,7 @@ Cohorts use allow-listed fields and operators, parameterized SQL and AND logic. 
 
 ## Website scanner safety and scope
 
-The scanner fetches one public HTML document only. It resolves the hostname, rejects non-public IP addresses, pins the TCP connection to the validated public IP, disables proxy use, blocks cross-host redirects, allows only standard HTTP/HTTPS ports, applies an eight-second socket timeout and a two-megabyte response limit, and rejects compressed responses. It does not execute JavaScript, fetch assets, submit forms, access authenticated pages or contact the company.
+The scanner checks the same host's robots.txt first and fails closed when access is disallowed or the policy cannot be safely read (404/410 means no robots file). It then fetches one public HTML document only. It resolves the hostname, rejects non-public IP addresses, pins each TCP connection to the validated public IP, disables proxy use, blocks cross-host redirects, allows only standard HTTP/HTTPS ports, applies an eight-second socket timeout and a two-megabyte HTML response limit, and rejects compressed responses. It does not execute JavaScript, fetch assets, submit forms, access authenticated pages or contact the company.
 
 The scan records HTML-derived findings, metrics, evidence and carefully qualified observations such as “booking link not detected on the scanned page.” It is a technical first-pass, not a full Lighthouse/PageSpeed, Core Web Vitals, accessibility or multi-page SEO audit. A single page cannot establish site-wide quality or prove that a booking/contact tool is absent elsewhere.
 
