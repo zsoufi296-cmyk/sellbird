@@ -2667,6 +2667,16 @@ async function openAgencyWebsiteEditor(websiteId, websiteName) {
   const savedProject = projectData && Array.isArray(projectData.pages) && projectData.pages.length
     ? projectData : starterWebsiteProject();
   agencyWebsiteEditor.loadProjectData(savedProject);
+  if (!Array.isArray(savedProject.styles) || !savedProject.styles.length) {
+    agencyWebsiteEditor.setStyle(
+      'body{margin:0;font-family:Arial,sans-serif;color:#172033;line-height:1.6}' +
+      '.hero{padding:88px 8%;background:#eef3fa;text-align:center}' +
+      '.hero h1{font-size:clamp(32px,5vw,56px);line-height:1.1;margin:0 auto 18px;max-width:850px}' +
+      '.hero p{font-size:18px;max-width:680px;margin:0 auto 24px}' +
+      '.hero a{display:inline-block;padding:12px 22px;border-radius:7px;background:#2457d6;color:#fff;text-decoration:none}' +
+      '#services{padding:64px 8%;text-align:center}#contact{padding:48px 8%;background:#172033;color:#fff;text-align:center}'
+    );
+  }
   status.textContent = 'Draft editor · latest saved version v' + (agencyWebsiteEditorVersion || 1);
 }
 
