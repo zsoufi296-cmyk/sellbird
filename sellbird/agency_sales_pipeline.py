@@ -78,9 +78,23 @@ async def _db():
 
 
 def _transition_path(start: str, target: str) -> list[str]:
-    """Find the shortest valid forward path through the governed CRM stages."""
+    """Find a valid evidence-respecting path through governed CRM stages."""
     if start == target:
         return []
+    preferred = {
+        ("new_lead","proposal"): ["interested","proposal"],
+        ("contacted","proposal"): ["interested","proposal"],
+        ("new_lead","negotiation"): ["interested","proposal","negotiation"],
+        ("contacted","negotiation"): ["interested","proposal","negotiation"],
+        ("interested","negotiation"): ["proposal","negotiation"],
+        ("meeting","negotiation"): ["proposal","negotiation"],
+    }
+    preferred_path = preferred.get((start,target))
+    if preferred_path:
+        current = start
+        if all((step in TRANSITIONS.get(current,set()) and not (current := step) is None) for step in preferred_path):
+            if current == target:
+                return preferred_path
     queue = [(start, [])]
     visited = {start}
     while queue:
