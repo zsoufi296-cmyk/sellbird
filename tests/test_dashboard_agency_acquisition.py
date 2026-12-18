@@ -462,6 +462,12 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
     assert preserved.status_code == 200
     assert preserved.json()["synced"] is False
     assert preserved.json()["stage"] == "proposal"
+    won = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage":"won"})
+    assert won.status_code == 200
+    terminal = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert terminal.status_code == 200
+    assert terminal.json()["synced"] is False
+    assert terminal.json()["stage"] == "won"
 
 
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
