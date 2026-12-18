@@ -209,6 +209,21 @@ def test_personalization_creates_local_drafts_from_recorded_evidence(client, acq
     assert saved[0]["company_id"] == company_id
 
 
+def test_personalization_does_not_turn_low_confidence_signals_into_sales_claims(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "booking_missing", "value_text": "Booking link not observed",
+        "source_name": "unverified_import", "evidence_url": "https://existing.example/",
+        "confidence": 0.25,
+    })
+    result = client.post(f"/api/agency/leads/{company_id}/personalize")
+    assert result.status_code == 200
+    data = result.json()
+    assert "appointment-booking" not in data["service_recommendation"]
+    assert "not independently verified" in data["report_text"]
+    assert data["evidence"][0]["confidence"] == pytest.approx(0.25)
+
+
 def test_saved_cohort_creates_a_dated_snapshot_using_safe_filters(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     payload = {
