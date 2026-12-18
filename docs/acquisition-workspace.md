@@ -50,7 +50,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /pipeline\`
 - \`GET /leads/{company_id}/pipeline\`
 - \`PUT /leads/{company_id}/pipeline\` — authenticated manual stage and next-action updates with validated transitions, UTC-normalized action times, and append-only stage history. Stages are `new_lead`, `contacted`, `interested`, `qualified`, `meeting`, `proposal`, `negotiation`, `won`, and `lost`; saving a stage never sends a message or creates a meeting.
-- `POST /leads/{company_id}/pipeline/sync-from-contacts` — reconcile the company stage from existing Sellbird contact statuses. New contact activity also advances the CRM automatically when Sellbird records `contacted`, `replied`/`interested`, or `meeting`; it never moves a stage backwards or reopens `won`/`lost`. No message or meeting is created.
+- `POST /leads/{company_id}/pipeline/sync-from-contacts` — reconcile the company stage from existing Sellbird contact statuses. New contact activity advances the CRM automatically when Sellbird records `contacted`, `replied`/`interested`, or `meeting`; Handler-classified objections/questions map to `interested`, accepted offers map to `proposal`, and explicit no/unsubscribe intents map to `lost`. It never moves a stage backwards or reopens `won`/`lost`. No message or meeting is created by the CRM sync.
 
 ## Global Leads import and source discovery
 
