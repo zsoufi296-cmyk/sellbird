@@ -139,6 +139,5 @@ async def test_agency_client_rejects_unknown_status():
 
 @pytest.mark.asyncio
 async def test_agency_client_requires_existing_company(state):
-    from aiosqlite import IntegrityError
-    with pytest.raises(IntegrityError):
+    with pytest.raises(ValueError, match="existing company"):
         await state.add_client(Client(company_id="missing-company"))
