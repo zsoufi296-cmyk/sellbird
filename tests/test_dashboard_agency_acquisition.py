@@ -614,6 +614,10 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     assert "A clear consulting concept" in html
     assert "<script" not in html.lower()
     assert "default-src 'none'" in html
+    qa = client.get(f"/api/agency/demos/{demo['id']}/qa")
+    assert qa.status_code == 200
+    assert qa.json()["status"] == "passed"
+    assert qa.json()["page_count"] == 4
     services_page = client.get(f"/api/agency/demos/{demo['id']}/preview?page=1")
     assert services_page.status_code == 200
     assert services_page.json()["page_name"] == "Services"
@@ -634,6 +638,10 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     safe_preview = client.get(f"/api/agency/demos/{demo['id']}/preview?version=2").json()["html"]
     assert "<script" not in safe_preview.lower()
     assert "alert(1)" not in safe_preview
+    unsafe_version_qa = client.get(f"/api/agency/demos/{demo['id']}/qa?version=2")
+    assert unsafe_version_qa.status_code == 200
+    assert unsafe_version_qa.json()["status"] == "passed_with_warnings"
+    assert any(item["code"] == "MISSING_PRIMARY_HEADING" for item in unsafe_version_qa.json()["findings"])
     malformed = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
         "project_data": {"pages": ["not-a-page-object"]},
     })
