@@ -7153,10 +7153,11 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
     '<h3>People and contacts (' + contactItems.length + ')</h3>' +
-    (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Source</th></tr></thead><tbody>' +
+    (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Phone</th><th>LinkedIn</th><th>Source</th></tr></thead><tbody>' +
       contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
         escHtml(person.title || '—') + '</td><td>' + escHtml(person.email || '—') + '</td><td>' +
-        escHtml(person.email_status || 'unverified') + '</td><td>' +
+        escHtml(person.email_status || 'unverified') + '</td><td>' + escHtml(person.phone || '—') + '</td><td>' +
+        (person.linkedin_url ? '<a href="' + escHtml(person.linkedin_url) + '" target="_blank" rel="noopener noreferrer">Profile</a>' : '—') + '</td><td>' +
         (person.source_url ? '<a href="' + escHtml(person.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : escHtml(person.source || '—')) +
         '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No linked contacts yet.</p>') +
     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-first">First name</label><input class="form-input" id="agency-contact-first" maxlength="100" required></div>' +
