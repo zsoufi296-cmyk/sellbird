@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/agency", tags=["agency-acquisition"])
 
 MAX_BATCH = 100
 MAX_COST_MICROS = 10_000_000_000
+LEAD_RULES_VERSION = "rules-v2"
 
 
 def _id():
@@ -852,11 +853,11 @@ async def evaluate_lead(company_id: str):
         decision_id = _id()
         await db.execute(
             "INSERT INTO agency_lead_decisions(id,company_id,decision,score,reasons_json,rules_version,created_at) VALUES(?,?,?,?,?,?,?)",
-            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),"rules-v1",_now())
+            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),LEAD_RULES_VERSION,_now())
         )
         await db.commit()
         return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
-                "reasons":reasons,"rules_version":"rules-v1",
+                "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
                 "fresh_observation_count":len(fresh_observations),
                 "stale_observation_count":stale_observation_count,
                 "note":"Decision is a recommendation for human review, not permission to contact the company."}
