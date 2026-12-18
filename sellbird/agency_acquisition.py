@@ -1028,10 +1028,13 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
         raw_href = _clean(anchor.get("href"), 1000)
         if not raw_href or raw_href.startswith(("#","mailto:","tel:","javascript:","data:")):
             continue
-        candidate = urlsplit(urljoin(page_url, raw_href))
-        if candidate.scheme not in {"http","https"} or not candidate.hostname:
+        try:
+            candidate = urlsplit(urljoin(page_url, raw_href))
+            if candidate.scheme not in {"http","https"} or not candidate.hostname:
+                continue
+            host = candidate.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        except (ValueError,UnicodeError):
             continue
-        host = candidate.hostname.encode("idna").decode("ascii").lower().rstrip(".")
         try:
             port = candidate.port or (443 if candidate.scheme == "https" else 80)
         except ValueError:
