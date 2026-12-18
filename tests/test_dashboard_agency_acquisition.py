@@ -294,7 +294,7 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
     html = """<!doctype html><html><head><title>Existing Studio</title>
       <meta name="description" content="A fictional studio">
       <meta name="viewport" content="width=device-width, initial-scale=1"></head>
-      <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/contact">Contact us</a></body></html>"""
+      <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/">Home</a><a href="/contact">Contact us</a></body></html>"""
     monkeypatch.setattr(acquisition, "_fetch_robots", lambda url: (True, "https://existing.example/robots.txt"))
     monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
         url, html, 200, len(html.encode("utf-8"))
@@ -327,7 +327,8 @@ def test_scanner_link_extraction_keeps_only_same_origin_html_navigation():
       <a href="/app.js">Script</a>
       <a href="mailto:hello@example.com">Email</a>
       <a href="#top">Top</a>
-      <a href="/services">Duplicate</a>"""
+      <a href="/services">Duplicate</a>
+      <a href="https://existing.example:bad-port/path">Malformed port</a>"""
     links = acquisition._extract_internal_page_links("https://existing.example/",html)
     assert links == [
         "https://existing.example/services",
