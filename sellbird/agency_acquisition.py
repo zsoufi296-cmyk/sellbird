@@ -332,7 +332,7 @@ async def inspect_company_email_readiness(company_id: str):
         "dmarc":{"status":dmarc,"records":dmarc_records,"policy":dmarc_policy},
         "dkim":{"status":"unavailable" if all(item is None for item in results[3:]) else "selector_found" if dkim_found else "not_detected_among_common_selectors","selectors":dkim_found},
     }
-    dns_unavailable = mx_records is None or root_txt is None or dmarc_txt is None
+    dns_unavailable = mx_records is None or root_txt is None or dmarc_txt is None or all(item is None for item in results[3:])
     ready = bool(mx_records) and spf=="present" and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
     return {
         "company_id":company_id,"domain":domain,
