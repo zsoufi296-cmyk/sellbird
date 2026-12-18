@@ -74,6 +74,8 @@ validated production release:
   PDF files, with 8 MiB upload limits, file-signature checks, random storage
   names, optional project ownership and authenticated downloads. SVG and
   arbitrary HTML are rejected.
+- **Reporting:** a read-only agency overview reports client, project, task, website,
+  proposal, invoice and asset counts, overdue tasks, and currency-separated invoice totals.
 - **Tests and documentation:** dedicated API tests and implementation notes
   have been added for the new agency modules.
 
@@ -84,10 +86,10 @@ real browser. Local Ollama generation is covered with a stubbed test only; no
 real model call has been run. Do not treat these modules as production-ready
 until those checks pass.
 
-The next major gaps are client-facing review and version-bound approvals,
-client-scoped asset storage, richer multi-line proposal editing and printable
-documents, calendar-provider availability adapters, automation templates,
-role-based client/staff access, and isolated hosting/domain deployment with
+The next major gaps are a secure client review portal and version-bound
+approvals, printable proposal/invoice documents, calendar-provider availability
+adapters, automation templates, role-based client/staff access, richer financial
+and profitability reporting, and isolated hosting/domain deployment with
 explicit approval and rollback. No external communications, calendar bookings,
 website publishing, payment processing or autopilot have been enabled.
 
@@ -117,6 +119,8 @@ messages or creating external commitments.
 - Use reusable onboarding checklists for access, brand assets, content,
   integrations, approvals and launch requirements.
 - Store files and configuration references with client-level access boundaries.
+- A local asset library now supports validated client/project-scoped file storage;
+  extend it with retention controls and stronger tenant permissions before client login.
 - Add delivery projects, milestones, tasks, assignees, due dates and blockers.
 - Record customer approvals as dated events with the exact artifact/version
   approved.
