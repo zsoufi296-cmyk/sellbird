@@ -407,6 +407,15 @@ def test_research_agent_builds_versioned_evidence_only_company_brief(client, acq
     assert again.status_code == 200
     assert again.json()["version"] == 2
 
+    history = client.get(f"/api/agency/leads/{company_id}/research/versions")
+    assert history.status_code == 200
+    assert [item["version"] for item in history.json()["items"]] == [2,1]
+    old_version = client.get(f"/api/agency/leads/{company_id}/research/versions/1")
+    assert old_version.status_code == 200
+    assert old_version.json()["brief_id"] == brief["brief_id"]
+    missing = client.get(f"/api/agency/leads/{company_id}/research/versions/99")
+    assert missing.status_code == 404
+
 
 def test_stale_website_audit_is_not_used_for_lead_scoring(client, acquisition_env):
     company_id = acquisition_env["company_id"]
