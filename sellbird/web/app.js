@@ -7001,9 +7001,11 @@ async function exportAgencyAcquisitionLeadsCsv() {
   const q = document.getElementById('agency-acq-filter-q')?.value.trim();
   const industry = document.getElementById('agency-acq-filter-industry')?.value.trim();
   const location = document.getElementById('agency-acq-filter-location')?.value.trim();
+  const source = document.getElementById('agency-acq-filter-source')?.value.trim();
   if (q) params.set('q', q);
   if (industry) params.set('industry', industry);
   if (location) params.set('location', location);
+  if (source) params.set('source', source);
   try {
     const response = await authFetch('/api/agency/leads/export.csv?' + params.toString());
     if (await lockIfRefused(response)) return;
@@ -7028,9 +7030,11 @@ async function loadAgencyAcquisitionLeads() {
   const q = document.getElementById('agency-acq-filter-q')?.value.trim();
   const industry = document.getElementById('agency-acq-filter-industry')?.value.trim();
   const location = document.getElementById('agency-acq-filter-location')?.value.trim();
+  const source = document.getElementById('agency-acq-filter-source')?.value.trim();
   if (q) params.set('q', q);
   if (industry) params.set('industry', industry);
   if (location) params.set('location', location);
+  if (source) params.set('source', source);
   params.set('limit', '200');
   const data = await api('/api/agency/leads?' + params.toString());
   if (!data) { list.innerHTML = offlineState(); return; }
