@@ -446,6 +446,39 @@
   </section>
 </div>
 
+<!-- Agency delivery projects -->
+<div id="agencyprojects" class="section">
+  <div class="section-head">
+    <div><h1 tabindex="-1">Projects</h1><p>Plan and track work being delivered to agency clients. Records stay internal; no sites are published and no client is contacted.</p></div>
+  </div>
+  <section class="sec">
+    <h2>Create a project</h2>
+    <div class="form-row">
+      <div class="form-group">
+        <label class="form-label" for="project-client">Client</label>
+        <select class="form-input" id="project-client"><option value="">Loading clients…</option></select>
+      </div>
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="project-name">Project name</label>
+        <input class="form-input" id="project-name" maxlength="180" placeholder="Website redesign">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="project-due">Target due date</label>
+        <input class="form-input" id="project-due" type="date">
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="project-description">Description</label>
+      <input class="form-input" id="project-description" maxlength="8000" placeholder="Scope and expected deliverables">
+    </div>
+    <button class="btn btn-primary" type="button" id="project-add" onclick="addAgencyProject()">Create project</button>
+  </section>
+  <section class="sec">
+    <h2>Project register</h2>
+    <div id="agency-projects-list"><span class="skel"></span><span class="skel"></span></div>
+  </section>
+</div>
+
 <!-- Contacts -->
 <div id="prospects" class="section">
   <div class="section-head">
