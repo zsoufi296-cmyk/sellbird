@@ -4,12 +4,12 @@ This workspace implements the first local-first acquisition workflow using Sellb
 
 ## Available workflow
 
-1. Import up to 100 company records per batch into Global Leads.
-2. Deduplicate by normalized domain, with a name/location fallback, and update existing company records.
-3. Search and filter the canonical company list.
-4. Attach provenance-aware observations to each company: fact type, text/numeric value, source name, evidence URL, confidence and observed time.
+1. Use Sellbird's existing Discover workflow to find companies from configured sources, or import up to 100 company records per batch.
+2. Reuse the existing companies table as Global Leads; deduplicate imported records by normalized domain, with a name/location fallback.
+3. Search and filter the canonical company list, and save rule-based cohorts with dated membership snapshots.
+4. Review native Sellbird observations alongside agency-specific provenance-aware observations.
 5. Run a safe, operator-initiated single-page public website scan.
-6. Save the resulting audit, findings, metrics and evidence.
+6. Save audit findings, metrics and evidence; create an editable company-specific research brief and message/follow-up drafts.
 7. Evaluate the company with deterministic, versioned rules and inspect the reason codes.
 8. Record discovery costs and view totals grouped by currency.
 
@@ -26,6 +26,12 @@ All routes are under `/api/agency` and inherit the dashboard authentication midd
 - `POST /leads/{company_id}/scan` — scan one public HTML page.
 - `POST /leads/{company_id}/evaluate` — run deterministic rules.
 - `GET /leads/{company_id}/decisions`
+- `POST /leads/{company_id}/personalize`
+- `GET /leads/{company_id}/personalizations`
+- `GET /cohorts`
+- `POST /cohorts`
+- `POST /cohorts/{cohort_id}/refresh`
+- `GET /cohorts/{cohort_id}/members`
 - `POST /discovery/costs`
 - `GET /discovery/summary`
 - `GET /cohorts`
@@ -51,8 +57,8 @@ Discovery costs are recorded as integer micro-units and grouped by currency; dif
 
 ## Current limitations
 
-- Discovery is manual JSON import; no third-party search provider is configured.
-- Company intelligence is recorded through observations and website scanning; broad multi-source research automation is not yet implemented.
+- The existing Sellbird Discover workflow supplies company discovery adapters; provider readiness and paid-provider cost estimates remain in that workflow. The new acquisition cost ledger does not yet ingest those provider run costs automatically.
+- Company intelligence combines existing Sellbird observations with agency observations; broad multi-source research automation beyond the existing profile stage is not yet implemented.
 - Cohorts support saved AND-conditions over allow-listed company fields and immutable dated membership snapshots; complex nested logic and a visual rule builder remain future work.
 - Website scanning is a single-page technical audit, not a full multi-page crawler or Lighthouse replacement.
 - The AI reasoning layer is not yet connected to the deterministic rules.
