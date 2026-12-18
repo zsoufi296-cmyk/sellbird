@@ -181,3 +181,26 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
     })
     assert response.status_code == 503
     assert "Ollama is not running" in response.json()["error"]
+
+
+def test_local_site_generator_validates_model_and_builds_text_only_pages():
+    with pytest.raises(ValueError):
+        site_generator.generate_site_copy({
+            "business_name": "Acme", "services": ["Consulting"]
+        }, "../not-a-model")
+    project = site_generator.build_project_data(
+        {"business_name": "Acme", "location": "Dubai"},
+        {
+            "headline": "Clear headline",
+            "subheadline": "A clear introduction.",
+            "about": "About the business.",
+            "services": ["Consulting", "Implementation"],
+            "cta": "Talk to us",
+            "contact_heading": "Contact Acme",
+        },
+    )
+    assert [page["name"] for page in project["pages"]] == [
+        "Home", "Services", "About", "Contact"
+    ]
+    assert "tagName" in project["pages"][0]["component"]
+    assert "script" not in str(project).lower()
