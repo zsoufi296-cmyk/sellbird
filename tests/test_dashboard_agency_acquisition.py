@@ -3,6 +3,7 @@ import asyncio
 import csv
 import io
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,7 +52,7 @@ def client(acquisition_env):
 
 
 def test_research_agent_only_promotes_fresh_high_confidence_source_linked_facts():
-    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    now = datetime(2026,12,19,tzinfo=timezone.utc)
     observations = [
         {"fact_type":"services","value_text":"Property advisory","confidence":0.95,
          "source_name":"Company website","source_url":"https://example.com/services",
