@@ -478,3 +478,281 @@ async def discovery_summary():
                 "note":"Costs are grouped by currency; no currencies are combined."}
     finally:
         await db.close()
+
+
+# ── Safe, single-page public website scanner ────────────────────────────────
+# The scanner pins the TCP connection to a previously validated public IP.
+# It does not use environment proxies, follow cross-host redirects, submit forms,
+# execute JavaScript, download assets, or access private/local network targets.
+import asyncio
+import http.client
+import ipaddress
+import socket
+import ssl
+import time
+from urllib.parse import urljoin, urlsplit
+
+from bs4 import BeautifulSoup
+
+SCAN_MAX_BYTES = 2 * 1024 * 1024
+SCAN_TIMEOUT_SECONDS = 8
+SCAN_MAX_REDIRECTS = 3
+
+
+def _resolve_public_host(host: str, port: int) -> str:
+    try:
+        answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ValueError("website host could not be resolved") from exc
+    addresses = sorted({answer[4][0] for answer in answers})
+    if not addresses:
+        raise ValueError("website host has no address")
+    parsed = []
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%", 1)[0])
+        if not ip.is_global:
+            raise ValueError("website resolves to a non-public IP address; scan blocked")
+        parsed.append((ip.version, address))
+    parsed.sort()
+    return parsed[0][1]
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port=port, timeout=timeout)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self._pinned_ip, self.port), self.timeout, self.source_address
+        )
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port, pinned_ip, timeout, context):
+        super().__init__(host, port=port, timeout=timeout, context=context)
+        self._pinned_ip = pinned_ip
+
+    def connect(self):
+        raw = socket.create_connection(
+            (self._pinned_ip, self.port), self.timeout, self.source_address
+        )
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+
+def _fetch_public_html(raw_url: str):
+    current = raw_url
+    original_host = None
+    for redirect_count in range(SCAN_MAX_REDIRECTS + 1):
+        parsed = urlsplit(current)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("only public http(s) websites can be scanned")
+        if parsed.username or parsed.password:
+            raise ValueError("website URL cannot contain credentials")
+        host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        if host in {"localhost", "localhost.localdomain"} or "." not in host:
+            raise ValueError("local or single-label hostnames are blocked")
+        if original_host is None:
+            original_host = host
+        elif host != original_host:
+            raise ValueError("cross-host redirects are blocked")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if port not in {80, 443}:
+            raise ValueError("only standard HTTP and HTTPS ports are allowed")
+        pinned_ip = _resolve_public_host(host, port)
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        connection = (
+            _PinnedHTTPSConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS, ssl.create_default_context())
+            if parsed.scheme == "https"
+            else _PinnedHTTPConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS)
+        )
+        try:
+            connection.request("GET", path, headers={
+                "User-Agent": "Sellbird-Site-Audit/1.0 (+operator-initiated; no tracking)",
+                "Accept": "text/html,application/xhtml+xml;q=0.9",
+                "Accept-Encoding": "identity",
+                "Connection": "close",
+            })
+            response = connection.getresponse()
+            if response.status in {301, 302, 303, 307, 308}:
+                location = response.getheader("Location", "")
+                response.read(1024)
+                if not location or redirect_count >= SCAN_MAX_REDIRECTS:
+                    raise ValueError("website redirect limit reached or missing Location")
+                current = urljoin(current, location)
+                continue
+            if response.status < 200 or response.status >= 300:
+                raise ValueError(f"website returned HTTP {response.status}")
+            content_type = (response.getheader("Content-Type") or "").lower()
+            if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
+                raise ValueError("website response is not HTML")
+            body = response.read(SCAN_MAX_BYTES + 1)
+            if len(body) > SCAN_MAX_BYTES:
+                raise ValueError("HTML response exceeds the 2 MB scan limit")
+            charset = response.headers.get_content_charset() or "utf-8"
+            try:
+                html = body.decode(charset, errors="replace")
+            except LookupError:
+                html = body.decode("utf-8", errors="replace")
+            return current, html, response.status, len(body)
+        finally:
+            connection.close()
+    raise ValueError("website redirect limit reached")
+
+
+def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    description = soup.find("meta", attrs={"name": re.compile("^description$", re.I)})
+    description_text = _clean(description.get("content", ""), 500) if description else ""
+    viewport = soup.find("meta", attrs={"name": re.compile("^viewport$", re.I)})
+    h1_count = len(soup.find_all("h1"))
+    images = soup.find_all("img")
+    missing_alt = sum(1 for image in images if not _clean(image.get("alt"), 500))
+    forms = len(soup.find_all("form"))
+    anchors = soup.find_all("a", href=True)
+    link_text = " ".join(_clean(a.get_text(" ", strip=True), 160).lower() for a in anchors)
+    hrefs = " ".join(_clean(a.get("href"), 500).lower() for a in anchors)
+    contact_link = any(word in (link_text + " " + hrefs) for word in ("contact", "get in touch", "mailto:"))
+    booking_link = any(word in (link_text + " " + hrefs) for word in (
+        "book", "booking", "appointment", "calendly", "cal.com", "acuity", "schedule"
+    ))
+    robots = soup.find("meta", attrs={"name": re.compile("^robots$", re.I)})
+    canonical = soup.find("link", attrs={"rel": re.compile("canonical", re.I)})
+    lang = _clean((soup.html.get("lang") if soup.html else ""), 20)
+    text_blob = html.lower()
+    tech = []
+    for name, pattern in (
+        ("WordPress", r"wp-content|wp-includes"),
+        ("Shopify", r"cdn\.shopify\.com|shopify"),
+        ("Wix", r"wixstatic\.com|wix\.com"),
+        ("Webflow", r"webflow\.com|website-files\.com"),
+        ("HubSpot", r"js\.hs-scripts\.com|hubspot"),
+        ("Google Analytics", r"googletagmanager\.com|google-analytics"),
+        ("Meta Pixel", r"connect\.facebook\.net/.+fbevents"),
+        ("Calendly", r"calendly\.com"),
+    ):
+        if re.search(pattern, text_blob):
+            tech.append(name)
+
+    findings = []
+    score = 100
+
+    def finding(category, severity, title_text, detail, penalty):
+        nonlocal score
+        findings.append({"category":category,"severity":severity,"title":title_text,"detail":detail})
+        score -= penalty
+
+    if not viewport:
+        finding("mobile","high","Missing mobile viewport","No viewport meta tag was found in the HTML.",15)
+    if not title:
+        finding("seo","medium","Missing page title","The page has no HTML title element.",10)
+    elif len(title) > 65:
+        finding("seo","low","Long page title",f"Title contains {len(title)} characters.",3)
+    if not description_text:
+        finding("seo","medium","Missing meta description","No meta description was found.",8)
+    if h1_count == 0:
+        finding("content","medium","Missing main heading","No H1 heading was found.",8)
+    elif h1_count > 1:
+        finding("accessibility","low","Multiple H1 headings",f"Found {h1_count} H1 elements.",3)
+    if images and missing_alt:
+        penalty = min(10, round(10 * missing_alt / len(images)))
+        finding("accessibility","medium","Images missing alternative text",
+                f"{missing_alt} of {len(images)} images have no non-empty alt text.",penalty)
+    if not forms and not contact_link:
+        finding("conversion","high","No contact path detected",
+                "No HTML form or obvious contact link was found on this page.",10)
+    if not booking_link:
+        finding("conversion","medium","No booking link detected",
+                "No booking or appointment link was detected in page links.",7)
+    if not canonical:
+        finding("seo","low","No canonical URL","No canonical link element was found.",2)
+    if not lang:
+        finding("accessibility","low","Missing document language","The HTML element has no lang attribute.",3)
+    if elapsed_ms > 2500:
+        finding("performance","medium","Slow initial response",f"HTML response took {elapsed_ms} ms.",10)
+    elif elapsed_ms > 1200:
+        finding("performance","low","Elevated initial response time",f"HTML response took {elapsed_ms} ms.",5)
+    if byte_count > 750_000:
+        finding("performance","low","Large HTML document",f"HTML response was {byte_count} bytes.",5)
+    if robots and "noindex" in _clean(robots.get("content"),200).lower():
+        findings.append({"category":"seo","severity":"info","title":"Search indexing disabled","detail":"The robots meta tag contains noindex."})
+    if tech:
+        findings.append({"category":"technology","severity":"info","title":"Detected website technologies","detail":", ".join(tech)})
+    return {
+        "score": max(0,min(100,score)),
+        "findings": findings,
+        "summary": f"Single-page scan: {len(findings)} findings; {len(tech)} technology signatures; {elapsed_ms} ms response.",
+        "metrics": {
+            "response_ms": elapsed_ms, "html_bytes": byte_count, "title": title,
+            "meta_description": description_text, "mobile_viewport": bool(viewport),
+            "h1_count": h1_count, "images": len(images), "images_missing_alt": missing_alt,
+            "forms": forms, "contact_link": contact_link, "booking_link": booking_link,
+            "canonical": bool(canonical), "language": lang, "technologies": tech,
+            "robots_noindex": bool(robots and "noindex" in _clean(robots.get("content"),200).lower()),
+        },
+    }
+
+
+@router.post("/leads/{company_id}/scan")
+async def scan_company_website(company_id: str):
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,website,domain FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        raw_url = _clean(company["website"] or company["domain"],2048)
+        if not raw_url:
+            return JSONResponse({"error":"company has no recorded website"},400)
+        if "://" not in raw_url:
+            raw_url = "https://" + raw_url
+    finally:
+        await db.close()
+
+    started = time.monotonic()
+    try:
+        final_url, html, status_code, byte_count = await asyncio.to_thread(_fetch_public_html,raw_url)
+        elapsed_ms = int((time.monotonic()-started)*1000)
+        report = _analyse_html(final_url,html,elapsed_ms,byte_count)
+    except (ValueError,OSError,ssl.SSLError,http.client.HTTPException) as exc:
+        return JSONResponse({"error":str(exc),"scan_status":"blocked_or_failed",
+                             "note":"No form was submitted and no external contact was made."},400)
+
+    db = await _db()
+    try:
+        audit_id = _id()
+        evidence = [{"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.",
+                     "captured_at":_now()}]
+        await db.execute(
+            """INSERT INTO agency_website_audits
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
+            VALUES(?,?,?,'scanned',?,?,?,?,?)""",
+            (audit_id,company_id,final_url,report["score"],
+             json.dumps(report["findings"],ensure_ascii=False),report["summary"],
+             json.dumps(evidence,ensure_ascii=False),_now())
+        )
+        metrics = report["metrics"]
+        observations = [
+            ("website_audit_score",str(report["score"]),float(report["score"])/100),
+            ("mobile_viewport",str(metrics["mobile_viewport"]),0.98),
+            ("booking_missing",str(not metrics["booking_link"]),0.90),
+            ("weak_conversion",str(not (metrics["forms"] or metrics["contact_link"])),0.90),
+        ]
+        for fact_type,value,confidence in observations:
+            await db.execute(
+                """INSERT INTO agency_company_observations
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (_id(),company_id,fact_type,value,"safe_public_site_scanner",final_url,
+                 confidence,_now(),_now())
+            )
+        await db.commit()
+        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+                "http_status":status_code,**report,
+                "safety":"One public HTML page only. No JavaScript, forms, assets, login pages or private-network targets were accessed."}
+    finally:
+        await db.close()
