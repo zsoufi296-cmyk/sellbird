@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 import sellbird.agency_acquisition as acquisition
 import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
+from sellbird.agents.research import ResearchAgent
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
 from sellbird.models.conversation import Conversation
@@ -47,6 +48,67 @@ def client(acquisition_env):
         headers={"Authorization": f"Bearer {acquisition_env['token']}"},
     ) as test:
         yield test
+
+
+def test_research_agent_only_promotes_fresh_high_confidence_source_linked_facts():
+    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    observations = [
+        {"fact_type":"services","value_text":"Property advisory","confidence":0.95,
+         "source_name":"Company website","source_url":"https://example.com/services",
+         "observed_at":"2026-12-18T10:00:00Z"},
+        {"fact_type":"target_customer","value_text":"Old segment","confidence":0.99,
+         "source_name":"Legacy import","source_url":"https://example.com/old",
+         "observed_at":"2020-01-01T00:00:00Z"},
+        {"fact_type":"technology","value_text":"Unverified claim","confidence":0.2,
+         "source_name":"Unknown","source_url":"https://example.com/tech",
+         "observed_at":"2026-12-18T10:00:00Z"},
+        {"fact_type":"booking_link","value_text":"https://booking.example.com",
+         "confidence":0.99,"source_name":"Bad source","source_url":"file:///etc/passwd",
+         "observed_at":"2026-12-18T10:00:00Z"},
+    ]
+    brief = ResearchAgent.build_brief(
+        {"name":"Fictional Studio","industry":"Consulting","website":"https://example.com"},
+        observations,None,contact_count=0,now=now,
+    )
+    assert [fact["fact_type"] for fact in brief["verified_facts"]] == ["services"]
+    assert len(brief["unverified_observations"]) == 3
+    assert "Target customers: no current source-backed observation." in brief["unknowns"]
+    assert brief["audit_status"] == "missing"
+
+
+def test_research_agent_treats_audit_findings_as_hypotheses_not_facts():
+    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    brief = ResearchAgent.build_brief(
+        {"name":"Fictional Studio"},
+        [],
+        {"website":"https://example.com","created_at":"2026-12-18T10:00:00Z",
+         "findings_json":'[{"code":"missing_booking","severity":"warning","detail":"No booking action was found"}]'},
+        now=now,
+    )
+    assert brief["audit_status"] == "fresh"
+    assert brief["verified_facts"] == []
+    assert brief["opportunity_hypotheses"][0]["status"] == "requires_manual_confirmation"
+
+
+def test_research_brief_endpoint_saves_versioned_local_evidence_only(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    saved = client.post(f"/api/agency/leads/{company_id}/observations",json={
+        "fact_type":"services","value_text":"Property advisory",
+        "source_name":"Company website","evidence_url":"https://example.com/services",
+        "confidence":0.95,
+    })
+    assert saved.status_code == 200
+    first = client.post(f"/api/agency/leads/{company_id}/research")
+    assert first.status_code == 200
+    assert first.json()["version"] == 1
+    assert first.json()["verified_facts"][0]["value"] == "Property advisory"
+    second = client.post(f"/api/agency/leads/{company_id}/research")
+    assert second.status_code == 200
+    assert second.json()["version"] == 2
+    fetched = client.get(f"/api/agency/leads/{company_id}/research")
+    assert fetched.status_code == 200
+    assert fetched.json()["version"] == 2
+    assert client.get("/api/agency/leads/not-a-company/research").status_code == 404
 
 
 def test_import_deduplicates_by_domain_and_updates_existing_company(client):
