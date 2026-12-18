@@ -735,6 +735,16 @@ async def list_website_audits(company_id: str):
 OBSERVATION_MAX_AGE_DAYS = 180
 
 
+def _observation_sort_timestamp(observed_at) -> float:
+    try:
+        stamp = datetime.fromisoformat(str(observed_at).replace("Z","+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.timestamp()
+    except (TypeError,ValueError,OverflowError,OSError):
+        return float("-inf")
+
+
 def _observation_is_fresh(observed_at) -> bool:
     try:
         stamp = datetime.fromisoformat(str(observed_at).replace("Z","+00:00"))
@@ -769,7 +779,7 @@ async def evaluate_lead(company_id: str):
         latest_by_fact = {}
         for item in sorted(
             [dict(row) for row in observations] + [dict(row) for row in core_observations],
-            key=lambda row: str(row.get("observed_at") or ""), reverse=True,
+            key=lambda row: _observation_sort_timestamp(row.get("observed_at")), reverse=True,
         ):
             key = str(item.get("fact_type") or "").strip().casefold()
             if key and key not in latest_by_fact:
