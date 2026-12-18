@@ -1,6 +1,7 @@
-"""Evidence-led acquisition workspace: global leads, observations, audits, scoring and cost control.
+"""Evidence-led acquisition workspace: leads, sourced facts, audits and cost control.
 
-This module is local-first. It never crawls, contacts, emails, books, publishes or
+This module is local-first. Website scans are operator-initiated, public-only,
+same-origin and tightly bounded. It never contacts, emails, books, publishes or
 calls a paid provider. Discovery records are imported or entered by the operator.
 """
 import json
@@ -880,7 +881,7 @@ async def discovery_summary():
         await db.close()
 
 
-# ── Safe, single-page public website scanner ────────────────────────────────
+# ── Safe, bounded same-origin public website scanner ─────────────────────────
 # The scanner pins the TCP connection to a previously validated public IP.
 # It does not use environment proxies, follow cross-host redirects, submit forms,
 # execute JavaScript, download assets, or access private/local network targets.
