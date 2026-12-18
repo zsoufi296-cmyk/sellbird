@@ -270,11 +270,12 @@ async def add_observation(company_id: str, request: Request):
     payload = await request.json()
     try:
         fact_type = _clean(payload.get("fact_type"), 80)
+        source_name = _clean(payload.get("source_name"), 120)
         value_text = _clean(payload.get("value_text"), 4000)
         value_num = payload.get("value_num")
         confidence = float(payload.get("confidence", 1.0))
-        if not fact_type or (not value_text and value_num is None):
-            raise ValueError("fact_type and a text or numeric value are required")
+        if not fact_type or not source_name or (not value_text and value_num is None):
+            raise ValueError("fact_type, source_name and a text or numeric value are required")
         if not 0 <= confidence <= 1:
             raise ValueError("confidence must be between 0 and 1")
         if value_num is not None:
