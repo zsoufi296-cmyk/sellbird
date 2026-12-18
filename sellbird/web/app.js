@@ -7013,7 +7013,10 @@ async function exportAgencyAcquisitionLeadsCsv() {
     const link = document.createElement('a');
     link.href = url; link.download = 'sellbird-global-leads.csv';
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-    showToast('Exported ' + Number(response.headers.get('X-Export-Count') || 0) + ' companies.', 'success');
+    const exported = Number(response.headers.get('X-Export-Count') || 0);
+    const total = Number(response.headers.get('X-Export-Total') || exported);
+    const truncated = response.headers.get('X-Export-Truncated') === 'true';
+    showToast(truncated ? 'Exported ' + exported + ' of ' + total + ' companies (10,000-row cap).' : 'Exported ' + exported + ' companies.', 'success');
   } catch (_) { showToast('Could not export Global Leads.', 'error'); }
 }
 
