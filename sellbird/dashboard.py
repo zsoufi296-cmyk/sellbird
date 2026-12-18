@@ -1031,6 +1031,83 @@ async def update_agency_client(client_id: str, request: Request):
     return {"success": True, "client": record}
 
 
+# ── Agency delivery projects ──
+
+
+@app.get("/api/agency/projects")
+async def get_agency_projects(client_id: str | None = None, status: str | None = None,
+                              limit: int = 100):
+    """List delivery projects, optionally filtered by client or status."""
+    from sellbird.models.project import Project
+    if status is not None:
+        try:
+            status = Project.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_projects(client_id=client_id, status=status, limit=limit)
+
+
+@app.post("/api/agency/projects")
+async def create_agency_project(request: Request):
+    """Create a project record. This does not publish, deploy, or contact anyone."""
+    from sellbird.models.project import Project
+    body = await _json_body(request)
+    try:
+        project = Project(
+            client_id=str(body.get("client_id") or "").strip(),
+            name=str(body.get("name") or ""),
+            description=str(body.get("description") or "")[:8000],
+            status=body.get("status", "planning"),
+            start_date=str(body.get("start_date") or "")[:32],
+            due_date=str(body.get("due_date") or "")[:32],
+            notes=str(body.get("notes") or "")[:4000],
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid project: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        project_id = await state.add_project(project)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_project(project_id)
+    await state.log_action("agency_project_created", _who(request),
+                           {"project_id": project_id, "client_id": project.client_id})
+    return JSONResponse({"success": True, "project": record}, status_code=201)
+
+
+@app.patch("/api/agency/projects/{project_id}")
+async def update_agency_project(project_id: str, request: Request):
+    """Update project progress or internal delivery notes; no external action."""
+    from sellbird.models.project import Project
+    body = await _json_body(request)
+    allowed = ("status", "description", "due_date", "notes")
+    if not any(key in body for key in allowed):
+        return _refuse("Give a status, description, due_date or notes field.", 400)
+    status = body.get("status")
+    if status is not None:
+        try:
+            status = Project.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    record = await state.update_project(
+        project_id,
+        status=status,
+        description=None if "description" not in body else str(body.get("description") or ""),
+        due_date=None if "due_date" not in body else str(body.get("due_date") or ""),
+        notes=None if "notes" not in body else str(body.get("notes") or ""),
+    )
+    if record is None:
+        return _refuse("No such agency project.", 404)
+    await state.log_action("agency_project_updated", _who(request),
+                           {"project_id": project_id, "fields": sorted(body.keys())})
+    return {"success": True, "project": record}
+
+
 # ── Companies ──
 
 
