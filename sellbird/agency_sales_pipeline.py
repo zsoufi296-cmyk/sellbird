@@ -1,8 +1,8 @@
 """Company-level sales pipeline for the AI Business System.
 
-Stages are operator-entered, with an optional explicit sync from existing
-Sellbird contact statuses. It does not read inboxes, send messages, book
-meetings or trigger external actions.
+Stages are operator-entered or advanced from recorded Sellbird contact
+statuses. Historical contacts can be reconciled explicitly. This does not
+read inboxes, send messages, book meetings or trigger external actions.
 """
 import uuid
 from datetime import datetime, timezone
