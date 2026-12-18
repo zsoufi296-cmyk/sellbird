@@ -116,6 +116,17 @@ async def _db():
       currency TEXT NOT NULL DEFAULT 'USD', amount_micros INTEGER NOT NULL,
       note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS agency_discovery_run_items (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES agency_discovery_runs(id) ON DELETE CASCADE,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      source TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '',
+      external_id TEXT NOT NULL DEFAULT '', query TEXT NOT NULL DEFAULT '',
+      imported_at TEXT NOT NULL,
+      UNIQUE(run_id, company_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_run_items_company
+      ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
     return db
 
@@ -256,6 +267,13 @@ async def import_global_leads(request: Request):
                      record_source,source_url,phone,external_id,stamp,stamp)
                 )
                 added += 1
+            await db.execute(
+                """INSERT OR IGNORE INTO agency_discovery_run_items
+                (id,run_id,company_id,source,source_url,external_id,query,imported_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                (_id(),run_id,company_id,record_source,source_url,external_id,
+                 _clean(payload.get("query"),500),_now())
+            )
         await db.execute(
             "UPDATE agency_discovery_runs SET status='completed',records_added=?,records_updated=?,completed_at=? WHERE id=?",
             (added, updated, _now(), run_id)
@@ -266,6 +284,26 @@ async def import_global_leads(request: Request):
     except (ValueError, TypeError) as exc:
         await db.rollback()
         return JSONResponse({"error": str(exc)}, 400)
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/sources")
+async def list_lead_sources(company_id: str):
+    db = await _db()
+    try:
+        exists = await (await db.execute(
+            "SELECT id FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not exists:
+            return JSONResponse({"error": "company not found"}, 404)
+        rows = await (await db.execute(
+            """SELECT id,run_id,source,source_url,external_id,query,imported_at
+               FROM agency_discovery_run_items
+               WHERE company_id=? ORDER BY imported_at DESC LIMIT 200""",
+            (company_id,)
+        )).fetchall()
+        return {"items": [dict(row) for row in rows]}
     finally:
         await db.close()
 
