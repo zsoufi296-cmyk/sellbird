@@ -93,6 +93,12 @@ def test_invoice_validation_and_client_project_ownership(client, finance_env):
     assert client.post("/api/agency/invoices", json={**base, "items": []}).status_code == 400
     assert client.post("/api/agency/invoices", json={**base, "due_date": "tomorrow"}).status_code == 400
     assert client.post("/api/agency/invoices", json={
+        **base, "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 1.5}]
+    }).status_code == 400
+    assert client.post("/api/agency/invoices", json={
+        **base, "proposal_id": "missing"
+    }).status_code == 404
+    assert client.post("/api/agency/invoices", json={
         **base, "client_id": "missing"
     }).status_code == 404
     assert client.patch("/api/agency/invoices/missing", json={"status": "paid"}).status_code == 404
