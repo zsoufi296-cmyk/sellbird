@@ -86,3 +86,10 @@ def test_pipeline_list_filters_and_rejects_unknown_stages(client, pipeline_env):
 def test_pipeline_requires_existing_company(client):
     response = client.put("/api/agency/leads/not-a-company/pipeline", json={"stage":"new_lead"})
     assert response.status_code == 404
+
+
+def test_untracked_global_leads_appear_in_new_lead_stage(client, pipeline_env):
+    result = client.get("/api/agency/pipeline?stage=new_lead")
+    assert result.status_code == 200
+    assert [item["company_id"] for item in result.json()["items"]] == [pipeline_env["company_id"]]
+    assert result.json()["counts"]["new_lead"] == 1
