@@ -12,7 +12,7 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 6. Evaluate the company using deterministic, explainable rules and inspect the decision reasons.
 7. Prepare an evidence-linked research brief and editable message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer.
 8. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
-9. Record manual discovery costs and view totals grouped by currency.
+9. Record manual discovery costs, sync completed Sellbird run costs idempotently and view totals grouped by currency.
 
 No step sends a message, books a meeting, publishes a website or calls a hosted AI service.
 
@@ -44,6 +44,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`POST /cohorts\`
 - \`POST /cohorts/{cohort_id}/refresh\`
 - \`GET /cohorts/{cohort_id}/members\`
+- `POST /discovery/costs/sync` — idempotently copy completed Sellbird run costs into the agency USD ledger; no provider is called.
 - \`POST /discovery/costs\`
 - \`GET /discovery/summary\`
 - \`GET /pipeline\`
@@ -55,7 +56,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 
 The acquisition screen accepts CSV (up to 1 MiB and 100 companies per batch) and JSON. CSV parsing occurs locally in the browser; supported headers include \`name\`/\`company\`/\`company_name\`, \`website\`, \`domain\`, \`industry\`, \`location\`, \`description\`, \`source_url\` and \`phone\`. Quoted commas, escaped quotes and CRLF line endings are supported. The CSV file is not uploaded or stored separately. Imports resolve identity by normalized domain, then provider-stable external_id, with a name/location fallback; conflicting identity claims reject the entire batch rather than partially importing it. Company size, phone and record-level source labels are retained. Every import also creates a per-company source-history row (run, source, source URL, provider ID, query and timestamp), available from GET /api/agency/leads/{company_id}/sources. This preserves provenance across repeated imports instead of relying only on the company's latest source fields.
 
-Sellbird's existing Discover workflow remains the provider-based source discovery entry point and writes into the same companies registry. Provider availability and cost estimates remain in that workflow. Its provider run costs are not yet automatically synchronized into the agency cost ledger. The Discover spend cap defaults to $0; paid providers remain blocked unless the operator intentionally raises the cap.
+Sellbird's existing Discover workflow remains the provider-based source discovery entry point and writes into the same companies registry. Provider availability and cost estimates remain in that workflow. The operator can sync completed core Sellbird run costs into the agency USD ledger; source run IDs make the operation idempotent. No provider is invoked by the sync. The Discover spend cap defaults to $0; paid providers remain blocked unless the operator intentionally raises the cap.
 
 ## Company intelligence and cohorts
 
@@ -83,7 +84,7 @@ Demos are private drafts, not official company websites. No protected brand asse
 
 ## Cost control
 
-Agency discovery costs are stored as integer micro-units and grouped by currency; currencies are never combined. Manual cost records are supported. Provider integrations and automated cost ingestion from the existing Discover run ledger are not connected yet. Local Ollama generation has no hosted API charge; hardware/electricity cost is not measured.
+Agency discovery costs are stored as integer micro-units and grouped by currency; currencies are never combined. Manual cost records are supported. Provider integrations remain controlled by the existing Discover configuration and cost cap; run-cost ingestion is now available as an operator-triggered, idempotent sync. Local Ollama generation has no hosted API charge; hardware/electricity cost is not measured.
 
 ## Current limitations and next engineering steps
 
