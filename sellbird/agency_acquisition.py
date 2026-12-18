@@ -671,6 +671,8 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 def _fetch_robots(raw_url: str):
     """Fetch robots.txt through the same pinned-public-IP transport and fail closed."""
     parsed = urlsplit(raw_url)
+    if parsed.username or parsed.password or not parsed.hostname:
+        raise ValueError("robots check refuses credentials or invalid hosts")
     host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     if parsed.scheme not in {"http", "https"} or port not in {80, 443}:
@@ -694,6 +696,9 @@ def _fetch_robots(raw_url: str):
             return True, robots_url
         if response.status < 200 or response.status >= 300:
             raise ValueError(f"robots.txt returned HTTP {response.status}; scan blocked")
+        content_type = (response.getheader("Content-Type") or "").lower()
+        if content_type and "text/plain" not in content_type and "application/octet-stream" not in content_type:
+            raise ValueError("robots.txt did not return plain text; scan blocked")
         encoding = (response.getheader("Content-Encoding") or "identity").lower()
         if encoding not in {"", "identity"}:
             raise ValueError("compressed robots.txt responses are not accepted")
