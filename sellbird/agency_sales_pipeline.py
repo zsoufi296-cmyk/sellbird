@@ -133,7 +133,7 @@ async def get_company_pipeline(company_id: str):
             "SELECT * FROM agency_sales_pipeline WHERE company_id=?", (company_id,)
         )).fetchone()
         events = await (await db.execute(
-            "SELECT * FROM agency_sales_stage_events WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
+            "SELECT * FROM agency_sales_stage_events WHERE company_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100",
             (company_id,)
         )).fetchall()
         current = dict(row) if row else {
