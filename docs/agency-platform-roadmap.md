@@ -93,6 +93,36 @@ and profitability reporting, and isolated hosting/domain deployment with
 explicit approval and rollback. No external communications, calendar bookings,
 website publishing, payment processing or autopilot have been enabled.
 
+## AI Business System acquisition direction
+
+The current product priority is the first eight acquisition and sales phases from
+the approved AI Business System vision. The existing acquisition implementation
+is the active foundation and reuses Sellbird's canonical `companies` records:
+
+- **Global Leads:** authenticated company import, domain/name-location deduplication,
+  search and filtering.
+- **Company Intelligence:** observations with source name, evidence URL, confidence
+  and observed timestamp.
+- **Website Audit:** an operator-triggered, single-public-HTML-page scanner with
+  public-IP pinning, private-network blocking, bounded redirects, timeout and
+  response-size limits; it records metrics, findings and evidence.
+- **Signals and Decision Engine:** deterministic, versioned rules with stored
+  scores and reason codes. Decisions are recommendations only.
+- **Cost Control:** discovery run ledger and micro-unit cost events, grouped by
+  currency.
+- **Acquisition UI:** Global Leads import, filters, evidence detail, scan,
+  evaluation and cost overview are present in the dashboard.
+
+The current scanner is not a full multi-page Lighthouse/PageSpeed audit.
+Discovery is still manual import; no third-party search provider is connected.
+Saved cohorts, configurable signal/rule authoring, multi-source research
+automation, AI reasoning and personalization remain future work. Phase 5's
+demo-site generator exists as a separate local-first website studio and needs
+the acquisition evidence-to-demo workflow to be connected.
+
+No email mailbox is accessed, no message is sent, no WhatsApp outreach is
+performed, no website is published, and no paid discovery provider is enabled.
+
 ## Phased roadmap
 
 ### Phase 1 — Agency CRM foundation
