@@ -7014,6 +7014,73 @@ async function loadAgencyAcquisitionLeads() {
     '</tbody></table></div><p class="muted">' + Number(data.total || items.length) + ' companies in this result.</p>';
 }
 
+function parseAgencyCsv(text) {
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell.length === 0) quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\\n' || ch === '\\r') {
+      if (ch === '\\r' && text[i + 1] === '\\n') i++;
+      row.push(cell); cell = '';
+      if (row.some(value => value.trim())) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  if (quoted) throw new Error('CSV contains an unclosed quoted field.');
+  row.push(cell);
+  if (row.some(value => value.trim())) rows.push(row);
+  if (rows.length < 2) throw new Error('CSV must include a header row and at least one company.');
+  const headers = rows.shift().map(value => value.replace(/^\\uFEFF/, '').trim().toLowerCase().replace(/[ -]+/g, '_'));
+  const aliases = {
+    name: ['name', 'company', 'company_name', 'business_name'],
+    website: ['website', 'url', 'site', 'company_website'],
+    domain: ['domain', 'website_domain'],
+    industry: ['industry', 'sector', 'category'],
+    location: ['location', 'city', 'country', 'address'],
+    description: ['description', 'about'],
+    source_url: ['source_url', 'evidence_url', 'profile_url'],
+    phone: ['phone', 'telephone', 'phone_number']
+  };
+  const columns = Object.fromEntries(Object.entries(aliases).map(([field, names]) =>
+    [field, headers.findIndex(header => names.includes(header))]));
+  if (columns.name < 0) throw new Error('CSV needs a name, company, or company_name column.');
+  const records = rows.map((values, index) => {
+    const item = {};
+    for (const [field, column] of Object.entries(columns)) {
+      if (column >= 0) item[field] = (values[column] || '').trim();
+    }
+    if (!item.name) throw new Error('Company name is missing on CSV data row ' + (index + 2) + '.');
+    return item;
+  });
+  if (records.length > 100) throw new Error('Import is limited to 100 companies per batch.');
+  return records;
+}
+
+async function importAgencyAcquisitionCsv() {
+  const input = document.getElementById('agency-acq-import-csv');
+  const output = document.getElementById('agency-acq-import-result');
+  const file = input?.files?.[0];
+  if (!file) { output.innerHTML = '<p class="muted">Choose a CSV file first.</p>'; return; }
+  if (file.size > 1024 * 1024) { output.innerHTML = '<p class="error">CSV file must be 1 MB or smaller.</p>'; return; }
+  try {
+    const records = parseAgencyCsv(await file.text());
+    document.getElementById('agency-acq-import-json').value = JSON.stringify(records);
+    if (!document.getElementById('agency-acq-query').value.trim()) {
+      document.getElementById('agency-acq-query').value = 'CSV import: ' + file.name.slice(0, 180);
+    }
+    await importAgencyAcquisitionLeads();
+    input.value = '';
+  } catch (error) {
+    output.innerHTML = '<p class="error">' + escHtml(error.message || 'Could not read CSV.') + '</p>';
+  }
+}
+
 async function importAgencyAcquisitionLeads() {
   const output = document.getElementById('agency-acq-import-result');
   let records;
