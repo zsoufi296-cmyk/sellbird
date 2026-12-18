@@ -278,6 +278,8 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     })
     assert version.status_code == 200
     assert version.json()["version"]["version"] == 2
+    history = client.get(f"/api/agency/demos/{demo['id']}/versions").json()["items"]
+    assert [item["version"] for item in history] == [2, 1]
     safe_preview = client.get(f"/api/agency/demos/{demo['id']}/preview?version=2").json()["html"]
     assert "<script" not in safe_preview.lower()
     assert "alert(1)" not in safe_preview
