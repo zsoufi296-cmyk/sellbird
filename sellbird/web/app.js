@@ -7073,6 +7073,7 @@ async function selectAgencyAcquisitionCompany(companyId) {
   const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [];
   panel.innerHTML =
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
     '<h3>Observations (' + obs.length + ')</h3>' +
     (obs.length ? '<div class="table-card"><table><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
@@ -7141,4 +7142,29 @@ async function evaluateAgencyAcquisitionLead() {
   resultBox.textContent = 'Latest evaluation: ' + result.decision.toUpperCase() +
     ' · ' + result.score + '/100\n' + reasons;
   panel.prepend(resultBox);
+}
+
+
+async function scanAgencyAcquisitionWebsite() {
+  if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-company-detail');
+  panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning one public HTML page…</p>');
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  const status = document.getElementById('agency-acq-scan-status');
+  if (!result || result.error) {
+    if (status) status.textContent = 'Scan not completed: ' + (result?.error || 'Unknown error');
+    return;
+  }
+  showToast('Website scan completed · score ' + result.score + '/100', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  const target = document.getElementById('agency-acq-company-detail');
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = '<b>Latest website scan · ' + Number(result.score) + '/100</b><p>' +
+    escHtml(result.summary || '') + '</p><p class="muted">HTTP ' +
+    Number(result.http_status) + ' · ' + Number(result.metrics?.response_ms || 0) +
+    ' ms · ' + Number(result.metrics?.html_bytes || 0) + ' bytes</p>';
+  target.prepend(card);
 }
