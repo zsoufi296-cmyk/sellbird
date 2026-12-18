@@ -2700,6 +2700,7 @@ async function openAgencyWebsiteEditor(websiteId, websiteName) {
   const savedProject = projectData && Array.isArray(projectData.pages) && projectData.pages.length
     ? projectData : starterWebsiteProject();
   agencyWebsiteEditor.loadProjectData(savedProject);
+  refreshAgencyWebsitePages();
   if (!Array.isArray(savedProject.styles) || !savedProject.styles.length) {
     agencyWebsiteEditor.setStyle(
       'body{margin:0;font-family:Arial,sans-serif;color:#172033;line-height:1.6}' +
@@ -2763,6 +2764,52 @@ function exportAgencyWebsiteHtml() {
 function setAgencyWebsiteDevice(device) {
   if (agencyWebsiteEditor) agencyWebsiteEditor.setDevice(device);
 }
+
+function refreshAgencyWebsitePages() {
+  if (!agencyWebsiteEditor) return;
+  const select = document.getElementById('website-editor-page-select');
+  if (!select) return;
+  const pages = agencyWebsiteEditor.Pages.getAll();
+  const selected = agencyWebsiteEditor.Pages.getSelected();
+  select.innerHTML = pages.map((page, index) => {
+    const id = page.getId();
+    const name = page.get('name') || 'Page ' + (index + 1);
+    return '<option value="' + escHtml(id) + '">' + escHtml(name) + '</option>';
+  }).join('');
+  if (selected) select.value = selected.getId();
+}
+
+function selectAgencyWebsitePage(pageId) {
+  if (!agencyWebsiteEditor || !pageId) return;
+  const page = agencyWebsiteEditor.Pages.getAll().find(item => item.getId() === pageId);
+  if (page) agencyWebsiteEditor.Pages.select(page);
+}
+
+function addAgencyWebsitePage() {
+  if (!agencyWebsiteEditor) return;
+  const pages = agencyWebsiteEditor.Pages.getAll();
+  const suggested = 'Page ' + (pages.length + 1);
+  const name = window.prompt('Name this page:', suggested);
+  if (!name || !name.trim()) return;
+  const page = agencyWebsiteEditor.Pages.add({
+    name: name.trim().slice(0, 80),
+    component: {
+      type: 'wrapper',
+      components: [{
+        tagName: 'main',
+        components: [
+          {tagName: 'section', attributes: {class: 'hero'}, components: [
+            {tagName: 'h1', type: 'text', components: [{type: 'textnode', content: name.trim()}]},
+            {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Add this page content using the visual editor.'}]}
+          ]}
+        ]
+      }]
+    }
+  });
+  if (page) agencyWebsiteEditor.Pages.select(page);
+  refreshAgencyWebsitePages();
+}
+
 
 async function showAgencyWebsiteVersions(websiteId) {
   const result = await api('/api/agency/websites/' + encodeURIComponent(websiteId) + '/versions');
