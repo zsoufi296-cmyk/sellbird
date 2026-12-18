@@ -6697,12 +6697,12 @@ function fillSelect(id, rows, labelFn, emptyLabel) {
 }
 let _agencyOps={clients:[],projects:[],services:[]};
 async function loadAgencyOperations() {
-  const [clients,projects,services,proposals,milestones,invoices,finance]=await Promise.all([
+  const [clients,projects,services,proposals,milestones,invoices,finance,appointments]=await Promise.all([
     api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
     api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones'),
-    api('/api/agency/invoices'),api('/api/agency/finance/summary')
+    api('/api/agency/invoices'),api('/api/agency/finance/summary'),api('/api/agency/appointments')
   ]);
-  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones||!invoices||!finance) return;
+  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones||!invoices||!finance||!appointments) return;
   _agencyOps={clients,projects,services:services.items||[]};
   const activeClients=clients.filter(c=>!['archived','completed'].includes(c.status));
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
@@ -6712,11 +6712,14 @@ async function loadAgencyOperations() {
   fillSelect('proposal-service',_agencyOps.services.filter(s=>s.active),s=>s.name+' — '+moneyMinor(s.price_minor,s.currency),'Custom line item');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-project',projects,p=>p.name+' — '+p.company_name,'No project');
+  fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
   renderAgencyInvoices(invoices.items||[]);
   renderAgencyFinance(finance.currencies||[]);
+  renderAgencyAppointments(appointments.items||[]);
 }
 function renderAgencyMilestones(items) {
  const el=document.getElementById('agency-milestones-list'); if(!el)return;
@@ -6772,6 +6775,26 @@ async function addAgencyProposal(){
 async function updateAgencyProposal(id,status){
  const r=await api('/api/agency/proposals/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
  if(!r||!r.success){showToast(failMsg(r,'Could not update proposal.'),'error');}loadAgencyOperations();
+}
+function renderAgencyAppointments(items){
+ const el=document.getElementById('agency-appointments-list');if(!el)return;
+ if(!items.length){el.innerHTML=emptyState(icon('calendar'),'No appointment plans','Create an internal appointment plan for a client project.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Appointment</th><th>Client</th><th>When (your device time)</th><th>Status</th></tr></thead><tbody>'+items.map(a=>'<tr><td><b>'+escHtml(a.title)+'</b><div class="muted">'+escHtml(a.description||'')+'</div></td><td>'+escHtml(a.client_name||'')+'</td><td>'+escHtml(new Date(a.start_at).toLocaleString())+' – '+escHtml(new Date(a.end_at).toLocaleString())+'</td><td><select class="form-input" onchange="updateAgencyAppointment('+jsq(a.id)+',this.value)">'+['planned','completed','cancelled'].map(v=>'<option value="'+v+'"'+(a.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyAppointment(){
+ const client_id=document.getElementById('appointment-client').value,title=document.getElementById('appointment-title').value.trim();
+ const startValue=document.getElementById('appointment-start').value,endValue=document.getElementById('appointment-end').value;
+ if(!client_id||!title||!startValue||!endValue){showToast('Choose a client and enter a title, start and end time.','error');return;}
+ const start_at=new Date(startValue).toISOString(),end_at=new Date(endValue).toISOString();
+ const r=await api('/api/agency/appointments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('appointment-project').value||null,title,start_at,end_at,description:document.getElementById('appointment-description').value})});
+ if(!r||!r.id){showToast(failMsg(r,'Could not save appointment plan.'),'error');return;}
+ ['appointment-title','appointment-start','appointment-end','appointment-description'].forEach(id=>document.getElementById(id).value='');
+ showToast('Internal appointment plan saved. No invitation was sent.','success');loadAgencyOperations();
+}
+async function updateAgencyAppointment(id,status){
+ const r=await api('/api/agency/appointments/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update appointment.'),'error');
+ loadAgencyOperations();
 }
 function renderAgencyInvoices(items){
  const el=document.getElementById('agency-invoices-list');if(!el)return;
