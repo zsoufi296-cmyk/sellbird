@@ -100,10 +100,6 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_decisions_company
       ON agency_lead_decisions(company_id, created_at DESC);
-    CREATE TABLE IF NOT EXISTS agency_lead_cohorts (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
-      filters_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS agency_personalization_drafts (
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       service_recommendation TEXT NOT NULL, report_text TEXT NOT NULL,
