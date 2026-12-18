@@ -1233,10 +1233,12 @@ class StateManager:
             website_id=website_id, project_data=project_data, change_note=change_note
         )
         async with self._connect() as db:
+            await db.execute("BEGIN IMMEDIATE")
             async with db.execute(
                 "SELECT id FROM agency_websites WHERE id = ?", (website_id,)
             ) as cursor:
                 if await cursor.fetchone() is None:
+                    await db.rollback()
                     return None
             async with db.execute(
                 "SELECT COALESCE(MAX(version), 0) + 1 FROM agency_website_versions WHERE website_id = ?",
@@ -1262,19 +1264,24 @@ class StateManager:
                 "version": next_version, "change_note": version_data.change_note,
                 "created_at": now}
 
-    async def get_website_versions(self, website_id: str, limit: int = 50) -> list[dict]:
+    async def get_website_versions(self, website_id: str, limit: int = 50,
+                                   include_data: bool = True) -> list[dict]:
         import json
         limit = max(1, min(int(limit), 200))
+        columns = "id, website_id, version, change_note, created_at"
+        if include_data:
+            columns += ", project_data_json"
         async with self._connect() as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                """SELECT id, website_id, version, project_data_json, change_note, created_at
-                   FROM agency_website_versions WHERE website_id = ?
-                   ORDER BY version DESC LIMIT ?""", (website_id, limit)
+                f"""SELECT {columns} FROM agency_website_versions
+                    WHERE website_id = ? ORDER BY version DESC LIMIT ?""",
+                (website_id, limit)
             ) as cursor:
                 rows = [dict(row) for row in await cursor.fetchall()]
-        for row in rows:
-            row["project_data"] = json.loads(row.pop("project_data_json"))
+        if include_data:
+            for row in rows:
+                row["project_data"] = json.loads(row.pop("project_data_json"))
         return rows
 
     # ── Prospects (Contacts) ──
