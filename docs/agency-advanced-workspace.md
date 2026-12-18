@@ -39,7 +39,7 @@ The Projects workspace now includes screens for:
 - Creating draft proposals with a single priced line item and updating internal status.
 - Creating and updating client onboarding checklist items.
 
-The dashboard uses USD for the current service and proposal entry forms. The API stores integer minor currency units, and the proposal form creates one line item per draft. Multi-line editing, printable/PDF proposal rendering, client-facing approval, invoices, payments, AI-generated proposal content, and customer notifications are not implemented.
+The dashboard uses USD for the current service and proposal entry forms. The API stores integer minor currency units, and the proposal form creates one line item per draft. Multi-line proposal editing, printable/PDF proposal rendering, client-facing approval, payment processing, AI-generated proposal content, and customer notifications are not implemented. Internal invoice drafts and currency-separated finance summaries are documented in `docs/agency-finance-workspace.md`.
 
 ## Validation
 
