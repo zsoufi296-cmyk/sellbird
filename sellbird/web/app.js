@@ -564,6 +564,7 @@ const SCREENS = {
   prospects:     {place: 'people', pill: 'People'},
   companies:     {place: 'people', pill: 'Companies'},
   agencyclients: {place: 'people', pill: 'Agency clients'},
+  agencyprojects:{place: 'people', pill: 'Projects'},
   person:        {place: 'people', parent: 'prospects'},
   calendar:      {place: 'calendar'},
   numbers:       {place: 'numbers', pill: 'Overview'},
@@ -752,6 +753,7 @@ function loadCurrentTab() {
     case 'discover': loadDiscoverProviders(); break;
     case 'companies': if (!companyDrill) loadCompanies(); break;
     case 'agencyclients': loadAgencyClients(); break;
+    case 'agencyprojects': loadAgencyProjects(); break;
     case 'prospects': loadProspects(); break;
     case 'campaigns': loadCampaigns(); break;
     case 'outbox': loadOutbox(); break;
@@ -2619,6 +2621,101 @@ async function updateAgencyClientStatus(clientId, status) {
   }
   showToast('Client status updated.', 'success');
   loadAgencyClients();
+}
+
+const AGENCY_PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
+
+async function loadAgencyProjects() {
+  const list = document.getElementById('agency-projects-list');
+  const clientSelect = document.getElementById('project-client');
+  if (!list || !clientSelect) return;
+  const [projects, clients] = await Promise.all([
+    api('/api/agency/projects?limit=500'),
+    api('/api/agency/clients?limit=500'),
+  ]);
+  if (!projects || !clients) { list.innerHTML = offlineState(); return; }
+  clientSelect.innerHTML = '<option value="">Choose a client…</option>' +
+    clients.filter(c => !['archived', 'completed'].includes(c.status)).map(c =>
+      '<option value="' + escHtml(c.id) + '">' + escHtml(c.company_name) + '</option>').join('');
+  clientSelect.disabled = !clients.length;
+  document.getElementById('project-add').disabled = !clients.length;
+  if (!projects.length) {
+    list.innerHTML = emptyState(icon('companies'), 'No projects yet',
+      'Add a client first, then create its first delivery project.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Due</th><th>Internal notes</th></tr></thead><tbody>' +
+    projects.map(p => '<tr><td><b>' + escHtml(p.name) + '</b><div class="muted">' +
+      escHtml(p.description || '') + '</div></td><td>' + escHtml(p.company_name) + '</td><td>' +
+      '<select class="form-input" aria-label="Project status for ' + escHtml(p.name) +
+      '" onchange="updateAgencyProjectStatus(' + jsq(p.id) + ', this.value)">' +
+      AGENCY_PROJECT_STATUSES.map(s => '<option value="' + s + '"' + (s === p.status ? ' selected' : '') +
+      '>' + s.replace(/_/g, ' ').replace(/\\b\\w/g, x => x.toUpperCase()) + '</option>').join('') +
+      '</select></td><td>' + escHtml(p.due_date || '—') + '</td><td><div class="form-row" style="gap:6px;align-items:center">' +
+      '<input class="form-input" id="project-note-' + escHtml(p.id) + '" maxlength="4000" value="' +
+      escHtml(p.notes || '') + '" aria-label="Internal notes for ' + escHtml(p.name) + '">' +
+      '<button class="btn btn-secondary btn-sm" type="button" onclick="saveAgencyProjectNotes(' + jsq(p.id) +
+      ')">Save</button></div></td></tr>').join('') + '</tbody></table></div>';
+}
+
+async function addAgencyProject() {
+  const clientId = document.getElementById('project-client').value;
+  const name = document.getElementById('project-name').value.trim();
+  if (!clientId || !name) { showToast('Choose a client and enter a project name.', 'error'); return; }
+  const button = document.getElementById('project-add');
+  button.disabled = true;
+  const result = await api('/api/agency/projects', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      client_id: clientId,
+      name,
+      description: document.getElementById('project-description').value,
+      due_date: document.getElementById('project-due').value,
+    }),
+  });
+  button.disabled = false;
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not create project.'), 'error');
+    return;
+  }
+  document.getElementById('project-name').value = '';
+  document.getElementById('project-description').value = '';
+  document.getElementById('project-due').value = '';
+  showToast('Project created.', 'success');
+  loadAgencyProjects();
+}
+
+async function updateAgencyProjectStatus(projectId, status) {
+  if (!AGENCY_PROJECT_STATUSES.includes(status)) return;
+  const result = await api('/api/agency/projects/' + encodeURIComponent(projectId), {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({status}),
+  });
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not update project.'), 'error');
+    loadAgencyProjects();
+    return;
+  }
+  showToast('Project status updated.', 'success');
+  loadAgencyProjects();
+}
+
+async function saveAgencyProjectNotes(projectId) {
+  const input = document.getElementById('project-note-' + projectId);
+  if (!input) return;
+  const result = await api('/api/agency/projects/' + encodeURIComponent(projectId), {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({notes: input.value}),
+  });
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not save project notes.'), 'error');
+    return;
+  }
+  showToast('Project notes saved.', 'success');
+  loadAgencyProjects();
 }
 
 const COMPANIES_PER_PAGE = 50;
