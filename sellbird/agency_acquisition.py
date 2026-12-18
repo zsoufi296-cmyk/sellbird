@@ -4,6 +4,8 @@ This module is local-first. Website scans are operator-initiated, public-only,
 same-origin and tightly bounded. It never contacts, emails, books, publishes or
 calls a paid provider. Discovery records are imported or entered by the operator.
 """
+import csv
+import io
 import json
 import re
 import uuid
@@ -13,7 +15,7 @@ from urllib.parse import urlsplit
 
 import aiosqlite
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from sellbird.paths import PROJECT_ROOT
 
@@ -183,6 +185,62 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
         )).fetchone()
         return {"items": [_lead_dict(row) for row in rows], "total": int(count[0]),
                 "limit": limit, "offset": offset}
+    finally:
+        await db.close()
+
+
+def _spreadsheet_safe_cell(value):
+    text = str(value or "")
+    if text[:1] in {"=","+","-","@","\\t","\\r"}:
+        return "'" + text
+    return text
+
+
+@router.get("/leads/export.csv")
+async def export_global_leads_csv(q: str = "", industry: str = "", location: str = "",
+                                  source: str = "", limit: int = 10000):
+    """Export company-level Global Leads only; formula-like cells are neutralized."""
+    db = await _db()
+    try:
+        clauses, params = [], []
+        q = _clean(q,160)
+        if q:
+            clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
+            params.extend(["%" + q + "%"] * 3)
+        for column,value in (("industry",industry),("location",location),("source",source)):
+            value = _clean(value,160)
+            if value:
+                clauses.append(f"{column} LIKE ?")
+                params.append("%" + value + "%")
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        total_row = await (await db.execute(
+            "SELECT COUNT(*) FROM companies" + where,tuple(params)
+        )).fetchone()
+        total = int(total_row[0])
+        limit = max(1,min(int(limit),10000))
+        rows = await (await db.execute(
+            "SELECT id,name,domain,website,industry,company_size,location,description,"
+            "source,source_url,phone,external_id,created_at,updated_at FROM companies" +
+            where + " ORDER BY updated_at DESC LIMIT ?",
+            (*params,limit)
+        )).fetchall()
+        output = io.StringIO(newline="")
+        writer = csv.writer(output,lineterminator="\\r\\n")
+        headers = ["id","name","domain","website","industry","company_size","location",
+                   "description","source","source_url","phone","external_id","created_at","updated_at"]
+        writer.writerow(headers)
+        for row in rows:
+            writer.writerow([_spreadsheet_safe_cell(row[key]) for key in headers])
+        return PlainTextResponse(
+            output.getvalue(),media_type="text/csv",
+            headers={
+                "Content-Disposition":'attachment; filename="sellbird-global-leads.csv"',
+                "Cache-Control":"no-store",
+                "X-Export-Count":str(len(rows)),
+                "X-Export-Total":str(total),
+                "X-Export-Truncated":"true" if total > len(rows) else "false",
+            }
+        )
     finally:
         await db.close()
 
