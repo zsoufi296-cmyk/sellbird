@@ -2694,6 +2694,29 @@ async function saveAgencyWebsiteEditor() {
   loadAgencyWebsites();
 }
 
+function exportAgencyWebsiteHtml() {
+  if (!agencyWebsiteEditor) return;
+  const name = document.getElementById('website-editor-title')?.textContent || 'customer-website';
+  const safeName = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer-website';
+  const html = agencyWebsiteEditor.getHtml();
+  const css = agencyWebsiteEditor.getCss();
+  const documentHtml = '<!doctype html>\\n<html lang="en">\\n<head>\\n' +
+    '<meta charset="utf-8">\\n<meta name="viewport" content="width=device-width, initial-scale=1">\\n' +
+    '<meta name="description" content="Website">\\n<title>' + escHtml(name) + '</title>\\n' +
+    '<style>\\n' + css + '\\n</style>\\n</head>\\n<body>\\n' + html +
+    '\\n</body>\\n</html>\\n';
+  const blob = new Blob([documentHtml], {type: 'text/html;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = safeName + '.html';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  showToast('HTML export created. It has not been published.', 'success');
+}
+
 function setAgencyWebsiteDevice(device) {
   if (agencyWebsiteEditor) agencyWebsiteEditor.setDevice(device);
 }
