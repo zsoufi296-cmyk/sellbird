@@ -75,6 +75,13 @@ def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acq
     assert data["created"] is True
     assert data["email_status"] == "guess"
     assert "nothing was sent" in data["note"]
+    duplicate = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Operations Director",
+        "email": "jane@example.com", "source_url": "https://existing.example/team",
+    })
+    assert duplicate.status_code == 200
+    assert duplicate.json()["created"] is False
+    assert duplicate.json()["contact_id"] == data["contact_id"]
     contacts = client.get(f"/api/agency/leads/{company_id}/contacts")
     assert contacts.status_code == 200
     item = contacts.json()["items"][0]
