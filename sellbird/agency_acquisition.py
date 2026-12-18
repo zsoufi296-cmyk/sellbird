@@ -169,6 +169,96 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
         await db.close()
 
 
+@router.get("/leads/{company_id}/contacts")
+async def list_global_lead_contacts(company_id: str):
+    """List linked people; imported contacts are never assumed email-verified."""
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        rows = await (await db.execute(
+            """SELECT id,first_name,last_name,title,seniority,department,email,
+                      email_status,phone,linkedin_url,source,source_url,status,
+                      created_at,updated_at
+               FROM prospects WHERE company_id=? ORDER BY updated_at DESC LIMIT 200""",
+            (company_id,)
+        )).fetchall()
+        return {"items":[dict(row) for row in rows],"total":len(rows)}
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/contacts")
+async def create_global_lead_contact(company_id: str, request: Request):
+    """Create a linked Sellbird prospect in guess state; never verifies or sends."""
+    payload = await request.json()
+    if not isinstance(payload,dict):
+        return JSONResponse({"error":"request body must be an object"},400)
+    first_name = _clean(payload.get("first_name"),100)
+    last_name = _clean(payload.get("last_name"),100)
+    title = _clean(payload.get("title"),120)
+    email = _clean(payload.get("email"),254).lower()
+    source = _clean(payload.get("source"),80) or "manual_research"
+    try:
+        if not first_name or not last_name or not title:
+            raise ValueError("first_name, last_name and title are required")
+        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",email):
+            raise ValueError("a valid email address is required")
+        source_url = _http_url(payload.get("source_url"),required=True)
+        linkedin_url = _http_url(payload.get("linkedin_url")) if _clean(payload.get("linkedin_url"),500) else ""
+        if linkedin_url and (urlsplit(linkedin_url).hostname or "").lower() not in {"linkedin.com","www.linkedin.com"}:
+            raise ValueError("linkedin_url must point to linkedin.com")
+    except (ValueError,TypeError) as exc:
+        return JSONResponse({"error":str(exc)},400)
+
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,industry,company_size FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        existing = await (await db.execute(
+            "SELECT id,company_id FROM prospects WHERE lower(email)=?", (email,)
+        )).fetchone()
+        if existing:
+            if existing["company_id"] != company_id:
+                return JSONResponse({"error":"email is already linked to a different company"},409)
+            return {"success":True,"created":False,"contact_id":existing["id"],
+                    "email_status":"guess","note":"Existing contact reused; no email was sent."}
+        if linkedin_url:
+            existing = await (await db.execute(
+                "SELECT id,company_id FROM prospects WHERE linkedin_url=?", (linkedin_url,)
+            )).fetchone()
+            if existing:
+                if existing["company_id"] != company_id:
+                    return JSONResponse({"error":"LinkedIn profile is already linked to a different company"},409)
+                return {"success":True,"created":False,"contact_id":existing["id"],
+                        "email_status":"guess","note":"Existing contact reused; no email was sent."}
+    finally:
+        await db.close()
+
+    from sellbird.models.prospect import Prospect
+    from sellbird.state import StateManager
+    state = StateManager(db_path=str(DB))
+    await state.init_db()
+    contact = Prospect(
+        company_id=company_id, first_name=first_name, last_name=last_name,
+        title=title, email=email, email_status="guess", email_verified=False,
+        phone=_clean(payload.get("phone"),80), linkedin_url=linkedin_url,
+        seniority=_clean(payload.get("seniority"),32) or "individual",
+        department=_clean(payload.get("department"),80), source=source,
+        source_url=source_url, status="new", company=company["name"],
+        industry=company["industry"] or "", company_size=company["company_size"] or "",
+    )
+    contact_id = await state.add_prospect(contact,lead_source="other")
+    return {"success":True,"created":contact_id == contact.id,"contact_id":contact_id,
+            "email_status":"guess","note":"Contact linked to Sellbird. Email remains unverified and nothing was sent."}
+
+
 @router.post("/leads/import")
 async def import_global_leads(request: Request):
     payload = await request.json()
