@@ -44,6 +44,27 @@ competing CRM.
   credentials, mailbox contents or client assets in tests, fixtures, logs or
   public repository content.
 
+## Implementation status
+
+The current development branch contains the first, deliberately small slice of
+the roadmap:
+
+- **Client foundation:** a client record linked one-to-one to an existing
+  company, lifecycle status, internal notes, protected list/create/update API,
+  and a dashboard register.
+- **Project foundation:** delivery project records linked to agency clients,
+  with planning/active/on-hold/completed/cancelled states, descriptions,
+  target due dates, internal notes, protected API routes and a dashboard
+  register.
+- **Tests authored:** fictional-data persistence and dashboard API tests for
+  the client and project foundations.
+
+These foundations do not yet implement service catalogues, proposals,
+onboarding checklists, tasks, milestones, artifact versioning, approvals,
+website generation, production deployment, invoicing or client logins. The
+tests have been added but must pass in a real test run before this work is
+considered validated.
+
 ## Phased roadmap
 
 ### Phase 1 — Agency CRM foundation
