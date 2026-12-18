@@ -6724,10 +6724,11 @@ function fillSelect(id, rows, labelFn, emptyLabel) {
 }
 let _agencyOps={clients:[],projects:[],services:[]};
 async function loadAgencyOperations() {
-  const [clients,projects,services,proposals,milestones,invoices,finance,appointments]=await Promise.all([
+  const [clients,projects,services,proposals,milestones,invoices,finance,appointments,report]=await Promise.all([
     api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
     api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones'),
-    api('/api/agency/invoices'),api('/api/agency/finance/summary'),api('/api/agency/appointments')
+    api('/api/agency/invoices'),api('/api/agency/finance/summary'),api('/api/agency/appointments'),
+    api('/api/agency/reports/overview')
   ]);
   if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones||!invoices||!finance||!appointments) return;
   _agencyOps={clients,projects,services:services.items||[]};
@@ -6748,6 +6749,18 @@ async function loadAgencyOperations() {
   renderAgencyInvoices(invoices.items||[]);
   renderAgencyFinance(finance.currencies||[]);
   renderAgencyAppointments(appointments.items||[]);
+  if(report&&report.totals) renderAgencyReports(report);
+}
+function renderAgencyReports(report){
+ const el=document.getElementById('agency-report-overview');if(!el)return;
+ const totals=report.totals||{},groups=report.by_status||{};
+ const labels=[['clients','Clients'],['projects','Projects'],['tasks','Tasks'],['websites','Websites'],['proposals','Proposals'],['invoices','Invoices'],['assets','Assets'],['overdue_tasks','Overdue tasks']];
+ const cards=labels.map(([key,label])=>'<div class="stat"><span>'+label+'</span><div class="stat-main"><b class="v">'+Number(totals[key]||0)+'</b></div></div>').join('');
+ const statusRows=['clients','projects','tasks','websites','proposals','invoices'].map(key=>{
+  const entries=Object.entries(groups[key]||{});if(!entries.length)return '';
+  return '<div class="muted" style="margin:5px 0"><b>'+key.replace('_',' ')+'</b>: '+entries.map(([status,count])=>escHtml(status.replace('_',' '))+' '+Number(count)).join(' · ')+'</div>';
+ }).join('');
+ el.innerHTML='<div class="stats">'+cards+'</div><div style="margin-top:12px">'+(statusRows||'<p class="muted">No status activity yet.</p>')+'</div>';
 }
 function renderAgencyMilestones(items) {
  const el=document.getElementById('agency-milestones-list'); if(!el)return;
