@@ -1106,8 +1106,9 @@ class StateManager:
             sets.append("description = ?")
             params.append(str(description).strip()[:8000])
         if due_date is not None:
+            due_date = Project.clean_date(due_date)
             sets.append("due_date = ?")
-            params.append(str(due_date).strip()[:32])
+            params.append(due_date)
         if notes is not None:
             sets.append("notes = ?")
             params.append(str(notes).strip()[:4000])
