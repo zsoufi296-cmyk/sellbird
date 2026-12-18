@@ -563,6 +563,7 @@ const SCREENS = {
   mentionsetup:  {place: 'inbound', parent: 'mentions'},
   prospects:     {place: 'people', pill: 'People'},
   companies:     {place: 'people', pill: 'Companies'},
+  agencyclients: {place: 'people', pill: 'Agency clients'},
   person:        {place: 'people', parent: 'prospects'},
   calendar:      {place: 'calendar'},
   numbers:       {place: 'numbers', pill: 'Overview'},
@@ -750,6 +751,7 @@ function loadCurrentTab() {
     case 'signals': loadSignals(); break;
     case 'discover': loadDiscoverProviders(); break;
     case 'companies': if (!companyDrill) loadCompanies(); break;
+    case 'agencyclients': loadAgencyClients(); break;
     case 'prospects': loadProspects(); break;
     case 'campaigns': loadCampaigns(); break;
     case 'outbox': loadOutbox(); break;
@@ -2520,6 +2522,83 @@ async function sendingToggle(action) {
   if (data && data.success) showToast(action === 'pause' ? 'Sending paused.' : 'Sending resumed.', 'success');
   else showToast(failMsg(data, action === 'pause' ? 'Could not pause sending.' : 'Could not resume sending.'), 'error');
   loadOutbox();
+}
+
+const AGENCY_CLIENT_STATUSES = ['lead', 'qualified', 'proposal', 'active', 'paused', 'completed', 'archived'];
+
+async function loadAgencyClients() {
+  const list = document.getElementById('agency-clients-list');
+  const companySelect = document.getElementById('agency-company');
+  if (!list || !companySelect) return;
+  list.innerHTML = '<span class="skel"></span><span class="skel"></span>';
+  const [clients, companies] = await Promise.all([
+    api('/api/agency/clients?limit=500'),
+    api('/api/companies'),
+  ]);
+  if (!clients || !companies) {
+    list.innerHTML = offlineState();
+    return;
+  }
+  const linked = new Set(clients.map(c => c.company_id));
+  const available = companies.filter(c => !linked.has(c.id));
+  companySelect.innerHTML = '<option value="">Choose a company…</option>' +
+    available.map(c => '<option value="' + escHtml(c.id) + '">' + escHtml(c.name) +
+      (c.domain ? ' · ' + escHtml(c.domain) : '') + '</option>').join('');
+  companySelect.disabled = available.length === 0;
+  document.getElementById('agency-add').disabled = available.length === 0;
+  if (!clients.length) {
+    list.innerHTML = emptyState(icon('companies'), 'No agency clients yet',
+      'Choose a company above to start tracking a client relationship.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Company</th><th>Status</th><th>Internal notes</th><th>Updated</th></tr></thead><tbody>' +
+    clients.map(c => '<tr><td><b>' + escHtml(c.company_name) + '</b><div class="muted">' +
+      escHtml(c.company_domain || '') + '</div></td><td><select class="form-input" aria-label="Status for ' +
+      escHtml(c.company_name) + '" onchange="updateAgencyClientStatus(' + jsq(c.id) + ', this.value)">' +
+      AGENCY_CLIENT_STATUSES.map(s => '<option value="' + s + '"' + (s === c.status ? ' selected' : '') +
+        '>' + s.charAt(0).toUpperCase() + s.slice(1) + '</option>').join('') +
+      '</select></td><td>' + escHtml(c.notes || '—') + '</td><td>' + formatDate(c.updated_at) + '</td></tr>').join('') +
+    '</tbody></table></div>';
+}
+
+async function addAgencyClient() {
+  const companyId = document.getElementById('agency-company').value;
+  if (!companyId) { showToast('Choose a company first.', 'error'); return; }
+  const button = document.getElementById('agency-add');
+  button.disabled = true;
+  const result = await api('/api/agency/clients', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      company_id: companyId,
+      status: document.getElementById('agency-status').value,
+      notes: document.getElementById('agency-notes').value,
+    }),
+  });
+  button.disabled = false;
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not add this company.'), 'error');
+    return;
+  }
+  document.getElementById('agency-notes').value = '';
+  showToast('Company added to the agency workspace.', 'success');
+  loadAgencyClients();
+}
+
+async function updateAgencyClientStatus(clientId, status) {
+  if (!AGENCY_CLIENT_STATUSES.includes(status)) return;
+  const result = await api('/api/agency/clients/' + encodeURIComponent(clientId), {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({status}),
+  });
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not update client status.'), 'error');
+    loadAgencyClients();
+    return;
+  }
+  showToast('Client status updated.', 'success');
+  loadAgencyClients();
 }
 
 const COMPANIES_PER_PAGE = 50;
