@@ -60,6 +60,21 @@ class AgencyTask(BaseModel):
         except ValueError as exc:
             raise ValueError("task due_date must use YYYY-MM-DD") from exc
 
+    @field_validator("description")
+    @classmethod
+    def _description_limit(cls, value: str) -> str:
+        return (value or "").strip()[:8000]
+
+    @field_validator("assigned_to")
+    @classmethod
+    def _assignee_limit(cls, value: str) -> str:
+        return (value or "").strip()[:180]
+
+    @field_validator("notes")
+    @classmethod
+    def _notes_limit(cls, value: str) -> str:
+        return (value or "").strip()[:4000]
+
     @staticmethod
     def clean_status(value: str) -> str:
         value = (value or "").strip().lower()
