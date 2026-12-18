@@ -6959,7 +6959,7 @@ async function updateAgencyOnboarding(id,status){
 let selectedAcquisitionCompanyId = '';
 
 async function loadAgencyAcquisitionWorkspace() {
-  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary()]);
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts()]);
 }
 
 async function loadAgencyAcquisitionSummary() {
@@ -7167,4 +7167,76 @@ async function scanAgencyAcquisitionWebsite() {
     Number(result.http_status) + ' · ' + Number(result.metrics?.response_ms || 0) +
     ' ms · ' + Number(result.metrics?.html_bytes || 0) + ' bytes</p>';
   target.prepend(card);
+}
+
+
+async function loadAgencyAcquisitionCohorts() {
+  const el = document.getElementById('agency-acq-cohorts-list');
+  if (!el) return;
+  const data = await api('/api/agency/cohorts');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  if (!items.length) {
+    el.innerHTML = '<p class="muted">No saved cohorts yet.</p>';
+    return;
+  }
+  el.innerHTML = '<div class="table-card"><table><thead><tr><th>Cohort</th><th>Rules</th><th>Latest snapshot</th><th>Actions</th></tr></thead><tbody>' +
+    items.map(item => '<tr><td><b>' + escHtml(item.name) + '</b><div class="muted">' + escHtml(item.description || '') +
+      '</div></td><td>' + Number((item.rules || []).length) + ' conditions</td><td>' +
+      (item.latest_snapshot_id ? Number(item.latest_member_count || 0) + ' companies · ' + escHtml(item.latest_refreshed_at || '') : 'Not refreshed') +
+      '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="refreshAgencyAcquisitionCohort(' + jsq(item.id) + ')">Refresh</button> ' +
+      '<button class="btn btn-secondary btn-sm" type="button" onclick="viewAgencyAcquisitionCohort(' + jsq(item.id) + ')">View members</button></td></tr>').join('') +
+    '</tbody></table></div>';
+}
+
+async function createAgencyAcquisitionCohort() {
+  const output = document.getElementById('agency-acq-cohorts-list');
+  let rules;
+  try {
+    rules = JSON.parse(document.getElementById('agency-acq-cohort-rules').value || '[]');
+  } catch (error) {
+    output.insertAdjacentHTML('afterbegin', '<p class="error">Invalid cohort JSON: ' + escHtml(error.message) + '</p>');
+    return;
+  }
+  const result = await api('/api/agency/cohorts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      name: document.getElementById('agency-acq-cohort-name').value,
+      description: document.getElementById('agency-acq-cohort-description').value,
+      rules,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save cohort.', 'error');
+    return;
+  }
+  showToast('Cohort saved. Refresh it to capture matching companies.', 'success');
+  await loadAgencyAcquisitionCohorts();
+}
+
+async function refreshAgencyAcquisitionCohort(id) {
+  const result = await api('/api/agency/cohorts/' + encodeURIComponent(id) + '/refresh', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not refresh cohort.', 'error');
+    return;
+  }
+  showToast('Snapshot saved · ' + Number(result.member_count) + ' companies.', 'success');
+  await loadAgencyAcquisitionCohorts();
+  await viewAgencyAcquisitionCohort(id);
+}
+
+async function viewAgencyAcquisitionCohort(id) {
+  const el = document.getElementById('agency-acq-cohort-members');
+  if (!el) return;
+  el.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/cohorts/' + encodeURIComponent(id) + '/members');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  el.innerHTML = '<h3>Snapshot members (' + items.length + ')</h3>' +
+    (data.snapshot ? '<p class="muted">Captured ' + escHtml(data.snapshot.created_at || '') + '</p>' : '<p class="muted">Refresh this cohort to create its first snapshot.</p>') +
+    (items.length ? '<div class="table-card"><table><thead><tr><th>Company</th><th>Domain</th></tr></thead><tbody>' +
+      items.map(item => '<tr><td>' + escHtml(item.company_name) + '</td><td>' + escHtml(item.domain || '—') + '</td></tr>').join('') +
+      '</tbody></table></div>' : '');
 }
