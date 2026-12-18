@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -4169,6 +4170,17 @@ async def estimate_discovery(request: Request):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+def _parse_discovery_spend_cap(raw):
+    """Preserve an explicit zero budget; reject invalid or negative caps."""
+    try:
+        value = float(1.0 if raw is None else raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_spend must be a non-negative number") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("max_spend must be a finite non-negative number")
+    return value
+
+
 @app.post("/api/discover/run")
 async def start_discovery(request: Request):
     """Kick off a run in the background and hand back immediately.
@@ -4198,7 +4210,10 @@ async def start_discovery(request: Request):
             queries = _discovery_queries(body, config)
         except ValueError as e:
             return JSONResponse({"success": False, "message": str(e)}, status_code=400)
-        max_spend = float(body.get("max_spend") or 1.0)
+        try:
+            max_spend = _parse_discovery_spend_cap(body.get("max_spend", 1.0))
+        except ValueError as e:
+            return JSONResponse({"success": False, "message": str(e)}, status_code=400)
 
         state = _state()
         await state.init_db()
