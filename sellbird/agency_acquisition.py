@@ -138,7 +138,13 @@ async def _db():
     """)
     cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
     if "source_run_id" not in cost_columns:
-        await db.execute("ALTER TABLE agency_cost_events ADD COLUMN source_run_id TEXT NOT NULL DEFAULT ''")
+        try:
+            await db.execute("ALTER TABLE agency_cost_events ADD COLUMN source_run_id TEXT NOT NULL DEFAULT ''")
+        except aiosqlite.OperationalError:
+            # Another first request may have completed the same additive migration.
+            cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+            if "source_run_id" not in cost_columns:
+                raise
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_cost_source_run ON agency_cost_events(source_run_id) WHERE source_run_id != ''")
     return db
 
