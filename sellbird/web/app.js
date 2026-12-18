@@ -2583,7 +2583,39 @@ let agencyWebsiteEditor = null;
 let agencyWebsiteEditorId = '';
 let agencyWebsiteEditorVersion = 0;
 
-function starterWebsiteProject() {
+function starterWebsiteProject(industry) {
+  const templates = {
+    real_estate: {
+      headline: 'Find a place to call home',
+      intro: 'Explore properties and get expert guidance from our local real estate team.',
+      action: 'Explore properties',
+      services: 'Property sales, rentals and valuation',
+      contact: 'Talk to our property team'
+    },
+    consulting: {
+      headline: 'Make your next decision with confidence',
+      intro: 'Practical expert guidance to help your business move forward.',
+      action: 'Book a consultation',
+      services: 'Strategy, advisory and implementation',
+      contact: 'Start a conversation'
+    },
+    dental: {
+      headline: 'A healthier smile starts here',
+      intro: 'Discover thoughtful dental care in a welcoming, modern clinic.',
+      action: 'Request an appointment',
+      services: 'Preventive, restorative and cosmetic dentistry',
+      contact: 'Contact the clinic'
+    },
+    general: {
+      headline: 'Your business, presented beautifully',
+      intro: 'Add a short introduction to your business and the value you provide.',
+      action: 'Get in touch',
+      services: 'Describe the services your team offers.',
+      contact: 'Contact us'
+    }
+  };
+  const copy = templates[industry] || templates.general;
+  const text = value => ({type: 'text', components: [{type: 'textnode', content: value}]});
   return {
     pages: [{
       name: 'Home',
@@ -2593,17 +2625,17 @@ function starterWebsiteProject() {
           tagName: 'main',
           components: [
             {tagName: 'section', attributes: {class: 'hero'}, components: [
-              {tagName: 'h1', type: 'text', components: [{type: 'textnode', content: 'Your business, presented beautifully'}]},
-              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Add a short introduction to your business and the value you provide.'}]},
-              {tagName: 'a', attributes: {href: '#contact'}, components: [{type: 'textnode', content: 'Get in touch'}]}
+              {tagName: 'h1', ...text(copy.headline)},
+              {tagName: 'p', ...text(copy.intro)},
+              {tagName: 'a', attributes: {href: '#contact'}, ...text(copy.action)}
             ]},
             {tagName: 'section', attributes: {id: 'services'}, components: [
-              {tagName: 'h2', type: 'text', components: [{type: 'textnode', content: 'Our services'}]},
-              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Describe the services your team offers.'}]}
+              {tagName: 'h2', ...text('Our services')},
+              {tagName: 'p', ...text(copy.services)}
             ]},
             {tagName: 'footer', attributes: {id: 'contact'}, components: [
-              {tagName: 'h2', type: 'text', components: [{type: 'textnode', content: 'Contact us'}]},
-              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Add your business contact details here.'}]}
+              {tagName: 'h2', ...text(copy.contact)},
+              {tagName: 'p', ...text('Add your business contact details here.')}
             ]}
           ]
         }]
