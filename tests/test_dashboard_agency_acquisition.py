@@ -1424,7 +1424,7 @@ def test_robots_parser_blocks_disallowed_path(monkeypatch):
             return {"Content-Type": "text/plain", "Content-Encoding": "identity"}.get(name)
 
         def read1(self, limit):
-            return b"User-agent: *\\nDisallow: /private\\nAllow: /public\\n"
+            return b"User-agent: *\nDisallow: /private\nAllow: /public\n"
 
     class FakeConnection:
         def __init__(self, *args, **kwargs):
