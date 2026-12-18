@@ -1549,12 +1549,18 @@ class StateManager:
                 "AND NOT (status = 'meeting' AND ? IN ('new', 'queued', 'contacted', 'replied', 'interested'))",
                 (status, _utcnow().isoformat(), prospect_id, status),
             )
+            row = await (await db.execute(
+                "SELECT status FROM prospects WHERE id=?", (prospect_id,)
+            )).fetchone()
+            effective_status = row[0] if row else status
             await db.commit()
         # A status that says where they stand moves their stage with it.
-        implied = deals.STAGE_FOR_STATUS.get(status)
+        # Use the persisted status: an opt-out or booked meeting may have
+        # rejected the requested transition above.
+        implied = deals.STAGE_FOR_STATUS.get(effective_status)
         if implied:
-            await self.set_stage(prospect_id, implied, reason=f"status: {status}")
-        await self._sync_agency_company_pipeline(prospect_id, status)
+            await self.set_stage(prospect_id, implied, reason=f"status: {effective_status}")
+        await self._sync_agency_company_pipeline(prospect_id, effective_status)
 
     async def _sync_agency_company_pipeline(self, prospect_id: str, status: str):
         """Advance the optional company CRM when a linked Sellbird contact changes state."""
