@@ -7101,7 +7101,7 @@ async function selectAgencyAcquisitionCompany(companyId) {
       escHtml(d.decision.toUpperCase()) + ' · ' + Number(d.score) + '/100</b><p class="muted">' +
       escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
       '<p class="muted">This company has not been evaluated yet.</p>') +
-    '<p class="muted">Website audits shown here are recorded evidence. An automated public-site scanner is still being built.</p>';
+    '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>';
 }
 
 async function addAgencyAcquisitionObservation() {
@@ -7242,58 +7242,6 @@ async function viewAgencyAcquisitionCohort(id) {
       '</tbody></table></div>' : '');
 }
 
-
-async function loadAgencyAcquisitionCohorts() {
-  const list = document.getElementById('agency-acq-cohorts-list');
-  if (!list) return;
-  const data = await api('/api/agency/cohorts');
-  if (!data) { list.innerHTML = offlineState(); return; }
-  const items = data.items || [];
-  list.innerHTML = items.length ? '<div class="table-card"><table><thead><tr><th>Cohort</th><th>Filters</th><th>Action</th></tr></thead><tbody>' +
-    items.map(item => '<tr><td><b>' + escHtml(item.name) + '</b><div class="muted">' +
-      escHtml(item.description || '') + '</div></td><td>' +
-      escHtml(JSON.stringify(item.filters || {})) + '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="loadAgencyAcquisitionCohortMembers(\\'' +
-      escHtml(item.id) + '\\')">View members</button></td></tr>').join('') +
-    '</tbody></table></div>' : '<p class="muted">No saved cohorts yet.</p>';
-}
-
-async function createAgencyAcquisitionCohort() {
-  const filters = {};
-  const industry = document.getElementById('agency-acq-cohort-industry').value.trim();
-  const location = document.getElementById('agency-acq-cohort-location').value.trim();
-  const website = document.getElementById('agency-acq-cohort-website').value;
-  if (industry) filters.industry = industry;
-  if (location) filters.location = location;
-  if (website) filters.has_website = website === 'yes';
-  const result = await api('/api/agency/cohorts', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      name: document.getElementById('agency-acq-cohort-name').value,
-      description: 'Saved Global Leads filter',
-      filters,
-    }),
-  });
-  if (!result || result.error) {
-    showToast(result?.error || 'Could not save cohort.', 'error');
-    return;
-  }
-  showToast('Cohort saved.', 'success');
-  await loadAgencyAcquisitionCohorts();
-}
-
-async function loadAgencyAcquisitionCohortMembers(cohortId) {
-  const panel = document.getElementById('agency-acq-cohort-members');
-  panel.innerHTML = '<span class="skel"></span>';
-  const data = await api('/api/agency/cohorts/' + encodeURIComponent(cohortId) + '/members');
-  if (!data) { panel.innerHTML = offlineState(); return; }
-  const items = data.items || [];
-  panel.innerHTML = '<h3>Cohort members · ' + items.length + '</h3>' +
-    (items.length ? '<div class="table-card"><table><thead><tr><th>Company</th><th>Industry</th><th>Location</th></tr></thead><tbody>' +
-      items.map(item => '<tr><td><b>' + escHtml(item.name) + '</b><div class="muted">' +
-        escHtml(item.domain || '') + '</div></td><td>' + escHtml(item.industry || '—') +
-        '</td><td>' + escHtml(item.location || '—') + '</td></tr>').join('') +
-      '</tbody></table></div>' : '<p class="muted">No companies match this cohort yet.</p>');
-}
 
 async function createAgencyLeadPersonalization() {
   if (!selectedAcquisitionCompanyId) return;
