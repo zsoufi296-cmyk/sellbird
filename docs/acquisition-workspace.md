@@ -48,6 +48,10 @@ All routes are under `/api/agency` and inherit the dashboard authentication midd
 - `POST /leads/{company_id}/personalize`
 - `GET /leads/{company_id}/personalizations`
 
+## Global Leads import
+
+The acquisition dashboard accepts a local CSV upload (up to 1 MiB and 100 companies per batch) as well as the existing JSON import. CSV parsing happens in the browser; supported headers include `name`/`company`/`company_name`, `website`, `domain`, `industry`, `location`, `description`, `source_url` and `phone`. Quoted commas, escaped quotes and CRLF line endings are supported. The parsed records use the same authenticated import endpoint, transaction, deduplication and validation as JSON imports. The CSV file is not uploaded or stored separately.
+
 ## Website scanner safety
 
 The scanner fetches one public HTML document only. It pins the outbound connection to a validated public IP, blocks non-public IP addresses, disables proxy use, limits redirects to the same hostname, allows only standard HTTP/HTTPS ports, applies an eight-second timeout and a two-megabyte response limit, and does not execute JavaScript, fetch page assets, submit forms, or access authenticated pages. It records the scan as evidence and creates observations. It does not contact the company.
