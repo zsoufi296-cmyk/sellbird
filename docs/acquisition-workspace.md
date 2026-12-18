@@ -10,9 +10,10 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 4. Review native Sellbird observations alongside agency-specific facts with source, evidence URL, timestamp and confidence.
 5. Run an operator-initiated, bounded same-origin public website scan (up to five HTML pages).
 6. Evaluate the company using deterministic, explainable rules-v2; repeated facts are deduplicated and observations/audits older than 180 days (or missing a valid timestamp) are excluded from qualification scoring.
-7. Prepare an evidence-linked research brief and editable message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer.
-8. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
-9. Record manual discovery costs, sync completed Sellbird run costs idempotently and view totals grouped by currency.
+7. Build a versioned Research Agent brief from existing source-linked observations and website audits; facts, hypotheses and unknowns remain separate.
+8. Prepare editable evidence-linked message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer. The Research Agent lists missing facts as unknowns rather than filling gaps.
+9. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
+10. Record manual discovery costs, sync completed Sellbird run costs idempotently and view totals grouped by currency.
 
 No step sends a message, books a meeting, publishes a website or calls a hosted AI service.
 
@@ -27,10 +28,11 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`POST /leads/import\` — transactionally import 1–100 records, deduplicated by normalized domain or name/location.
 - \`GET /leads/{company_id}/observations\`
 - \`POST /leads/{company_id}/observations\`
+- `POST /leads/{company_id}/research` / `GET /leads/{company_id}/research` — build and retrieve versioned evidence briefs from current observations and audits; no browsing or AI provider is called.
 - \`GET /leads/{company_id}/audits\`
 - \`POST /leads/{company_id}/audits\` — record a manually prepared audit for the company's registered domain.
 - `POST /leads/{company_id}/scan` — scan up to five same-origin public HTML pages under a 40-second overall budget.
-- \`POST /leads/{company_id}/evaluate\` — deterministic rules-v1 evaluation.
+- \`POST /leads/{company_id}/evaluate\` — deterministic rules-v2 evaluation.
 - \`GET /leads/{company_id}/decisions\`
 - \`POST /leads/{company_id}/personalize\`
 - \`GET /leads/{company_id}/personalizations\`
