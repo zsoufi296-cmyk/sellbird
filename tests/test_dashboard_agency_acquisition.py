@@ -635,6 +635,23 @@ def test_multi_page_scanner_records_linked_page_robots_blocks(monkeypatch):
     }]
 
 
+def test_multi_page_scanner_aggregates_mobile_coverage_across_pages(monkeypatch):
+    def fake_robots(url, deadline=None):
+        return True, "https://existing.example/robots.txt"
+
+    def fake_fetch(url, deadline=None):
+        viewport = '<meta name="viewport" content="width=device-width">' if url.endswith("/") else ""
+        html = f"<html><head><title>Page</title>{viewport}</head><body><h1>Page</h1><a href='/services'>Services</a></body></html>"
+        return url, html, 200, len(html)
+
+    monkeypatch.setattr(acquisition, "_fetch_robots", fake_robots)
+    monkeypatch.setattr(acquisition, "_fetch_public_html", fake_fetch)
+    result = asyncio.run(acquisition._scan_public_site("https://existing.example/"))
+    assert result["metrics"]["site_page_count"] == 2
+    assert result["metrics"]["site_mobile_viewport_missing_pages"] == 1
+    assert result["metrics"]["site_mobile_viewport_coverage_pct"] == 50
+
+
 def test_multi_page_scanner_passes_shared_deadline_into_network_workers(monkeypatch):
     deadlines = []
 
@@ -1406,7 +1423,7 @@ def test_robots_parser_blocks_disallowed_path(monkeypatch):
         def getheader(self, name):
             return {"Content-Type": "text/plain", "Content-Encoding": "identity"}.get(name)
 
-        def read(self, limit):
+        def read1(self, limit):
             return b"User-agent: *\\nDisallow: /private\\nAllow: /public\\n"
 
     class FakeConnection:
