@@ -1573,7 +1573,9 @@ class StateManager:
         """Advance the optional company CRM when a linked Sellbird contact changes state."""
         target = (
             "meeting" if status in {"meeting", "meeting_booked"} else
-            "interested" if status in {"interested", "replied", "accepted_offer"} else
+            "proposal" if status == "accepted_offer" else
+            "lost" if status in {"lost", "not_interested", "unsubscribe"} else
+            "interested" if status in {"interested", "replied", "objection", "question"} else
             "contacted" if status == "contacted" else ""
         )
         if not target or storage.manages_schema(self.db_path):
@@ -3993,6 +3995,20 @@ class StateManager:
                 (*kwargs.values(), _utcnow().isoformat(), convo_id),
             )
             await db.commit()
+        # Conversation intent is classified by the existing Handler. Reflect
+        # that decision in the company CRM without sending or scheduling anything.
+        if "intent" in kwargs:
+            try:
+                async with self._connect() as db:
+                    row = await (await db.execute(
+                        "SELECT prospect_id,intent FROM conversations WHERE id=?", (convo_id,)
+                    )).fetchone()
+                if row:
+                    await self._sync_agency_company_pipeline(row[0],row[1])
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "Could not synchronize agency CRM from conversation %s", convo_id
+                )
 
     # ── Actions Log ──
 
