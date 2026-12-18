@@ -180,7 +180,7 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
         },
     })
     assert response.status_code == 503
-    assert "Ollama is not running" in response.json()["error"]
+    assert "Ollama is not running" in response.json()["message"]
 
 
 def test_local_site_generator_validates_model_and_builds_text_only_pages():
