@@ -31,7 +31,7 @@ def _instant(value):
     parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("date-times must include a timezone offset")
-    return parsed.astimezone(timezone.utc).isoformat(timespec="minutes")
+    return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 async def _db():
@@ -113,6 +113,8 @@ async def create_appointment(request: Request):
 
     db = await _db()
     try:
+        # Serialize overlap checks so simultaneous requests cannot reserve the same slot.
+        await db.execute("BEGIN IMMEDIATE")
         client = await (await db.execute(
             "SELECT id FROM agency_clients WHERE id=?", (client_id,)
         )).fetchone()
@@ -164,11 +166,23 @@ async def update_appointment(appointment_id: str, request: Request):
         return JSONResponse({"error": "invalid appointment status"}, 400)
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         row = await (await db.execute(
-            "SELECT id FROM agency_appointments WHERE id=?", (appointment_id,)
+            "SELECT id,start_at,end_at FROM agency_appointments WHERE id=?", (appointment_id,)
         )).fetchone()
         if not row:
             return JSONResponse({"error": "appointment not found"}, 404)
+        if status == "planned":
+            conflict = await (await db.execute(
+                """SELECT id,title FROM agency_appointments
+                   WHERE id!=? AND status!='cancelled' AND start_at<? AND end_at>? LIMIT 1""",
+                (appointment_id, row["end_at"], row["start_at"])
+            )).fetchone()
+            if conflict:
+                return JSONResponse({
+                    "error": "time conflict with an existing planned appointment",
+                    "conflict": dict(conflict)
+                }, 409)
         await db.execute(
             "UPDATE agency_appointments SET status=?,updated_at=? WHERE id=?",
             (status, _now(), appointment_id)
