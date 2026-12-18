@@ -731,6 +731,20 @@ async def list_website_audits(company_id: str):
 
 
 @router.post("/leads/{company_id}/evaluate")
+OBSERVATION_MAX_AGE_DAYS = 180
+
+
+def _observation_is_fresh(observed_at) -> bool:
+    try:
+        stamp = datetime.fromisoformat(str(observed_at).replace("Z","+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        age_seconds = (datetime.now(timezone.utc) - stamp).total_seconds()
+        return -300 <= age_seconds <= OBSERVATION_MAX_AGE_DAYS * 86400
+    except (TypeError,ValueError,OverflowError):
+        return False
+
+
 async def evaluate_lead(company_id: str):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
@@ -760,10 +774,16 @@ async def evaluate_lead(company_id: str):
             if key and key not in latest_by_fact:
                 latest_by_fact[key] = item
         all_observations = list(latest_by_fact.values())
-        credible_observations = [
-            item for item in all_observations
-            if item.get("confidence") is not None and float(item["confidence"]) >= 0.7
-        ]
+        fresh_observations = [item for item in all_observations if _observation_is_fresh(item.get("observed_at"))]
+        stale_observation_count = len(all_observations) - len(fresh_observations)
+        credible_observations = []
+        for item in fresh_observations:
+            try:
+                confidence = float(item.get("confidence") or 0)
+            except (TypeError,ValueError):
+                confidence = 0
+            if confidence >= 0.7:
+                credible_observations.append(item)
         audit = await (await db.execute(
             "SELECT score,findings_json FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
             (company_id,)
@@ -787,7 +807,12 @@ async def evaluate_lead(company_id: str):
         elif all_observations:
             reasons.append({
                 "rule":"research_depth","points":0,
-                "evidence":f"{len(all_observations)} observations recorded, none met the 0.70 confidence threshold",
+                "evidence":f"{len(fresh_observations)} fresh observations recorded, none met the 0.70 confidence threshold",
+            })
+        if stale_observation_count:
+            reasons.append({
+                "rule":"stale_evidence","points":0,
+                "evidence":f"{stale_observation_count} observations excluded because they are older than {OBSERVATION_MAX_AGE_DAYS} days or have no valid timestamp",
             })
         if audit and audit["score"] is not None:
             gap = 100 - int(audit["score"])
@@ -796,14 +821,18 @@ async def evaluate_lead(company_id: str):
             reasons.append({"rule":"website_audit_gap","points":points,"evidence":f"Latest audit score {audit['score']}/100"})
         pain_codes = {"BOOKING_MISSING","NO_BOOKING","SLOW_SITE","POOR_MOBILE","WEAK_CONVERSION","NO_CONTACT_FORM"}
         high = []
-        for observation in all_observations:
+        for observation in fresh_observations:
             code = str(observation["fact_type"]).upper()
             value_text = str(observation.get("value_text") or "").strip().lower()
             value_num = observation.get("value_num")
             positive = value_num is not None and float(value_num) > 0
             if value_num is None:
                 positive = value_text not in {"", "0", "false", "no", "none", "not found"}
-            if code in pain_codes and positive and float(observation["confidence"]) >= 0.7:
+            try:
+                confidence = float(observation.get("confidence") or 0)
+            except (TypeError,ValueError):
+                confidence = 0
+            if code in pain_codes and positive and confidence >= 0.7:
                 high.append(observation)
         if high:
             score += min(20, len(high)*10)
@@ -820,6 +849,8 @@ async def evaluate_lead(company_id: str):
         await db.commit()
         return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
                 "reasons":reasons,"rules_version":"rules-v1",
+                "fresh_observation_count":len(fresh_observations),
+                "stale_observation_count":stale_observation_count,
                 "note":"Decision is a recommendation for human review, not permission to contact the company."}
     finally:
         await db.close()
