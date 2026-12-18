@@ -7025,8 +7025,8 @@ function parseAgencyCsv(text) {
       else cell += ch;
     } else if (ch === '"' && cell.length === 0) quoted = true;
     else if (ch === ',') { row.push(cell); cell = ''; }
-    else if (ch === '\\n' || ch === '\\r') {
-      if (ch === '\\r' && text[i + 1] === '\\n') i++;
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\\n') i++;
       row.push(cell); cell = '';
       if (row.some(value => value.trim())) rows.push(row);
       row = [];
@@ -7036,7 +7036,7 @@ function parseAgencyCsv(text) {
   row.push(cell);
   if (row.some(value => value.trim())) rows.push(row);
   if (rows.length < 2) throw new Error('CSV must include a header row and at least one company.');
-  const headers = rows.shift().map(value => value.replace(/^\\uFEFF/, '').trim().toLowerCase().replace(/[ -]+/g, '_'));
+  const headers = rows.shift().map(value => value.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[ -]+/g, '_'));
   const aliases = {
     name: ['name', 'company', 'company_name', 'business_name'],
     website: ['website', 'url', 'site', 'company_website'],
