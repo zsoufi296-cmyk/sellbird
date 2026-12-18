@@ -261,7 +261,7 @@ async def create_global_lead_contact(company_id: str, request: Request):
     saved_contact = await state.get_prospect(contact_id)
     return {"success":True,"created":contact_id == contact.id,"contact_id":contact_id,
             "email_status":saved_contact.email_status if saved_contact and saved_contact.email_status else "guess",
-            "note":"Contact linked to Sellbird. No message was sent."}
+            "note":"Contact linked to Sellbird; nothing was sent."}
 
 
 @router.post("/leads/import")
