@@ -716,6 +716,31 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_agency_projects_client
       ON agency_projects(client_id, status, updated_at);
     """,
+    # ── v26: project-owned website drafts and immutable versions ──
+    """
+    CREATE TABLE IF NOT EXISTS agency_websites (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES agency_projects(id),
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_websites_project
+      ON agency_websites(project_id, updated_at);
+    CREATE TABLE IF NOT EXISTS agency_website_versions (
+      id TEXT PRIMARY KEY,
+      website_id TEXT NOT NULL REFERENCES agency_websites(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      project_data_json TEXT NOT NULL,
+      change_note TEXT DEFAULT '',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(website_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_website_versions
+      ON agency_website_versions(website_id, version DESC);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -1122,6 +1147,135 @@ class StateManager:
                 )
                 await db.commit()
         return await self.get_project(project_id)
+
+    # ── Agency website drafts and version history ──
+
+    async def create_website(self, website, initial_project_data: dict) -> str:
+        """Create a project-owned website and immutable initial editor version."""
+        import json
+        from sellbird.models.website import WebsiteVersion
+        initial = WebsiteVersion(
+            website_id=website.id or "pending",
+            project_data=initial_project_data,
+            change_note="Initial draft",
+        )
+        if not website.id:
+            website.id = _new_id()
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT 1 FROM agency_projects WHERE id = ?", (website.project_id,)
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    raise ValueError("project_id must refer to an existing agency project")
+            await db.execute(
+                """INSERT INTO agency_websites
+                   (id, project_id, name, slug, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (website.id, website.project_id, website.name, website.slug,
+                 website.status, website.created_at.isoformat(), website.updated_at.isoformat()),
+            )
+            await db.execute(
+                """INSERT INTO agency_website_versions
+                   (id, website_id, version, project_data_json, change_note, created_at)
+                   VALUES (?, ?, 1, ?, ?, ?)""",
+                (_new_id(), website.id,
+                 json.dumps(initial.project_data, ensure_ascii=False, separators=(",", ":")),
+                 initial.change_note, _utcnow().isoformat()),
+            )
+            await db.commit()
+        return website.id
+
+    async def get_website(self, website_id: str) -> dict | None:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT w.*, p.name AS project_name, p.client_id,
+                          c.company_id, co.name AS company_name,
+                          (SELECT MAX(v.version) FROM agency_website_versions v
+                           WHERE v.website_id = w.id) AS current_version
+                   FROM agency_websites w
+                   JOIN agency_projects p ON p.id = w.project_id
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id
+                   WHERE w.id = ?""", (website_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def list_websites(self, *, project_id: str | None = None,
+                            limit: int = 100) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        query = """SELECT w.*, p.name AS project_name, p.client_id,
+                          c.company_id, co.name AS company_name,
+                          (SELECT MAX(v.version) FROM agency_website_versions v
+                           WHERE v.website_id = w.id) AS current_version
+                   FROM agency_websites w
+                   JOIN agency_projects p ON p.id = w.project_id
+                   JOIN agency_clients c ON c.id = p.client_id
+                   JOIN companies co ON co.id = c.company_id"""
+        params = []
+        if project_id:
+            query += " WHERE w.project_id = ?"
+            params.append(project_id)
+        query += " ORDER BY w.updated_at DESC, w.id LIMIT ?"
+        params.append(limit)
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(query, tuple(params)) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
+
+    async def add_website_version(self, website_id: str, project_data: dict,
+                                  change_note: str = "") -> dict | None:
+        """Append a new immutable editor version; never overwrite prior history."""
+        import json
+        from sellbird.models.website import WebsiteVersion
+        version_data = WebsiteVersion(
+            website_id=website_id, project_data=project_data, change_note=change_note
+        )
+        async with self._connect() as db:
+            async with db.execute(
+                "SELECT id FROM agency_websites WHERE id = ?", (website_id,)
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    return None
+            async with db.execute(
+                "SELECT COALESCE(MAX(version), 0) + 1 FROM agency_website_versions WHERE website_id = ?",
+                (website_id,),
+            ) as cursor:
+                next_version = int((await cursor.fetchone())[0])
+            version_id = _new_id()
+            now = _utcnow().isoformat()
+            await db.execute(
+                """INSERT INTO agency_website_versions
+                   (id, website_id, version, project_data_json, change_note, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (version_id, website_id, next_version,
+                 json.dumps(version_data.project_data, ensure_ascii=False, separators=(",", ":")),
+                 version_data.change_note, now),
+            )
+            await db.execute(
+                "UPDATE agency_websites SET updated_at = ? WHERE id = ?",
+                (now, website_id),
+            )
+            await db.commit()
+        return {"id": version_id, "website_id": website_id,
+                "version": next_version, "change_note": version_data.change_note,
+                "created_at": now}
+
+    async def get_website_versions(self, website_id: str, limit: int = 50) -> list[dict]:
+        import json
+        limit = max(1, min(int(limit), 200))
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT id, website_id, version, project_data_json, change_note, created_at
+                   FROM agency_website_versions WHERE website_id = ?
+                   ORDER BY version DESC LIMIT ?""", (website_id, limit)
+            ) as cursor:
+                rows = [dict(row) for row in await cursor.fetchall()]
+        for row in rows:
+            row["project_data"] = json.loads(row.pop("project_data_json"))
+        return rows
 
     # ── Prospects (Contacts) ──
 
