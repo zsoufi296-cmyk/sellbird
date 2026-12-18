@@ -62,6 +62,57 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert leads[0]["domain"] == "new.example"
 
 
+def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    created = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Operations Director",
+        "email": "Jane@Example.com", "source": "manual_research",
+        "source_url": "https://existing.example/team",
+        "email_status": "verified", "email_verified": True,
+    })
+    assert created.status_code == 200
+    data = created.json()
+    assert data["created"] is True
+    assert data["email_status"] == "guess"
+    assert "nothing was sent" in data["note"]
+    contacts = client.get(f"/api/agency/leads/{company_id}/contacts")
+    assert contacts.status_code == 200
+    item = contacts.json()["items"][0]
+    assert item["email"] == "jane@example.com"
+    assert item["email_status"] == "guess"
+    assert item["source_url"] == "https://existing.example/team"
+
+
+def test_global_lead_contact_rejects_invalid_email_or_missing_evidence(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    response = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Director",
+        "email": "not-an-email",
+    })
+    assert response.status_code == 400
+    assert "valid email" in response.json()["error"]
+
+
+def test_global_lead_contact_cannot_be_reassigned_across_companies(client, acquisition_env):
+    first_company = acquisition_env["company_id"]
+    async def add_second_company():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        return await state.add_company(Company(
+            name="Another Fictional Studio", domain="another.example",
+            website="https://another.example",
+        ))
+    second_company = asyncio.run(add_second_company())
+    payload = {
+        "first_name": "Jane", "last_name": "Example", "title": "Director",
+        "email": "jane@example.com", "source_url": "https://existing.example/team",
+    }
+    first = client.post(f"/api/agency/leads/{first_company}/contacts", json=payload)
+    assert first.status_code == 200
+    conflict = client.post(f"/api/agency/leads/{second_company}/contacts", json=payload)
+    assert conflict.status_code == 409
+
+
 def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     response = client.post(f"/api/agency/leads/{company_id}/observations", json={
