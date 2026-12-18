@@ -25,6 +25,9 @@ project, task and website workspace.
 - GET/POST /api/agency/services; PATCH /api/agency/services/{id}
 - GET/POST /api/agency/proposals; PATCH /api/agency/proposals/{id}
 - GET/POST /api/agency/onboarding; PATCH /api/agency/onboarding/{id}
+- GET/POST /api/agency/invoices; PATCH /api/agency/invoices/{id}
+- GET /api/agency/finance/summary
+- GET/POST /api/agency/appointments; PATCH /api/agency/appointments/{id}
 
 All routes use the dashboard's existing authentication middleware. They store data in
 the existing SQLite database and do not send messages, publish websites, collect
