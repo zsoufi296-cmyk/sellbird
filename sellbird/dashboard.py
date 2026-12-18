@@ -999,6 +999,8 @@ async def create_agency_client(request: Request):
         client_id = await state.add_client(client)
     except ValueError as exc:
         return _refuse(str(exc), 404)
+    except aiosqlite.IntegrityError:
+        return _refuse("This company is already in the agency client workspace.", 409)
     record = await state.get_client(client_id)
     await state.log_action("agency_client_created", _who(request),
                            {"client_id": client_id, "company_id": company_id})
