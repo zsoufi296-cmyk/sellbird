@@ -82,7 +82,7 @@ def _safe_node(node):
         "em", "blockquote", "nav",
     }
     if tag not in allowed_tags:
-        tag = "div"
+        return ""
     attrs = []
     raw_attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
     for key in ("class", "id"):
