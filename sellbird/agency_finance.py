@@ -198,6 +198,8 @@ async def create_invoice(request: Request):
                 return JSONResponse({"error": "proposal not found"}, 404)
             if row["client_id"] != client_id:
                 return JSONResponse({"error": "proposal does not belong to this client"}, 400)
+            if project_id and row["project_id"] and row["project_id"] != project_id:
+                return JSONResponse({"error": "proposal belongs to a different project"}, 400)
             if row["currency"] != currency:
                 return JSONResponse({"error": "proposal currency does not match invoice currency"}, 400)
 
