@@ -946,6 +946,11 @@ class StateManager:
         if not client.id:
             client.id = _new_id()
         async with self._connect() as db:
+            async with db.execute(
+                "SELECT 1 FROM companies WHERE id = ?", (client.company_id,)
+            ) as cursor:
+                if await cursor.fetchone() is None:
+                    raise ValueError("company_id must refer to an existing company")
             await db.execute(
                 """INSERT INTO agency_clients
                    (id, company_id, status, notes, created_at, updated_at)
