@@ -746,6 +746,25 @@ def test_manual_pipeline_sync_reconciles_contact_replies_recorded_before_crm_set
     assert synced.json()["stage"] == "interested"
 
 
+def test_booked_meeting_advances_company_crm_automatically(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name":"Taylor","last_name":"Example","title":"Owner",
+        "email":"taylor@example.com","source_url":"https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    client.get(f"/api/agency/leads/{company_id}/pipeline")
+
+    async def book():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        return await state.record_booking(contact_id,note="Booked in test",by="sellbird")
+    result = asyncio.run(book())
+    assert result is not None
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert current.json()["item"]["stage"] == "meeting"
+
+
 def test_classified_accepted_offer_advances_company_crm_to_proposal(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
