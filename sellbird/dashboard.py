@@ -5108,3 +5108,7 @@ app.include_router(agency_advanced_router)
 # Internal finance workspace: invoice drafts and grouped summaries only.
 from sellbird.agency_finance import router as agency_finance_router
 app.include_router(agency_finance_router)
+
+# Internal appointment planning only; no external calendar invitations.
+from sellbird.agency_calendar import router as agency_calendar_router
+app.include_router(agency_calendar_router)
