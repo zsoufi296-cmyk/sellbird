@@ -732,11 +732,15 @@ def _fetch_robots(raw_url: str):
 def _fetch_public_html(raw_url: str):
     current = raw_url
     original_host = None
-    original_scheme = None
+    https_required = False
     for redirect_count in range(SCAN_MAX_REDIRECTS + 1):
         parsed = urlsplit(current)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError("only public http(s) websites can be scanned")
+        if https_required and parsed.scheme != "https":
+            raise ValueError("HTTPS downgrade redirects are blocked")
+        if parsed.scheme == "https":
+            https_required = True
         if parsed.username or parsed.password:
             raise ValueError("website URL cannot contain credentials")
         host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
@@ -744,11 +748,8 @@ def _fetch_public_html(raw_url: str):
             raise ValueError("local or single-label hostnames are blocked")
         if original_host is None:
             original_host = host
-            original_scheme = parsed.scheme
         elif host != original_host:
             raise ValueError("cross-host redirects are blocked")
-        elif original_scheme == "https" and parsed.scheme != "https":
-            raise ValueError("HTTPS downgrade redirects are blocked")
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         if port not in {80, 443}:
             raise ValueError("only standard HTTP and HTTPS ports are allowed")
