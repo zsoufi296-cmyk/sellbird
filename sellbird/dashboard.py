@@ -1114,6 +1114,81 @@ async def update_agency_project(project_id: str, request: Request):
     return {"success": True, "project": record}
 
 
+# ── Agency website drafts ──
+
+
+@app.get("/api/agency/websites")
+async def get_agency_websites(project_id: str | None = None, limit: int = 100):
+    """List local website drafts; this route never publishes or contacts anyone."""
+    state = _state()
+    await state.init_db()
+    return await state.list_websites(project_id=project_id, limit=limit)
+
+
+@app.post("/api/agency/websites")
+async def create_agency_website(request: Request):
+    """Create a website draft linked to an existing delivery project."""
+    from sellbird.models.website import Website, WebsiteVersion
+    body = await _json_body(request)
+    try:
+        website = Website(
+            project_id=str(body.get("project_id") or "").strip(),
+            name=str(body.get("name") or ""),
+            slug=str(body.get("slug") or ""),
+            status=body.get("status", "draft"),
+        )
+        project_data = body.get("project_data") or {"pages": []}
+        WebsiteVersion(website_id="pending", project_data=project_data,
+                       change_note="Initial draft")
+    except Exception as exc:
+        return _refuse(f"Invalid website draft: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        website_id = await state.create_website(website, project_data)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_website(website_id)
+    await state.log_action("agency_website_created", _who(request),
+                           {"website_id": website_id, "project_id": website.project_id})
+    return JSONResponse({"success": True, "website": record}, status_code=201)
+
+
+@app.get("/api/agency/websites/{website_id}/versions")
+async def get_agency_website_versions(website_id: str, limit: int = 50):
+    """Return version metadata and project JSON for a website draft."""
+    state = _state()
+    await state.init_db()
+    if await state.get_website(website_id) is None:
+        return _refuse("No such agency website.", 404)
+    return await state.get_website_versions(website_id, limit=limit)
+
+
+@app.post("/api/agency/websites/{website_id}/versions")
+async def create_agency_website_version(website_id: str, request: Request):
+    """Append a new immutable editor draft version; never publish it."""
+    from sellbird.models.website import WebsiteVersion
+    body = await _json_body(request)
+    try:
+        version = WebsiteVersion(
+            website_id=website_id,
+            project_data=body.get("project_data"),
+            change_note=str(body.get("change_note") or ""),
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid website version: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    if await state.get_website(website_id) is None:
+        return _refuse("No such agency website.", 404)
+    record = await state.add_website_version(
+        website_id, version.project_data, version.change_note
+    )
+    await state.log_action("agency_website_version_created", _who(request),
+                           {"website_id": website_id, "version": record["version"]})
+    return JSONResponse({"success": True, "version": record}, status_code=201)
+
+
 # ── Companies ──
 
 
