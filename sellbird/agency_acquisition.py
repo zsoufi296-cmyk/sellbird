@@ -249,7 +249,7 @@ async def create_global_lead_contact(company_id: str, request: Request):
     state = StateManager(db_path=str(DB))
     await state.init_db()
     contact = Prospect(
-        company_id=company_id, first_name=first_name, last_name=last_name,
+        id=_id(), company_id=company_id, first_name=first_name, last_name=last_name,
         title=title, email=email, email_status="guess", email_verified=False,
         phone=_clean(payload.get("phone"),80), linkedin_url=linkedin_url,
         seniority=seniority,
@@ -257,9 +257,10 @@ async def create_global_lead_contact(company_id: str, request: Request):
         source_url=source_url, status="new", company=company["name"],
         industry=company["industry"] or "", company_size=company["company_size"] or "",
     )
+    candidate_id = contact.id
     contact_id = await state.add_prospect(contact,lead_source="other")
     saved_contact = await state.get_prospect(contact_id)
-    return {"success":True,"created":contact_id == contact.id,"contact_id":contact_id,
+    return {"success":True,"created":contact_id == candidate_id,"contact_id":contact_id,
             "email_status":saved_contact.email_status if saved_contact and saved_contact.email_status else "guess",
             "note":"Contact linked to Sellbird; nothing was sent."}
 
