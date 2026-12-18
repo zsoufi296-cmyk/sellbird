@@ -191,7 +191,7 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
 
 def _spreadsheet_safe_cell(value):
     text = str(value or "")
-    if text[:1] in {"=","+","-","@","\t","\r"}:
+    if text.lstrip()[:1] in {"=","+","-","@","\t","\r"}:
         return "'" + text
     return text
 
