@@ -75,6 +75,8 @@ def _safe_node(node):
         return ""
     if node.get("type") == "textnode":
         return html.escape(_clean(node.get("content"), 12000))
+    if node.get("type") == "text":
+        return _safe_node(node.get("components", []))
     tag = str(node.get("tagName") or "div").lower()
     allowed_tags = {
         "main", "header", "footer", "section", "article", "div", "span",
