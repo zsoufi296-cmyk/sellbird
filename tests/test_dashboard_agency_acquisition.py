@@ -143,7 +143,7 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
     audits = client.get(f"/api/agency/leads/{company_id}/audits").json()["items"]
     assert audits[0]["status"] == "scanned"
     observations = client.get(f"/api/agency/leads/{company_id}/observations").json()["items"]
-    assert any(item["fact_type"] == "booking_missing" for item in observations)
+    assert any(item["fact_type"] == "booking_link_not_detected" for item in observations)
 
 
 def test_scanner_blocks_private_dns_results(monkeypatch):
