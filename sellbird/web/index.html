@@ -414,6 +414,38 @@
   <div id="companies-list"></div>
 </div>
 
+<!-- Agency client workspace -->
+<div id="agencyclients" class="section">
+  <div class="section-head">
+    <div><h1 tabindex="-1">Agency clients</h1><p>Track companies that have become agency clients. This workspace records status and internal notes only; it never contacts anyone.</p></div>
+  </div>
+  <section class="sec">
+    <h2>Add an existing company</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="agency-company">Company</label>
+        <select class="form-input" id="agency-company"><option value="">Loading companies…</option></select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="agency-status">Initial status</label>
+        <select class="form-input" id="agency-status">
+          <option value="lead">Lead</option><option value="qualified">Qualified</option>
+          <option value="proposal">Proposal</option><option value="active">Active</option>
+        </select>
+      </div>
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="agency-notes">Internal notes</label>
+        <input class="form-input" id="agency-notes" maxlength="4000" placeholder="Optional project or relationship notes">
+      </div>
+    </div>
+    <button class="btn btn-primary" type="button" id="agency-add" onclick="addAgencyClient()">Add to workspace</button>
+  </section>
+  <section class="sec">
+    <h2>Client register</h2>
+    <div id="agency-clients-list"><span class="skel"></span><span class="skel"></span></div>
+  </section>
+</div>
+
 <!-- Contacts -->
 <div id="prospects" class="section">
   <div class="section-head">
