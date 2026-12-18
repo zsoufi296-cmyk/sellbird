@@ -599,6 +599,7 @@ import ipaddress
 import socket
 import ssl
 import time
+import urllib.robotparser
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -647,6 +648,49 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             (self._pinned_ip, self.port), self.timeout, self.source_address
         )
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+
+
+def _fetch_robots(raw_url: str):
+    """Fetch robots.txt through the same pinned-public-IP transport and fail closed."""
+    parsed = urlsplit(raw_url)
+    host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if parsed.scheme not in {"http", "https"} or port not in {80, 443}:
+        raise ValueError("robots check only supports standard public HTTP/HTTPS")
+    pinned_ip = _resolve_public_host(host, port)
+    robots_url = f"{parsed.scheme}://{host}/robots.txt"
+    connection = (
+        _PinnedHTTPSConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS, ssl.create_default_context())
+        if parsed.scheme == "https"
+        else _PinnedHTTPConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS)
+    )
+    try:
+        connection.request("GET", "/robots.txt", headers={
+            "User-Agent": "Sellbird-Site-Audit/1.0 (+operator-initiated; no tracking)",
+            "Accept": "text/plain,*/*;q=0.1",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+        })
+        response = connection.getresponse()
+        if response.status in {404, 410}:
+            return True, robots_url
+        if response.status < 200 or response.status >= 300:
+            raise ValueError(f"robots.txt returned HTTP {response.status}; scan blocked")
+        encoding = (response.getheader("Content-Encoding") or "identity").lower()
+        if encoding not in {"", "identity"}:
+            raise ValueError("compressed robots.txt responses are not accepted")
+        body = response.read(256 * 1024 + 1)
+        if len(body) > 256 * 1024:
+            raise ValueError("robots.txt exceeds the 256 KB limit; scan blocked")
+        text = body.decode("utf-8", errors="replace")
+        parser = urllib.robotparser.RobotFileParser()
+        parser.set_url(robots_url)
+        parser.parse(text.splitlines())
+        if not parser.can_fetch("Sellbird-Site-Audit", raw_url):
+            raise ValueError("robots.txt disallows this page; scan blocked")
+        return True, robots_url
+    finally:
+        connection.close()
 
 
 def _fetch_public_html(raw_url: str):
@@ -827,6 +871,9 @@ async def scan_company_website(company_id: str):
 
     started = time.monotonic()
     try:
+        robots_allowed, robots_url = await asyncio.to_thread(_fetch_robots,raw_url)
+        if not robots_allowed:
+            raise ValueError("robots.txt disallows this page; scan blocked")
         final_url, html, status_code, byte_count = await asyncio.to_thread(_fetch_public_html,raw_url)
         elapsed_ms = int((time.monotonic()-started)*1000)
         report = _analyse_html(final_url,html,elapsed_ms,byte_count)
@@ -837,7 +884,9 @@ async def scan_company_website(company_id: str):
     db = await _db()
     try:
         audit_id = _id()
-        evidence = [{"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.",
+        evidence = [{"url":robots_url,"description":"robots.txt checked before scanning.",
+                     "captured_at":_now()},
+                    {"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.",
                      "captured_at":_now()}]
         await db.execute(
             """INSERT INTO agency_website_audits
@@ -864,8 +913,8 @@ async def scan_company_website(company_id: str):
             )
         await db.commit()
         return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
-                "http_status":status_code,**report,
-                "safety":"One public HTML page only. No JavaScript, forms, assets, login pages or private-network targets were accessed."}
+                "http_status":status_code,"robots_checked":True,**report,
+                "safety":"robots.txt was checked. One public HTML page only; no JavaScript, forms, assets, login pages or private-network targets were accessed."}
     finally:
         await db.close()
 
