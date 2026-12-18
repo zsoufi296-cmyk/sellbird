@@ -95,7 +95,7 @@ async def list_sales_pipeline(stage: str = "", limit: int = 200):
         if stage:
             if stage not in STAGES:
                 return JSONResponse({"error":"unknown pipeline stage"},400)
-            where = " WHERE p.stage=?"
+            where = " WHERE COALESCE(p.stage,'new_lead')=?"
             params.append(stage)
         limit = max(1,min(int(limit),500))
         rows = await (await db.execute(
