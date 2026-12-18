@@ -153,6 +153,7 @@ A complete delivery lifecycle is:
 - [x] Add a pinned GrapesJS dependency and local asset-vendoring script (no runtime CDN dependency).
 - [x] Add the embedded editor shell, draft loading, version saving, responsive device widths and standalone HTML export.
 - [x] Add editable starter-page structures for general business, real estate, consulting and dental clinic sites.
+- [x] Add page creation/switching and export all pages as a static ZIP package.
 - [x] Persist and reload GrapesJS project JSON through immutable website versions; never use HTML/CSS export as the sole editable source.
 - [ ] Add page management, reusable industry templates, responsive preview,
       safe asset management and restore-as-new-version.
@@ -170,7 +171,7 @@ The branch now contains the GrapesJS editor integration code, but the pinned
 browser bundles must first be installed locally with the commands in
 sellbird/web/README.md. The editor code has not yet been exercised in a browser.
 Starter templates for general business, real estate, consulting and dental
-clinic sites are available. Standalone HTML export is available from the editor;
+clinic sites are available. Multi-page static ZIP export is available from the editor;
 asset upload, customer
 review portal, custom-domain routing, hosting adapter and production publishing
 remain unimplemented. A draft record or local export is not a live customer
