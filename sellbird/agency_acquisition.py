@@ -1427,10 +1427,15 @@ async def _scan_public_site(raw_url: str):
         })
     average_score = round(sum(page["score"] for page in pages)/len(pages))
     aggregate_metrics = dict(primary["metrics"])
+    mobile_missing_pages = sum(
+        1 for page in pages if not page["metrics"]["mobile_viewport"]
+    )
     aggregate_metrics.update({
         "site_page_count":len(pages),
         "site_contact_path_detected":any(page["metrics"]["forms"] or page["metrics"]["contact_link"] for page in pages),
         "site_booking_link_detected":any(page["metrics"]["booking_link"] for page in pages),
+        "site_mobile_viewport_missing_pages":mobile_missing_pages,
+        "site_mobile_viewport_coverage_pct":round(100 * (len(pages)-mobile_missing_pages) / len(pages)),
         "site_total_html_bytes":sum(page["metrics"]["html_bytes"] for page in pages),
     })
     return {
@@ -1578,7 +1583,7 @@ async def scan_company_website(company_id: str):
         metrics = report["metrics"]
         observations = [
             ("website_audit_score",str(report["score"]),float(report["score"])/100),
-            ("poor_mobile",str(not metrics["mobile_viewport"]),0.98),
+            ("poor_mobile",str(metrics["site_mobile_viewport_missing_pages"] > 0),0.98),
             ("booking_link_not_detected",str(not metrics["site_booking_link_detected"]),0.65),
             ("contact_path_not_detected",str(not metrics["site_contact_path_detected"]),0.65),
             ("website_pages_scanned",str(metrics["site_page_count"]),0.99),
