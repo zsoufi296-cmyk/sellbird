@@ -35,10 +35,14 @@ def asset_env(tmp_path, monkeypatch):
         company = await state.add_company(Company(name="Asset Test", domain="asset.example"))
         client_id = await state.add_client(Client(company_id=company, status="active"))
         project_id = await state.add_project(Project(client_id=client_id, name="Brand site"))
-        return client_id, project_id
+        other_company = await state.add_company(Company(name="Other Client", domain="other.example"))
+        other_client_id = await state.add_client(Client(company_id=other_company, status="active"))
+        other_project_id = await state.add_project(Project(client_id=other_client_id, name="Other site"))
+        return client_id, project_id, other_client_id, other_project_id
 
-    client_id, project_id = asyncio.run(seed())
-    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id}
+    client_id, project_id, other_client_id, other_project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id,
+            "other_client_id": other_client_id, "other_project_id": other_project_id}
 
 
 @pytest.fixture
@@ -69,6 +73,14 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
     assert downloaded.status_code == 200
     assert downloaded.content == PNG
     assert "attachment" in downloaded.headers.get("content-disposition", "")
+
+    other_list = client.get("/api/agency/assets?client_id=" + asset_env["other_client_id"])
+    assert other_list.json()["items"] == []
+    mismatch = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"],
+        "project_id": asset_env["other_project_id"],
+    }, files={"file": ("wrong-owner.png", PNG, "image/png")})
+    assert mismatch.status_code == 400
 
 
 def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env):
