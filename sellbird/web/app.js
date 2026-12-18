@@ -6996,6 +6996,27 @@ async function syncAgencyAcquisitionRunCosts() {
   await loadAgencyAcquisitionSummary();
 }
 
+async function exportAgencyAcquisitionLeadsCsv() {
+  const params = new URLSearchParams();
+  const q = document.getElementById('agency-acq-filter-q')?.value.trim();
+  const industry = document.getElementById('agency-acq-filter-industry')?.value.trim();
+  const location = document.getElementById('agency-acq-filter-location')?.value.trim();
+  if (q) params.set('q', q);
+  if (industry) params.set('industry', industry);
+  if (location) params.set('location', location);
+  try {
+    const response = await authFetch('/api/agency/leads/export.csv?' + params.toString());
+    if (await lockIfRefused(response)) return;
+    if (!response.ok) { showToast('Could not export Global Leads.', 'error'); return; }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = 'sellbird-global-leads.csv';
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    showToast('Exported ' + Number(response.headers.get('X-Export-Count') || 0) + ' companies.', 'success');
+  } catch (_) { showToast('Could not export Global Leads.', 'error'); }
+}
+
 async function loadAgencyAcquisitionLeads() {
   const list = document.getElementById('agency-acq-leads-list');
   if (!list) return;
