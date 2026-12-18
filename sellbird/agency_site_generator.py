@@ -1,0 +1,156 @@
+"""Optional local-Ollama copy generation for agency website drafts.
+
+Only loopback Ollama is contacted. Generated output is reduced to plain-text
+copy fields before being placed into the GrapesJS project structure.
+"""
+import json
+import re
+import urllib.error
+import urllib.request
+from urllib.request import ProxyHandler, build_opener
+
+OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")
+
+
+class LocalModelUnavailable(RuntimeError):
+    pass
+
+
+def _plain(value, limit=1200):
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())[:limit]
+
+
+def _validate_copy(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("local model did not return a JSON object")
+    services = payload.get("services")
+    if not isinstance(services, list):
+        services = []
+    return {
+        "headline": _plain(payload.get("headline"), 180) or "A better way to move your business forward",
+        "subheadline": _plain(payload.get("subheadline"), 500),
+        "about": _plain(payload.get("about"), 1200),
+        "services": [_plain(x, 240) for x in services[:8] if _plain(x, 240)],
+        "cta": _plain(payload.get("cta"), 80) or "Get in touch",
+        "contact_heading": _plain(payload.get("contact_heading"), 180) or "Let's talk",
+    }
+
+
+def generate_site_copy(brief, model="qwen2.5:3b"):
+    """Ask a local Ollama model for structured marketing copy."""
+    model = str(model or "qwen2.5:3b").strip()
+    if not MODEL_RE.fullmatch(model):
+        raise ValueError("model name contains unsupported characters")
+    safe_brief = {
+        "business_name": _plain(brief.get("business_name"), 180),
+        "industry": _plain(brief.get("industry"), 100),
+        "audience": _plain(brief.get("audience"), 500),
+        "description": _plain(brief.get("description"), 1800),
+        "services": [_plain(x, 180) for x in brief.get("services", [])[:8]],
+        "location": _plain(brief.get("location"), 180),
+        "call_to_action": _plain(brief.get("call_to_action"), 80),
+    }
+    prompt = (
+        "Write concise, truthful website marketing copy using only the facts in this brief. "
+        "Do not invent awards, certifications, client results, guarantees, prices, addresses, "
+        "or contact details. Return JSON with exactly these fields: headline, subheadline, "
+        "about, services (array of 3 to 6 short strings), cta, contact_heading. "
+        "Do not include HTML, markdown, scripts or URLs.\nBRIEF:\n"
+        + json.dumps(safe_brief, ensure_ascii=False)
+    )
+    request = urllib.request.Request(
+        OLLAMA_URL,
+        data=json.dumps({
+            "model": model,
+            "stream": False,
+            "format": "json",
+            "messages": [
+                {"role": "system", "content": "You are a careful website copywriter. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            "options": {"temperature": 0.35},
+        }).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(request, timeout=90) as response:
+            raw = json.loads(response.read().decode("utf-8"))
+        message = raw.get("message") or {}
+        content = message.get("content") or ""
+        generated = json.loads(content)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise LocalModelUnavailable(
+            "Could not reach Ollama on this computer at 127.0.0.1:11434. "
+            "Install/start Ollama and download the selected local model first."
+        ) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError) as exc:
+        raise ValueError("local model returned an invalid JSON response") from exc
+    return _validate_copy(generated)
+
+
+def _text(value):
+    return {"type": "text", "components": [{"type": "textnode", "content": value}]}
+
+
+def _section(tag, children, attrs=None):
+    result = {"tagName": tag, "components": children}
+    if attrs:
+        result["attributes"] = attrs
+    return result
+
+
+def build_project_data(brief, copy):
+    """Build a conservative multi-page GrapesJS project from validated text."""
+    business = _plain(brief.get("business_name"), 180) or "Our business"
+    location = _plain(brief.get("location"), 180)
+    services = copy.get("services") or ["Talk with our team about your needs."]
+    service_cards = [
+        _section("article", [
+            _section("h3", [_text(item)]),
+        ], {"class": "service-card"})
+        for item in services[:8]
+    ]
+    home = _section("main", [
+        _section("header", [_section("p", [_text(business)], {"class": "brand"})]),
+        _section("section", [
+            _section("h1", [_text(copy["headline"])]),
+            _section("p", [_text(copy["subheadline"])]),
+            _section("a", [_text(copy["cta"])], {"href": "#contact"}),
+        ], {"class": "hero"}),
+        _section("section", [
+            _section("h2", [_text("What we do")]),
+            *service_cards,
+        ], {"id": "services"}),
+        _section("footer", [
+            _section("h2", [_text(copy["contact_heading"])]),
+            _section("p", [_text("Contact our team to discuss your requirements.")]),
+            *([_section("p", [_text(location)])] if location else []),
+        ], {"id": "contact"}),
+    ])
+    services_page = _section("main", [
+        _section("h1", [_text("Our services")]),
+        *service_cards,
+        _section("a", [_text(copy["cta"])], {"href": "#contact"}),
+    ])
+    about_page = _section("main", [
+        _section("h1", [_text("About " + business)]),
+        _section("p", [_text(copy["about"])]),
+    ])
+    contact_page = _section("main", [
+        _section("h1", [_text(copy["contact_heading"])]),
+        _section("p", [_text("Add and verify your public contact details before publishing.")]),
+        *([_section("p", [_text(location)])] if location else []),
+    ])
+    return {
+        "pages": [
+            {"name": "Home", "component": home},
+            {"name": "Services", "component": services_page},
+            {"name": "About", "component": about_page},
+            {"name": "Contact", "component": contact_page},
+        ]
+    }
