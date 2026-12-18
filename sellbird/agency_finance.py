@@ -58,7 +58,7 @@ async def _db():
       invoice_number TEXT NOT NULL UNIQUE,
       client_id TEXT NOT NULL REFERENCES agency_clients(id),
       project_id TEXT REFERENCES agency_projects(id),
-      proposal_id TEXT REFERENCES agency_proposals(id),
+      proposal_id TEXT,
       title TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'draft',
       currency TEXT NOT NULL DEFAULT 'USD',
@@ -158,7 +158,7 @@ async def create_invoice(request: Request):
     title = _clean(payload.get("title"), 180)
     currency = _clean(payload.get("currency", "USD"), 3).upper()
     try:
-        if not client_id or not title or len(currency) != 3 or not currency.isalpha():
+        if not client_id or not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise ValueError("client, title and a three-letter currency are required")
         items, subtotal = _normalize_items(payload.get("items"))
         tax_minor = _minor(payload.get("tax_amount", "0"))
@@ -182,6 +182,11 @@ async def create_invoice(request: Request):
             if row["client_id"] != client_id:
                 return JSONResponse({"error": "project does not belong to this client"}, 400)
         if proposal_id:
+            proposal_table = await (await db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"
+            )).fetchone()
+            if not proposal_table:
+                return JSONResponse({"error": "proposal not found"}, 404)
             row = await (await db.execute(
                 "SELECT id,client_id,project_id,currency FROM agency_proposals WHERE id=?",
                 (proposal_id,)
