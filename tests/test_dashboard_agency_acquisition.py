@@ -119,7 +119,7 @@ def test_import_rejects_invalid_website_without_partial_writes(client):
     assert client.get("/api/agency/leads?q=Valid").json()["total"] == 0
 
 
-def test_acquisition_endpoints_require_dashboard_auth():
+def test_acquisition_endpoints_require_dashboard_auth(acquisition_env):
     with TestClient(dash.app, base_url=ORIGIN) as unauthenticated:
         response = unauthenticated.get("/api/agency/leads")
     assert response.status_code in {401, 403}
