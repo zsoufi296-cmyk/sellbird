@@ -8,6 +8,7 @@
 <!-- First, so the token leaves the address bar before anything else runs. -->
 <script src="/static/auth.js"></script>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/vendor/grapes.min.css">
 <link rel="icon" href="/static/sellbird-mark.svg" type="image/svg+xml">
 </head>
 <body>
@@ -870,6 +871,27 @@
 
 </div>
 </div>
+
+<script src="/static/vendor/grapes.min.js"></script>
+<dialog id="website-editor-dialog" class="website-editor-dialog" aria-labelledby="website-editor-title">
+  <div class="website-editor-shell">
+    <header class="website-editor-header">
+      <div class="website-editor-heading">
+        <h2 id="website-editor-title">Website editor</h2>
+        <p id="website-editor-status">Draft editor · changes are not published</p>
+      </div>
+      <div class="website-editor-actions">
+        <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Desktop')">Desktop</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Tablet')">Tablet</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Mobile')">Mobile</button>
+        <button class="btn btn-primary btn-sm" id="website-editor-save" type="button" onclick="saveAgencyWebsiteEditor()">Save version</button>
+        <button class="btn btn-ghost btn-sm" type="button" onclick="closeAgencyWebsiteEditor()" aria-label="Close website editor">Close</button>
+      </div>
+    </header>
+    <div id="website-editor-canvas" class="website-editor-canvas"></div>
+    <footer class="website-editor-footer">This is a private draft. Saving creates a new version; it does not publish the customer's website.</footer>
+  </div>
+</dialog>
 
 <script src="/static/app.js"></script>
 </body>
