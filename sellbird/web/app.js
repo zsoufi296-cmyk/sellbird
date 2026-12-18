@@ -7300,35 +7300,39 @@ async function buildAgencyResearchBrief() {
     (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
     '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
     '<p class="muted">' + escHtml(result.evidence_policy || '') + '</p></div>';
+  const history = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research/versions');
+  if (history && !history.error && Array.isArray(history.items)) {
+    panel.innerHTML += '<div class="card"><b>Research brief history</b>' +
+      (history.items.length ? '<ul>' + history.items.map(item =>
+        '<li>v' + Number(item.version) + ' · ' + escHtml(item.created_at || '') +
+        ' · ' + Number(item.verified_fact_count || 0) + ' verified facts ' +
+        '<button class="btn btn-secondary btn-sm" type="button" onclick="loadAgencyResearchVersion(' + Number(item.version) + ')">View version</button></li>'
+      ).join('') + '</ul>' : '<p class="muted">No saved versions.</p>') + '</div>';
+  }
 }
 
-async function buildAgencyResearchBrief() {
-  if (!selectedAcquisitionCompanyId) return;
+async function loadAgencyResearchVersion(version) {
+  if (!selectedAcquisitionCompanyId || !Number.isInteger(Number(version)) || Number(version) < 1) return;
   const panel = document.getElementById('agency-acq-research-brief');
   if (!panel) return;
-  panel.innerHTML = '<span class="skel"></span>';
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research', {method:'POST'});
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) +
+    '/research/versions/' + Number(version));
   if (!result || result.error) {
-    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research brief unavailable.') + '</p>';
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research version unavailable.') + '</p>';
     return;
   }
   const facts = result.verified_facts || [];
-  const unverified = result.unverified_observations || [];
-  const unknowns = result.unknowns || [];
   const hypotheses = result.opportunity_hypotheses || [];
-  panel.innerHTML = '<div class="card"><b>Research Agent · version ' + Number(result.version) + '</b>' +
+  panel.innerHTML = '<div class="card"><b>Research Agent · historical version ' + Number(result.version) + '</b>' +
     '<p>' + escHtml(result.summary || '') + '</p>' +
-    '<p class="muted">Audit status: ' + escHtml(result.audit_status || 'unknown') + ' · ' + facts.length + ' verified facts</p>' +
-    '<h4>Source-linked facts</h4>' + (facts.length ? facts.map(fact => '<p><b>' + escHtml(fact.fact_type) + ':</b> ' + escHtml(fact.value) + ' · confidence ' + Number(fact.confidence).toFixed(2) +
-      (fact.source_url ? ' · <a href="' + escHtml(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current source-linked facts passed the verification threshold.</p>') +
-    '<h4>Opportunity hypotheses (manual confirmation required)</h4>' + (hypotheses.length ? hypotheses.map(item => '<p>' + escHtml(item.hypothesis) +
-      (item.evidence_url ? ' · <a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Audit evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current audit hypotheses.</p>') +
-    '<h4>Unknowns</h4>' + (unknowns.length ? '<ul>' + unknowns.map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' : '<p class="muted">No listed research gaps.</p>') +
-    (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
-    '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
-    '<p class="muted">' + escHtml(result.evidence_policy || '') + '</p></div>';
+    '<h4>Verified facts</h4>' + (facts.length ? facts.map(fact =>
+      '<p><b>' + escHtml(fact.fact_type) + ':</b> ' + escHtml(fact.value) +
+      (fact.source_url ? ' · <a href="' + escHtml(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') +
+      '</p>').join('') : '<p class="muted">No verified facts.</p>') +
+    '<h4>Hypotheses</h4>' + (hypotheses.length ? hypotheses.map(item => '<p>' + escHtml(item.hypothesis) + '</p>').join('') : '<p class="muted">No hypotheses.</p>') +
+    '<p class="muted">This is a saved historical brief. Build a new brief to refresh it.</p>' +
+    '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build latest brief</button></div>';
 }
-
 
 async function checkAgencyEmailReadiness() {
   if (!selectedAcquisitionCompanyId) return;
