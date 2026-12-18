@@ -108,6 +108,19 @@ def test_global_lead_contact_rejects_invalid_email_or_missing_evidence(client, a
     })
     assert response.status_code == 400
     assert "valid email" in response.json()["error"]
+    missing_evidence = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Director",
+        "email": "jane@example.com",
+    })
+    assert missing_evidence.status_code == 400
+    assert "evidence_url" in missing_evidence.json()["error"]
+    unsafe_linkedin = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Jane", "last_name": "Example", "title": "Director",
+        "email": "jane@example.com", "source_url": "https://existing.example/team",
+        "linkedin_url": "https://evil.example/profile",
+    })
+    assert unsafe_linkedin.status_code == 400
+    assert "linkedin.com" in unsafe_linkedin.json()["error"]
 
 
 def test_global_lead_contact_cannot_be_reassigned_across_companies(client, acquisition_env):
