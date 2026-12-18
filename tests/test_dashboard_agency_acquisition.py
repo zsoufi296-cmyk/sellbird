@@ -62,6 +62,28 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert leads[0]["domain"] == "new.example"
 
 
+def test_email_readiness_reports_dns_records_without_sending(client, acquisition_env, monkeypatch):
+    async def fake_dns(name, record_type):
+        if record_type == "MX":
+            return ["mx.example.net"]
+        if name == "existing.example":
+            return ["v=spf1 include:_spf.example.net -all"]
+        if name == "_dmarc.existing.example":
+            return ["v=DMARC1; p=reject; rua=mailto:dmarc@example.com"]
+        if name == "selector1._domainkey.existing.example":
+            return ["v=DKIM1; k=rsa; p=public-key"]
+        return []
+    monkeypatch.setattr(acquisition, "_dns_records", fake_dns)
+    response = client.get(f"/api/agency/leads/{acquisition_env['company_id']}/email-readiness")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "dns_ready"
+    assert data["checks"]["spf"]["policy"] == "hardfail"
+    assert data["checks"]["dmarc"]["policy"] == "reject"
+    assert data["checks"]["dkim"]["selectors"] == ["selector1"]
+    assert "no email was sent" in data["note"]
+
+
 def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     created = client.post(f"/api/agency/leads/{company_id}/contacts", json={
