@@ -565,6 +565,7 @@ const SCREENS = {
   companies:     {place: 'people', pill: 'Companies'},
   agencyclients: {place: 'people', pill: 'Agency clients'},
   agencyprojects:{place: 'people', pill: 'Projects'},
+  agencywebsites:{place: 'people', pill: 'Websites'},
   person:        {place: 'people', parent: 'prospects'},
   calendar:      {place: 'calendar'},
   numbers:       {place: 'numbers', pill: 'Overview'},
@@ -754,6 +755,7 @@ function loadCurrentTab() {
     case 'companies': if (!companyDrill) loadCompanies(); break;
     case 'agencyclients': loadAgencyClients(); break;
     case 'agencyprojects': loadAgencyProjects(); break;
+    case 'agencywebsites': loadAgencyWebsites(); break;
     case 'prospects': loadProspects(); break;
     case 'campaigns': loadCampaigns(); break;
     case 'outbox': loadOutbox(); break;
@@ -2524,6 +2526,67 @@ async function sendingToggle(action) {
   if (data && data.success) showToast(action === 'pause' ? 'Sending paused.' : 'Sending resumed.', 'success');
   else showToast(failMsg(data, action === 'pause' ? 'Could not pause sending.' : 'Could not resume sending.'), 'error');
   loadOutbox();
+}
+
+async function loadAgencyWebsites() {
+  const list = document.getElementById('agency-websites-list');
+  const projectSelect = document.getElementById('website-project');
+  if (!list || !projectSelect) return;
+  const [websites, projects] = await Promise.all([
+    api('/api/agency/websites?limit=500'),
+    api('/api/agency/projects?limit=500'),
+  ]);
+  if (!websites || !projects) { list.innerHTML = offlineState(); return; }
+  projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
+    projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
+      '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
+  projectSelect.disabled = !projects.length;
+  document.getElementById('website-add').disabled = !projects.length;
+  if (!websites.length) {
+    list.innerHTML = emptyState(icon('globe'), 'No website drafts yet',
+      'Create a draft inside a delivery project. Visual editing and preview are the next integration step.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Website</th><th>Client / project</th><th>Status</th><th>Saved version</th><th>History</th></tr></thead><tbody>' +
+    websites.map(w => '<tr><td><b>' + escHtml(w.name) + '</b><div class="muted">' +
+      escHtml(w.slug || 'No slug') + '</div></td><td>' + escHtml(w.company_name) +
+      '<div class="muted">' + escHtml(w.project_name) + '</div></td><td>' + badge(w.status) +
+      '</td><td>v' + escHtml(w.current_version || 1) + '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="showAgencyWebsiteVersions(' +
+      jsq(w.id) + ')">View versions</button></td></tr>').join('') + '</tbody></table></div>';
+}
+
+async function addAgencyWebsite() {
+  const projectId = document.getElementById('website-project').value;
+  const name = document.getElementById('website-name').value.trim();
+  const slug = document.getElementById('website-slug').value.trim();
+  if (!projectId || !name) { showToast('Choose a project and enter a website name.', 'error'); return; }
+  const button = document.getElementById('website-add');
+  button.disabled = true;
+  const result = await api('/api/agency/websites', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({project_id: projectId, name, slug, project_data: {pages: []}}),
+  });
+  button.disabled = false;
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not create website draft.'), 'error');
+    return;
+  }
+  document.getElementById('website-name').value = '';
+  document.getElementById('website-slug').value = '';
+  showToast('Website draft created. No site was published.', 'success');
+  loadAgencyWebsites();
+}
+
+async function showAgencyWebsiteVersions(websiteId) {
+  const result = await api('/api/agency/websites/' + encodeURIComponent(websiteId) + '/versions');
+  if (!Array.isArray(result)) {
+    showToast(failMsg(result, 'Could not load website history.'), 'error');
+    return;
+  }
+  const summary = result.map(v => 'v' + v.version + ' — ' +
+    (v.change_note || 'Saved draft') + ' (' + formatDate(v.created_at) + ')').join(' | ');
+  showToast(summary || 'No saved versions.', 'info');
 }
 
 const AGENCY_CLIENT_STATUSES = ['lead', 'qualified', 'proposal', 'active', 'paused', 'completed', 'archived'];
