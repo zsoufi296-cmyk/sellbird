@@ -1,5 +1,6 @@
 """Evidence-led agency acquisition API tests. All company data is fictional."""
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -60,6 +61,26 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert len(leads) == 1
     assert leads[0]["name"] == "Fictional Studio Updated"
     assert leads[0]["domain"] == "new.example"
+
+
+def test_cost_ledger_migrates_existing_table_with_source_run_id(client, acquisition_env):
+    connection = sqlite3.connect(dash.DB_PATH)
+    connection.execute("""CREATE TABLE agency_cost_events (
+        id TEXT PRIMARY KEY, run_id TEXT, provider TEXT NOT NULL DEFAULT 'manual',
+        operation TEXT NOT NULL, currency TEXT NOT NULL DEFAULT 'USD',
+        amount_micros INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    )""")
+    connection.commit()
+    connection.close()
+
+    async def ensure_schema():
+        db = await acquisition._db()
+        try:
+            return {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+        finally:
+            await db.close()
+    columns = asyncio.run(ensure_schema())
+    assert "source_run_id" in columns
 
 
 def test_sellbird_run_costs_sync_into_agency_ledger_once(client, acquisition_env):
