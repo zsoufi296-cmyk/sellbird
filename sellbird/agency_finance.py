@@ -100,7 +100,10 @@ def _normalize_items(items):
             raise ValueError("each invoice line needs a description")
         try:
             quantity = Decimal(str(item.get("quantity", 1)))
-            unit_minor = int(item.get("unit_price_minor", 0))
+            unit_value = Decimal(str(item.get("unit_price_minor", 0)))
+            if not unit_value.is_finite() or unit_value != unit_value.to_integral_value():
+                raise ValueError("unit price must be an integer minor-unit amount")
+            unit_minor = int(unit_value)
         except (InvalidOperation, TypeError, ValueError):
             raise ValueError("invalid quantity or unit price")
         if not quantity.is_finite() or quantity <= 0 or quantity > 100000:
