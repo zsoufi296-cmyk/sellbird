@@ -21,6 +21,7 @@ No step sends a message, books a meeting, publishes a website or calls a hosted 
 All routes are under \`/api/agency\` and inherit dashboard authentication.
 
 - \`GET /leads\` — query Global Leads by name/domain/website, industry, location and source.
+- `GET /leads/{company_id}/contacts` and `POST /leads/{company_id}/contacts` — link researched people to the existing Sellbird prospect registry. New emails are always stored as `guess` (unverified); source URL is required, duplicates cannot silently move between companies, and no message is sent.
 - \`POST /leads/import\` — transactionally import 1–100 records, deduplicated by normalized domain or name/location.
 - \`GET /leads/{company_id}/observations\`
 - \`POST /leads/{company_id}/observations\`
