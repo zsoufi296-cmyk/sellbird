@@ -4,7 +4,7 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 
 ## Operator workflow
 
-1. Use Sellbird's existing Discover workflow to find companies from configured sources, or import up to 100 company records from CSV/JSON.
+1. Use Sellbird's existing Discover workflow to find companies from configured sources, or import up to 100 company records from CSV/JSON; export the filtered company list as a spreadsheet-safe CSV (up to 10,000 rows).
 2. Review the unified Global Leads list and filter by name/domain, industry, location and source.
 3. Save reusable AND-rule cohorts and refresh them to create dated membership snapshots.
 4. Review native Sellbird observations alongside agency-specific facts with source, evidence URL, timestamp and confidence.
@@ -21,6 +21,7 @@ No step sends a message, books a meeting, publishes a website or calls a hosted 
 All routes are under \`/api/agency\` and inherit dashboard authentication.
 
 - \`GET /leads\` — query Global Leads by name/domain/website, industry, location and source.
+- `GET /leads/export.csv` — export filtered company-level fields; formula-like cells are neutralized, contact personal data is excluded, and the response reports truncation.
 - `GET /leads/{company_id}/contacts` and `POST /leads/{company_id}/contacts` — link researched people to the existing Sellbird prospect registry. New emails are always stored as `guess` (unverified); source URL is required, duplicates cannot silently move between companies, and no message is sent.
 - `GET /leads/{company_id}/email-readiness` — operator-triggered DNS-only MX/SPF/DMARC inspection plus common DKIM selector checks. DKIM selector absence is reported as not detected, not proof of absence. The ready state requires a public MX record, a single SPF record with a restrictive `-all` or `~all` policy, DMARC `quarantine`/`reject`, and a recognized DKIM1 record at a common selector. This is DNS-only and does not prove mailbox ownership, inbox placement or sender reputation; no mailbox connection or email send occurs.
 - \`POST /leads/import\` — transactionally import 1–100 records, deduplicated by normalized domain or name/location.
