@@ -1092,13 +1092,19 @@ async def update_agency_project(project_id: str, request: Request):
             status = Project.clean_status(status)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+    due_date = None
+    if "due_date" in body:
+        try:
+            due_date = Project.clean_date(str(body.get("due_date") or ""))
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     record = await state.update_project(
         project_id,
         status=status,
         description=None if "description" not in body else str(body.get("description") or ""),
-        due_date=None if "due_date" not in body else str(body.get("due_date") or ""),
+        due_date=due_date,
         notes=None if "notes" not in body else str(body.get("notes") or ""),
     )
     if record is None:
