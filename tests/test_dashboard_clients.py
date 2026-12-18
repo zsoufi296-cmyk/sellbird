@@ -52,6 +52,11 @@ def test_agency_client_api_create_list_and_update(client, client_env):
     assert record["company_name"] == "Acme Studio"
     assert record["status"] == "qualified"
 
+    duplicate = client.post("/api/agency/clients", json={
+        "company_id": client_env["company_id"],
+    })
+    assert duplicate.status_code == 409
+
     listed = client.get("/api/agency/clients?status=qualified")
     assert listed.status_code == 200
     assert [item["id"] for item in listed.json()] == [record["id"]]
