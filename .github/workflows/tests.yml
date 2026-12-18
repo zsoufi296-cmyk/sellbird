@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Install website studio browser assets
+        run: |
+          npm install --prefix sellbird/web
+          npm run --prefix sellbird/web vendor:grapesjs
       - name: Install
         run: python -m pip install -e ".[dev]" "setuptools>=68" wheel
       - name: Unit, integration, end-to-end and soak tests
