@@ -10,6 +10,7 @@ import pytest_asyncio
 from sellbird.state import StateManager
 from sellbird.models.prospect import Prospect
 from sellbird.models.company import Company
+from sellbird.models.client import Client
 
 
 @pytest_asyncio.fixture
@@ -113,3 +114,31 @@ async def test_contacts_for_company(state):
 
     contacts = await state.get_contacts_for_company(cid)
     assert len(contacts) == 2
+
+
+@pytest.mark.asyncio
+async def test_agency_client_lifecycle(state):
+    company_id = await state.add_company(Company(name="Acme", domain="acme.example"))
+    client_id = await state.add_client(Client(company_id=company_id, status="qualified"))
+    created = await state.get_client(client_id)
+    assert created["company_name"] == "Acme"
+    assert created["status"] == "qualified"
+
+    updated = await state.update_client(client_id, status="active", notes="Kickoff approved")
+    assert updated["status"] == "active"
+    assert updated["notes"] == "Kickoff approved"
+    assert [c["id"] for c in await state.list_clients(status="active")] == [client_id]
+
+
+@pytest.mark.asyncio
+async def test_agency_client_rejects_unknown_status():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        Client(company_id="company-1", status="autopilot")
+
+
+@pytest.mark.asyncio
+async def test_agency_client_requires_existing_company(state):
+    from aiosqlite import IntegrityError
+    with pytest.raises(IntegrityError):
+        await state.add_client(Client(company_id="missing-company"))
