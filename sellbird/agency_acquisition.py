@@ -321,11 +321,11 @@ async def inspect_company_email_readiness(company_id: str):
     dmarc = "unavailable" if dmarc_txt is None else "missing" if not dmarc_records else "multiple" if len(dmarc_records)>1 else "present"
     dmarc_policy = ""
     if len(dmarc_records)==1:
-        match = re.search(r"(?:^|;)\\s*p\\s*=\\s*(none|quarantine|reject)",dmarc_records[0],re.I)
+        match = re.search(r"(?:^|;)\s*p\s*=\s*(none|quarantine|reject)",dmarc_records[0],re.I)
         dmarc_policy = match.group(1).lower() if match else "invalid_or_missing"
     spf_policy = ""
     if len(spf_records)==1:
-        spf_policy = "hardfail" if re.search(r"(?:^|\\s)-all(?:\\s|$)",spf_records[0],re.I) else "softfail" if re.search(r"(?:^|\\s)~all(?:\\s|$)",spf_records[0],re.I) else "permissive_or_unknown"
+        spf_policy = "hardfail" if re.search(r"(?:^|\s)-all(?:\s|$)",spf_records[0],re.I) else "softfail" if re.search(r"(?:^|\s)~all(?:\s|$)",spf_records[0],re.I) else "permissive_or_unknown"
     checks = {
         "mx":{"status":"unavailable" if mx_records is None else "present" if mx_records else "missing","records":mx_records or []},
         "spf":{"status":spf,"records":spf_records,"policy":spf_policy},
