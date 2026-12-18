@@ -402,3 +402,54 @@ def test_global_lead_sources_include_native_discover_company_attribution(client)
     assert items[0]["source"] == "discover:osm"
     assert items[0]["source_url"] == "https://www.openstreetmap.org/node/42"
     assert items[0]["external_id"] == "osm:node/42"
+
+
+def test_robots_txt_disallow_is_respected_without_fetching_target(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+    called = {"html": False}
+
+    def disallow(url):
+        raise ValueError("robots.txt disallows this page; scan blocked")
+
+    def should_not_fetch(url):
+        called["html"] = True
+        raise AssertionError("HTML fetch must not run after robots disallow")
+
+    monkeypatch.setattr(acquisition, "_fetch_robots", disallow)
+    monkeypatch.setattr(acquisition, "_fetch_public_html", should_not_fetch)
+    response = client.post(f"/api/agency/leads/{company_id}/scan", json={})
+    assert response.status_code == 400
+    assert "robots.txt disallows" in response.json()["error"]
+    assert called["html"] is False
+
+
+def test_robots_parser_blocks_disallowed_path(monkeypatch):
+    class FakeResponse:
+        status = 200
+
+        def getheader(self, name):
+            return {"Content-Type": "text/plain", "Content-Encoding": "identity"}.get(name)
+
+        def read(self, limit):
+            return b"User-agent: *\\nDisallow: /private\\nAllow: /public\\n"
+
+    class FakeConnection:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
+    monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
+    assert acquisition._fetch_robots("https://example.com/public") == (
+        True, "https://example.com/robots.txt"
+    )
+    with pytest.raises(ValueError, match="robots.txt disallows"):
+        acquisition._fetch_robots("https://example.com/private/secret")
