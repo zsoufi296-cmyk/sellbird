@@ -28,7 +28,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`POST /leads/{company_id}/observations\`
 - \`GET /leads/{company_id}/audits\`
 - \`POST /leads/{company_id}/audits\` — record a manually prepared audit for the company's registered domain.
-- \`POST /leads/{company_id}/scan\` — scan one public HTML page.
+- `POST /leads/{company_id}/scan` — scan up to five same-origin public HTML pages under a 40-second overall budget.
 - \`POST /leads/{company_id}/evaluate\` — deterministic rules-v1 evaluation.
 - \`GET /leads/{company_id}/decisions\`
 - \`POST /leads/{company_id}/personalize\`
@@ -37,8 +37,8 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /leads/{company_id}/demos\`
 - \`GET /demos/{demo_id}/versions\`
 - \`GET /demos/{demo_id}/versions/{version}\`
-- \`GET /demos/{demo_id}/preview?version=1&page=0
-- `GET /demos/{demo_id}/qa?version=1` — local structural QA of the saved demo; it does not certify accessibility, performance or deployment.\`
+- `GET /demos/{demo_id}/preview?version=1&page=0`
+- `GET /demos/{demo_id}/qa?version=1` — local structural QA of the saved demo; it does not certify accessibility, performance or deployment.
 - \`POST /demos/{demo_id}/versions\` — save a private local JSON revision.
 - \`GET /cohorts\`
 - \`POST /cohorts\`
