@@ -2650,7 +2650,7 @@ async function loadAgencyProjects() {
       '<select class="form-input" aria-label="Project status for ' + escHtml(p.name) +
       '" onchange="updateAgencyProjectStatus(' + jsq(p.id) + ', this.value)">' +
       AGENCY_PROJECT_STATUSES.map(s => '<option value="' + s + '"' + (s === p.status ? ' selected' : '') +
-      '>' + s.replace(/_/g, ' ').replace(/\\b\\w/g, x => x.toUpperCase()) + '</option>').join('') +
+      '>' + s.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') + '</option>').join('') +
       '</select></td><td>' + escHtml(p.due_date || '—') + '</td><td><div class="form-row" style="gap:6px;align-items:center">' +
       '<input class="form-input" id="project-note-' + escHtml(p.id) + '" maxlength="4000" value="' +
       escHtml(p.notes || '') + '" aria-label="Internal notes for ' + escHtml(p.name) + '">' +
