@@ -1,6 +1,7 @@
 """Advanced internal agency workspace records. No external side effects."""
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import aiosqlite
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -97,13 +98,23 @@ async def proposals(client_id:str=""):
 @router.post("/proposals")
 async def add_proposal(r:Request):
  x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
- if not c or not title or len(currency)!=3 or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
+ if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
  try:
   total=0; normalized=[]
   for line in lines:
-   desc=clean(line.get("description"),500); qty=float(line.get("quantity",1)); unit=int(line.get("unit_price_minor",0))
-   if not desc or qty<=0 or qty>100000 or unit<0:raise ValueError("invalid proposal line")
-   amount=round(qty*unit); total+=amount; normalized.append({"description":desc,"quantity":qty,"unit_price_minor":unit,"line_total_minor":amount,"service_id":line.get("service_id")})
+   if not isinstance(line,dict):raise ValueError("each proposal line must be an object")
+   desc=clean(line.get("description"),500)
+   qty=Decimal(str(line.get("quantity",1)))
+   unit_value=Decimal(str(line.get("unit_price_minor",0)))
+   if not unit_value.is_finite() or unit_value != unit_value.to_integral_value():
+    raise ValueError("unit price must be an integer minor-unit amount")
+   unit=int(unit_value)
+   if not qty.is_finite() or qty<=0 or qty>100000 or unit<0 or unit>999999999999 or not desc:
+    raise ValueError("invalid proposal line")
+   amount=int((qty*unit).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+   total+=amount
+   if total>999999999999:raise ValueError("proposal total is too large")
+   normalized.append({"description":desc,"quantity":str(qty),"unit_price_minor":unit,"line_total_minor":amount,"service_id":line.get("service_id")})
   valid=datecheck(x.get("valid_until"))
  except (ValueError,TypeError) as e:return JSONResponse({"error":str(e)},400)
  d=await dbopen()
