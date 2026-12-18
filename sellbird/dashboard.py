@@ -5104,3 +5104,7 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
 # Advanced agency workspace APIs: internal records only, no external side effects.
 from sellbird.agency_advanced import router as agency_advanced_router
 app.include_router(agency_advanced_router)
+
+# Internal finance workspace: invoice drafts and grouped summaries only.
+from sellbird.agency_finance import router as agency_finance_router
+app.include_router(agency_finance_router)
