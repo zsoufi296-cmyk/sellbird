@@ -81,6 +81,23 @@ def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, 
     assert "not permission to contact" in result["note"]
 
 
+def test_low_confidence_observations_do_not_inflate_lead_score(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    saved = client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "booking_missing", "value_text": "Possible missing booking",
+        "source_name": "unverified_import", "evidence_url": "https://existing.example/",
+        "confidence": 0.2,
+    })
+    assert saved.status_code == 200
+    result = client.post(f"/api/agency/leads/{company_id}/evaluate")
+    assert result.status_code == 200
+    data = result.json()
+    research = next(reason for reason in data["reasons"] if reason["rule"] == "research_depth")
+    assert research["points"] == 0
+    assert "none met the 0.70 confidence threshold" in research["evidence"]
+    assert not any(reason["rule"] == "verified_pain_signals" for reason in data["reasons"])
+
+
 def test_audit_records_evidence_but_does_not_fetch_the_site(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     response = client.post(f"/api/agency/leads/{company_id}/audits", json={
