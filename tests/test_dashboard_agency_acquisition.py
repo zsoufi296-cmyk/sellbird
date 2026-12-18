@@ -316,3 +316,49 @@ def test_native_sellbird_observations_are_visible_and_used_by_acquisition(client
                for item in observations)
     decision = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
     assert any(reason["rule"] == "verified_pain_signals" for reason in decision["reasons"])
+
+
+
+def test_import_uses_provider_external_id_for_companies_without_websites(client):
+    first = client.post("/api/agency/leads/import", json={
+        "source": "open_data",
+        "leads": [{
+            "name": "Fictional Local Business", "location": "Ghardaia",
+            "external_id": "osm:node/123456", "company_size": "1-10",
+            "source_url": "https://directory.example/business/123456",
+        }],
+    })
+    assert first.status_code == 200
+    assert first.json()["added"] == 1
+
+    second = client.post("/api/agency/leads/import", json={
+        "source": "open_data_refresh",
+        "leads": [{
+            "name": "Fictional Local Business Updated", "location": "Ghardaia",
+            "external_id": "osm:node/123456", "phone": "+213000000000",
+        }],
+    })
+    assert second.status_code == 200
+    assert second.json()["updated"] == 1
+    leads = client.get("/api/agency/leads?q=Fictional Local").json()
+    assert leads["total"] == 1
+    assert leads["items"][0]["external_id"] == "osm:node/123456"
+    assert leads["items"][0]["company_size"] == "1-10"
+    assert leads["items"][0]["phone"] == "+213000000000"
+
+
+def test_import_rejects_conflicting_domain_and_external_id_atomically(client):
+    seeded = client.post("/api/agency/leads/import", json={"leads": [
+        {"name": "Fictional Domain Company", "website": "https://domain.example",
+         "external_id": "provider:domain-company"},
+        {"name": "Fictional ID Company", "external_id": "provider:id-company"},
+    ]})
+    assert seeded.status_code == 200
+
+    conflict = client.post("/api/agency/leads/import", json={"leads": [
+        {"name": "Would Be Added", "website": "https://would-be-added.example"},
+        {"name": "Conflicting Identity", "website": "https://domain.example",
+         "external_id": "provider:id-company"},
+    ]})
+    assert conflict.status_code == 400
+    assert client.get("/api/agency/leads?q=Would").json()["total"] == 0
