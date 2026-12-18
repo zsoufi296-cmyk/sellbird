@@ -10,7 +10,7 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 4. Review native Sellbird observations alongside agency-specific facts with source, evidence URL, timestamp and confidence.
 5. Run an operator-initiated single-page public website scan.
 6. Evaluate the company using deterministic, explainable rules and inspect the decision reasons.
-7. Prepare an evidence-linked research brief and editable message/follow-up drafts.
+7. Prepare an evidence-linked research brief and editable message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer.
 8. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
 9. Record manual discovery costs and view totals grouped by currency.
 
@@ -81,9 +81,9 @@ Agency discovery costs are stored as integer micro-units and grouped by currency
 ## Current limitations and next engineering steps
 
 - Broad multi-source company intelligence beyond existing Sellbird discovery/profile stages is not yet automated.
-- The AI reasoning layer is not yet connected to deterministic rules.
+- The deterministic decision engine is explainable and records reasons; an AI reasoning layer is not yet connected and cannot override safety gates.
 - Scanner scope is one HTML page; multi-page scanning and Lighthouse-compatible reports remain future work.
 - Demo visual editing, approved image generation/assets and automated QA remain future work.
-- Email infrastructure readiness, reply classification, notification adapters and the Phase 8 sales pipeline still need to be connected to the acquisition workspace.
+- Email infrastructure readiness, reply classification and notification adapters are still outstanding. A manual Phase 8 sales pipeline exists separately; inbox ingestion and automatic stage updates are not connected.
 - No mailbox is accessed, no email is read or sent, no WhatsApp message is sent, no calendar is booked, no site is published and no paid provider is called by this acquisition workspace.
 - Python tests have been authored but are not considered passing until executed in CI or a local runtime. Browser end-to-end tests remain outstanding.
