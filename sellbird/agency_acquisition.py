@@ -785,7 +785,7 @@ async def evaluate_lead(company_id: str):
             if confidence >= 0.7:
                 credible_observations.append(item)
         audit = await (await db.execute(
-            "SELECT score,findings_json FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT score,findings_json,created_at FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
             (company_id,)
         )).fetchone()
         score, reasons = 0, []
