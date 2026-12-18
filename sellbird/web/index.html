@@ -661,6 +661,20 @@
     <button class="btn btn-primary" type="button" id="website-ai-generate" onclick="generateAgencyWebsiteWithLocalModel()">Generate editable website draft</button>
   </section>
   <section class="sec">
+    <h2>Client asset library</h2>
+    <p class="muted">Store logos, photos and PDFs locally under the selected client. Files are not publicly hosted or shared.</p>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets()"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project filter (optional)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets()"><option value="">All projects</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-file">File (PNG, JPEG, WEBP or PDF; max 8 MB)</label><input class="form-input" id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
+    </div>
+    <div class="row-actions">
+      <button class="btn btn-primary" id="asset-upload" type="button" onclick="uploadAgencyAsset()">Upload to client library</button>
+      <button class="btn btn-secondary" type="button" onclick="loadAgencyAssets()">Refresh assets</button>
+    </div>
+    <div id="agency-assets-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
     <h2>Website drafts and saved versions</h2>
     <div id="agency-websites-list"><span class="skel"></span><span class="skel"></span></div>
   </section>
