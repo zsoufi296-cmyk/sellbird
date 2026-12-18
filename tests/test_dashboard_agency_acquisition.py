@@ -370,3 +370,11 @@ def test_import_rejects_conflicting_domain_and_external_id_atomically(client):
     ]})
     assert conflict.status_code == 400
     assert client.get("/api/agency/leads?q=Would").json()["total"] == 0
+
+    replacement = client.post("/api/agency/leads/import", json={"leads": [
+        {"name": "Fictional Domain Company", "website": "https://domain.example",
+         "external_id": "provider:replacement-id"},
+    ]})
+    assert replacement.status_code == 400
+    domain_lead = client.get("/api/agency/leads?q=Fictional Domain").json()["items"][0]
+    assert domain_lead["external_id"] == "provider:domain-company"
