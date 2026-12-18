@@ -635,6 +635,27 @@ def test_multi_page_scanner_records_linked_page_robots_blocks(monkeypatch):
     }]
 
 
+def test_multi_page_scanner_passes_shared_deadline_into_network_workers(monkeypatch):
+    deadlines = []
+
+    def fake_robots(url, deadline=None):
+        deadlines.append(deadline)
+        return True, "https://existing.example/robots.txt"
+
+    def fake_fetch(url, deadline=None):
+        deadlines.append(deadline)
+        html = "<html><head><title>Home</title></head><body><h1>Home</h1></body></html>"
+        return url, html, 200, len(html)
+
+    monkeypatch.setattr(acquisition, "_fetch_robots", fake_robots)
+    monkeypatch.setattr(acquisition, "_fetch_public_html", fake_fetch)
+    result = asyncio.run(acquisition._scan_public_site("https://existing.example/"))
+    assert result["metrics"]["site_page_count"] == 1
+    assert len(deadlines) == 2
+    assert deadlines[0] == deadlines[1]
+    assert deadlines[0] > acquisition.time.monotonic()
+
+
 def test_scanner_enforces_overall_deadline_for_threaded_requests():
     async def run():
         with pytest.raises(TimeoutError, match="overall time budget"):
