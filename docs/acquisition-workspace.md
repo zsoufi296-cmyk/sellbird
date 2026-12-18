@@ -1,47 +1,63 @@
-# Acquisition workspace
+# AI Business System — acquisition workspace
 
-The first acquisition foundation is implemented as a local, authenticated API.
+This workspace implements the first local-first acquisition workflow using Sellbird's existing `companies` table as the canonical Global Leads registry. It deliberately does not create a second company/lead identity store.
 
-## Current capabilities
+## Available workflow
 
-- Global lead records with normalized domains and unique-domain duplicate prevention.
-- Search and filtering by status, country, industry, and company/domain text.
-- Evidence observations attached to a lead, including category, claim, supporting evidence, source URL, observed timestamp, confidence, and verification state.
-- Deterministic baseline scoring that counts **verified** observations only.
-- Explicit accept/reject/review decision records with a human-readable reason.
-- Search-cost summary endpoint, currently reporting zero until a discovery adapter records runs.
+1. Import up to 100 company records per batch into Global Leads.
+2. Deduplicate by normalized domain, with a name/location fallback, and update existing company records.
+3. Search and filter the canonical company list.
+4. Attach provenance-aware observations to each company: fact type, text/numeric value, source name, evidence URL, confidence and observed time.
+5. Run a safe, operator-initiated single-page public website scan.
+6. Save the resulting audit, findings, metrics and evidence.
+7. Evaluate the company with deterministic, versioned rules and inspect the reason codes.
+8. Record discovery costs and view totals grouped by currency.
 
-## API
+## Authenticated API
 
-All endpoints are under `/api/agency` and inherit the dashboard's existing authentication guard.
+All routes are under `/api/agency` and inherit the dashboard authentication middleware.
 
-- `GET /leads`
-- `POST /leads`
-- `PATCH /leads/{lead_id}`
-- `GET /leads/{lead_id}/observations`
-- `POST /leads/{lead_id}/observations`
-- `POST /leads/{lead_id}/decision`
-- `GET /costs`
+- `GET /leads` — query Global Leads by name, industry, location and source.
+- `POST /leads/import` — import a batch of 1–100 fictional or operator-supplied company records.
+- `GET /leads/{company_id}/observations`
+- `POST /leads/{company_id}/observations`
+- `GET /leads/{company_id}/audits`
+- `POST /leads/{company_id}/audits` — record a manually prepared audit.
+- `POST /leads/{company_id}/scan` — scan one public HTML page.
+- `POST /leads/{company_id}/evaluate` — run deterministic rules.
+- `GET /leads/{company_id}/decisions`
+- `POST /discovery/costs`
+- `GET /discovery/summary`
 
-Lead creation requires `company_name` and `domain`. The domain is normalized and unique. Contact data is stored as a JSON object but is not used to initiate contact.
+## Website scanner safety
 
-Observation verification values are `unverified`, `verified`, and `disputed`. The baseline score uses verified signal categories only: website_gap (25), booking_gap (20), weak_mobile (15), weak_seo (12), active_ads (8), growth_signal (10), and contact_available (5), capped at 100. A score of 45 or higher yields an automated `accept` suggestion; lower scores remain `review`. This is a transparent starting rule, not an autonomous permission to contact a company. A human may record an explicit decision with a reason.
+The scanner fetches one public HTML document only. It pins the outbound connection to a validated public IP, blocks non-public IP addresses, disables proxy use, limits redirects to the same hostname, allows only standard HTTP/HTTPS ports, applies an eight-second timeout and a two-megabyte response limit, and does not execute JavaScript, fetch page assets, submit forms, or access authenticated pages. It records the scan as evidence and creates observations. It does not contact the company.
 
-## Safety and limitations
+The audit is intentionally a technical first-pass, not a full Lighthouse/PageSpeed, Core Web Vitals, accessibility, or SEO crawler report. A single-page scan cannot establish site-wide quality or reliably identify the presence/absence of every conversion tool.
 
-- This module performs no web crawling, external search, email, messaging, publication, or paid API calls.
-- No source connector is configured; discovery must be added as a separate adapter with source attribution, rate limits, legal review, and cost accounting.
-- The score is deterministic and explainable; it does not claim to be an AI reasoning engine.
-- The `/costs` endpoint summarizes the search-run ledger, which is initially empty.
-- Contact data is not validated as deliverable and must not be treated as consent to outreach.
-- Existing dashboard authentication protects every endpoint.
-- Add migrations or schema versioning before production deployments with shared multi-process database access.
+## Decision engine
 
-## Next build steps
+The current evaluator is deterministic and explainable. It stores a decision snapshot, score, reason codes and rules version. A recommendation is not permission to contact a company. Scores should be calibrated against a labelled sample before being used to prioritize real outreach.
 
-1. Add a controlled source-adapter interface and search-run ledger writes.
-2. Build company research ingestion with provenance and freshness tracking.
-3. Add a website scanner that stores auditable findings rather than unsupported scores.
-4. Expand the rules engine with cohort definitions, reason codes, and human review queues.
-5. Add dashboard UI for Global Leads, observations, and decision explanations.
-6. Add tests for provider failures, rate limits, data retention, and cost caps before connecting live sources.
+## Cost control
+
+Discovery costs are recorded as integer micro-units and grouped by currency; different currencies are never added together. Manual cost records can be entered now. Provider integrations and automated cost ingestion are not connected.
+
+## Current limitations
+
+- Discovery is manual JSON import; no third-party search provider is configured.
+- Company intelligence is recorded through observations and website scanning; broad multi-source research automation is not yet implemented.
+- Cohort builder and configurable rule authoring are not yet implemented.
+- Website scanning is a single-page technical audit, not a full multi-page crawler or Lighthouse replacement.
+- The AI reasoning layer is not yet connected to the deterministic rules.
+- Personalization and outreach message drafting remain separate follow-on work.
+- No mailbox is accessed, no email is sent or read, no WhatsApp message is sent, no site is published, and no paid service is called by this acquisition workspace.
+
+## Next engineering steps
+
+1. Add saved cohorts with auditable filter definitions and membership snapshots.
+2. Add signal definitions and configurable, versioned rules with test fixtures.
+3. Add multi-source company research ingestion with source attribution and freshness.
+4. Extend audits with safe page selection and optional Lighthouse-compatible local reports.
+5. Add personalization briefs and demo-site generation from verified company evidence.
+6. Add notifications through an explicitly selected local/push channel, keeping external communication disabled.
