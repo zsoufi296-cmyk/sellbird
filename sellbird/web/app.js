@@ -6736,7 +6736,6 @@ async function loadAgencyOperations() {
   fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('proposal-project',projects,p=>p.name,'No project');
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('proposal-service',_agencyOps.services.filter(s=>s.active),s=>s.name+' — '+moneyMinor(s.price_minor,s.currency),'Custom line item');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
@@ -6788,15 +6787,15 @@ function renderAgencyProposals(items){
  if(!items.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status</th></tr></thead><tbody>'+items.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(s=>'<option value="'+s+'"'+(p.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
 }
-function agencyLineRow(prefix){
+function agencyLineRow(){
  return '<div class="form-row agency-line-row" style="align-items:end;margin:8px 0">'+
  '<div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Service or deliverable"></div>'+
  '<div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>'+
  '<div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>'+
  '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\'.agency-line-row\').remove()">Remove</button></div>';
 }
-function addAgencyProposalLine(){document.getElementById('proposal-lines').insertAdjacentHTML('beforeend',agencyLineRow('proposal'));}
-function addAgencyInvoiceLine(){document.getElementById('invoice-lines').insertAdjacentHTML('beforeend',agencyLineRow('invoice'));}
+function addAgencyProposalLine(){document.getElementById('proposal-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
+function addAgencyInvoiceLine(){document.getElementById('invoice-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
 function readAgencyLineItems(containerId){
  const rows=[...document.querySelectorAll('#'+containerId+' .agency-line-row')],items=[];
  for(const row of rows){
@@ -6808,8 +6807,8 @@ function readAgencyLineItems(containerId){
  }
  return items.length?items:null;
 }
-function resetAgencyLineItems(containerId,addFn){
- const el=document.getElementById(containerId);el.innerHTML=agencyLineRow('line');
+function resetAgencyLineItems(containerId){
+ const el=document.getElementById(containerId);el.innerHTML=agencyLineRow();
 }
 async function addAgencyProposal(){
  const client_id=document.getElementById('proposal-client').value,title=document.getElementById('proposal-title').value.trim();
