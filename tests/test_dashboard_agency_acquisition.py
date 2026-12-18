@@ -63,7 +63,7 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert leads[0]["domain"] == "new.example"
 
 
-def test_cost_ledger_migrates_existing_table_with_source_run_id(client, acquisition_env):
+def test_cost_ledger_migrates_existing_table_with_source_run_id(acquisition_env):
     connection = sqlite3.connect(dash.DB_PATH)
     connection.execute("""CREATE TABLE agency_cost_events (
         id TEXT PRIMARY KEY, run_id TEXT, provider TEXT NOT NULL DEFAULT 'manual',
