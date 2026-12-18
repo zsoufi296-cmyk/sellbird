@@ -95,6 +95,11 @@ def test_website_api_create_list_and_append_version(client, website_env):
     assert [item["version"] for item in versions.json()] == [2, 1]
     assert "project_data" not in versions.json()[0]
 
+    exact = client.get(f"/api/agency/websites/{website['id']}/versions/1")
+    assert exact.status_code == 200
+    assert exact.json()["project_data"] == {"pages": [{"name": "Home"}]}
+    assert client.get(f"/api/agency/websites/{website['id']}/versions/99").status_code == 404
+
 
 def test_website_api_rejects_invalid_or_unowned_records(client):
     assert client.post("/api/agency/websites", json={
