@@ -81,6 +81,91 @@ A website must be a first-class deliverable owned by an agency project and clien
 - Publishing, domain changes, DNS changes, and live-site edits require explicit human confirmation.
 - Keep tests and examples entirely fictional.
 
-## Current status
 
-Research and the initial architecture decision are documented. No editor dependency has been installed, no website has been created or published, and no deployment credentials or providers have been configured. The next implementation slice is the website/version data model and local draft API, followed by the editor integration spike.
+## Additional agency-platform comparison (2026-12-18)
+
+A further review considered Primo because its upstream project explicitly targets
+client-editable websites and describes multiple client sites managed from one
+dashboard, with a domain connected to each site. It is MIT-licensed and
+self-hostable. This makes it a useful reference for the client-facing editing
+and multi-site operating model, but its Svelte/PocketBase-oriented application
+is not a drop-in component for Sellbird's existing Python/FastAPI and
+vanilla-JavaScript dashboard.
+
+- Primo repository: https://github.com/primocms/primo
+- Payload repository: https://github.com/payloadcms/payload
+- GrapesJS repository: https://github.com/GrapesJS/grapesjs
+
+Payload remains a possible future content-management layer, but adopting its
+Next.js application architecture now would create a second application stack.
+GrapesJS remains the preferred embedded editing engine for the first
+integration because it is a framework intended to be embedded in an existing
+CMS/application. Primo is a strong product/workflow reference, not a dependency
+we should copy wholesale. Re-check upstream release versions and exact license
+notices before pinning or vendoring any code.
+
+## Required customer website product (not just an internal draft register)
+
+The intended customer outcome is that each agency client receives an actual,
+independent business website, not merely a record in the Sellbird dashboard.
+The agency operator should be able to create and maintain many client sites
+from one Sellbird workspace. Each site must have its own pages, assets,
+branding, SEO metadata, preview URL, version history, approval state and
+production domain configuration. A client-facing portal/editor can be added
+later with strict client-scoped authorization; the initial operator studio
+must not expose another client's records.
+
+A complete delivery lifecycle is:
+
+1. Create a site from a client/project brief and an industry template.
+2. Generate editable pages and copy as a draft; AI output is never published
+   automatically.
+3. Edit pages visually, manage assets, and preview desktop/tablet/mobile.
+4. Save immutable versions and restore an older version as a new version.
+5. Export a static build and run validation (links, metadata, asset references,
+   responsive checks and basic accessibility checks).
+6. Share a review-only preview with the client and record approval against the
+   exact version/build hash.
+7. Configure a customer-owned domain and publish only after explicit operator
+   approval; DNS changes and hosting costs must be disclosed and confirmed.
+8. Support later edits, re-approval, rollback and a clear site handover/export.
+
+### Multi-client isolation requirements
+
+- A website is owned by one project; a project belongs to one agency client.
+- Every website, version, asset, preview token, approval and deployment record
+  must be scoped through that ownership chain.
+- Never trust a client_id supplied by the browser when it can be derived from
+  the website/project relationship.
+- Use opaque identifiers, authorization checks on every read/write route,
+  safe asset paths, upload type/size limits and short-lived preview access.
+- Render customer HTML in an isolated origin/sandbox without dashboard cookies
+  or bearer tokens. Never execute arbitrary site scripts in the dashboard
+  origin.
+- A changed version invalidates approval of an earlier version.
+- Production publishing, domain/DNS changes and rollback remain separate
+  explicit approval-gated actions.
+
+### Revised implementation sequence
+
+- [x] Website and immutable website-version records linked to projects.
+- [x] Local draft APIs and dashboard register for website records/history.
+- [ ] Add the pinned GrapesJS core editor locally (no runtime CDN dependency).
+- [ ] Persist and reload the complete GrapesJS project JSON; never use HTML/CSS
+      export as the sole editable source.
+- [ ] Add page management, reusable industry templates, responsive preview,
+      safe asset management and restore-as-new-version.
+- [ ] Add static build/export and automated preflight validation.
+- [ ] Add version-bound client review/approval records and a review-only URL.
+- [ ] Add a separate, disabled-by-default publishing adapter and domain setup.
+- [ ] Add client portal access only after authorization and tenant-isolation
+      tests are in place.
+
+## Current verified implementation boundary
+
+The current branch has the website metadata/version tables, model validation,
+protected local draft endpoints and a dashboard list/create/history screen.
+It does not yet contain a visual editor, generated customer website output,
+asset upload, customer review portal, custom-domain routing, hosting adapter or
+production publishing. A draft record is not a live customer website. No
+customer site has been published.
