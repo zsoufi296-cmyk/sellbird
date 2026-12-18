@@ -131,8 +131,11 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
     db = await _db()
     try:
         clauses, params = [], []
-        for column, value in (("name", q), ("industry", industry),
-                              ("location", location), ("source", source)):
+        q = _clean(q, 160)
+        if q:
+            clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
+            params.extend(["%" + q + "%"] * 3)
+        for column, value in (("industry", industry), ("location", location), ("source", source)):
             value = _clean(value, 160)
             if value:
                 clauses.append(f"{column} LIKE ?")
@@ -188,7 +191,7 @@ async def import_global_leads(request: Request):
             existing = None
             if domain:
                 existing = await (await db.execute(
-                    "SELECT id FROM companies WHERE lower(domain)=? LIMIT 1", (domain,)
+                    "SELECT id FROM companies WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1", (domain,)
                 )).fetchone()
             if not existing:
                 existing = await (await db.execute(
