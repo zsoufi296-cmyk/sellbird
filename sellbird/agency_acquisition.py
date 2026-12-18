@@ -825,9 +825,12 @@ async def evaluate_lead(company_id: str):
             code = str(observation["fact_type"]).upper()
             value_text = str(observation.get("value_text") or "").strip().lower()
             value_num = observation.get("value_num")
-            positive = value_num is not None and float(value_num) > 0
-            if value_num is None:
-                positive = value_text not in {"", "0", "false", "no", "none", "not found"}
+            try:
+                positive = float(value_num) > 0 if value_num is not None else (
+                    value_text not in {"", "0", "false", "no", "none", "not found"}
+                )
+            except (TypeError,ValueError):
+                positive = False
             try:
                 confidence = float(observation.get("confidence") or 0)
             except (TypeError,ValueError):
