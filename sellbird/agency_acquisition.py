@@ -941,7 +941,7 @@ def _read_scan_body(response, connection, limit, deadline, label):
     return bytes(body)
 
 
-def _fetch_robots(raw_url: str):
+def _fetch_robots(raw_url: str, deadline=None):
     """Fetch robots.txt through the same pinned-public-IP transport and fail closed."""
     parsed = urlsplit(raw_url)
     if parsed.username or parsed.password or not parsed.hostname:
@@ -960,7 +960,7 @@ def _fetch_robots(raw_url: str):
         if parsed.scheme == "https"
         else _PinnedHTTPConnection(host, port, pinned_ip, SCAN_TIMEOUT_SECONDS)
     )
-    deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
+    deadline = deadline or (time.monotonic() + SCAN_TIMEOUT_SECONDS)
     try:
         _set_scan_timeout(connection, deadline)
         connection.request("GET", "/robots.txt", headers={
@@ -1042,7 +1042,19 @@ def _fetch_public_html(raw_url: str):
                 location = response.getheader("Location", "")
                 if not location or redirect_count >= SCAN_MAX_REDIRECTS:
                     raise ValueError("website redirect limit reached or missing Location")
-                current = urljoin(current, location)
+                next_url = urljoin(current, location)
+                redirected = urlsplit(next_url)
+                if redirected.scheme not in {"http","https"} or not redirected.hostname:
+                    raise ValueError("website redirect target is not a valid public HTTP(S) URL")
+                redirected_host = redirected.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+                if redirected_host != original_host:
+                    raise ValueError("cross-host redirects are blocked")
+                if https_required and redirected.scheme != "https":
+                    raise ValueError("HTTPS downgrade redirects are blocked")
+                redirect_allowed, _ = _fetch_robots(next_url, deadline=deadline)
+                if not redirect_allowed:
+                    raise ValueError("robots.txt disallows the redirect destination; scan blocked")
+                current = next_url
                 continue
             if response.status < 200 or response.status >= 300:
                 raise ValueError(f"website returned HTTP {response.status}")
