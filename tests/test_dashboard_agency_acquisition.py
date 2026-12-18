@@ -287,6 +287,38 @@ def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, 
     assert "not permission to contact" in result["note"]
 
 
+def test_stale_observations_are_excluded_from_scoring_with_explanation(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    for fact_type in ("SLOW_SITE","BOOKING_MISSING"):
+        response = client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "fact_type":fact_type,"value_text":"true","source_name":"scanner",
+            "evidence_url":"https://existing.example/","confidence":0.95,
+        })
+        assert response.status_code == 200
+
+    async def age_one_observation():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_company_observations SET observed_at=? WHERE company_id=? AND fact_type=?",
+                ("2000-01-01T00:00:00",company_id,"SLOW_SITE"),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+    asyncio.run(age_one_observation())
+
+    result = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
+    assert result["fresh_observation_count"] == 1
+    assert result["stale_observation_count"] == 1
+    research = next(reason for reason in result["reasons"] if reason["rule"] == "research_depth")
+    pain = next(reason for reason in result["reasons"] if reason["rule"] == "verified_pain_signals")
+    stale = next(reason for reason in result["reasons"] if reason["rule"] == "stale_evidence")
+    assert research["points"] == 4
+    assert pain["points"] == 10
+    assert "older than 180 days" in stale["evidence"]
+
+
 def test_repeated_scans_of_same_signal_do_not_inflate_lead_score(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     for index in range(12):
