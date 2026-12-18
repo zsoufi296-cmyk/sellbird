@@ -10,6 +10,7 @@ upgrade cleanly in place.
 """
 
 import json
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -1560,7 +1561,13 @@ class StateManager:
         implied = deals.STAGE_FOR_STATUS.get(effective_status)
         if implied:
             await self.set_stage(prospect_id, implied, reason=f"status: {effective_status}")
-        await self._sync_agency_company_pipeline(prospect_id, effective_status)
+        try:
+            await self._sync_agency_company_pipeline(prospect_id, effective_status)
+        except Exception:
+            # The optional agency workspace must never break core prospect state.
+            logging.getLogger(__name__).exception(
+                "Could not synchronize agency CRM for prospect %s", prospect_id
+            )
 
     async def _sync_agency_company_pipeline(self, prospect_id: str, status: str):
         """Advance the optional company CRM when a linked Sellbird contact changes state."""
