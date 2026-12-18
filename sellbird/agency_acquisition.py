@@ -345,9 +345,14 @@ async def save_website_audit(company_id: str, request: Request):
         return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
-        company = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
+        company = await (await db.execute(
+            "SELECT id,website,domain FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
+        registered_site = company["website"] or company["domain"] or ""
+        if registered_site and _domain(registered_site) != _domain(website):
+            return JSONResponse({"error":"audit website does not match the company's recorded domain"},400)
         audit_id = _id()
         await db.execute(
             """INSERT INTO agency_website_audits
