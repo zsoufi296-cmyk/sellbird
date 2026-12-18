@@ -194,3 +194,30 @@ def test_personalization_creates_local_drafts_from_recorded_evidence(client, acq
     saved = client.get(f"/api/agency/leads/{company_id}/personalizations").json()["items"]
     assert len(saved) == 1
     assert saved[0]["company_id"] == company_id
+
+
+def test_saved_cohort_creates_a_dated_snapshot_using_safe_filters(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    payload = {
+        "name": "Consulting cohort",
+        "description": "Fictional test segment",
+        "rules": [{"field": "industry", "operator": "equals", "value": "Consulting"}],
+    }
+    created = client.post("/api/agency/cohorts", json=payload)
+    assert created.status_code == 200
+    cohort_id = created.json()["id"]
+    refreshed = client.post(f"/api/agency/cohorts/{cohort_id}/refresh", json={})
+    assert refreshed.status_code == 200
+    assert refreshed.json()["member_count"] == 1
+    members = client.get(f"/api/agency/cohorts/{cohort_id}/members").json()
+    assert members["snapshot"]["id"] == refreshed.json()["snapshot_id"]
+    assert [item["company_id"] for item in members["items"]] == [company_id]
+
+
+def test_cohort_rejects_unknown_fields_and_unsafe_operators(client):
+    response = client.post("/api/agency/cohorts", json={
+        "name": "Unsafe cohort",
+        "rules": [{"field": "name; DROP TABLE companies", "operator": "contains", "value": "x"}],
+    })
+    assert response.status_code == 400
+    assert "unsupported cohort" in response.json()["error"]
