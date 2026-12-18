@@ -8,7 +8,7 @@ This local-first workspace uses Sellbird's existing \`companies\` table as the c
 2. Review the unified Global Leads list and filter by name/domain, industry, location and source.
 3. Save reusable AND-rule cohorts and refresh them to create dated membership snapshots.
 4. Review native Sellbird observations alongside agency-specific facts with source, evidence URL, timestamp and confidence.
-5. Run an operator-initiated single-page public website scan.
+5. Run an operator-initiated, bounded same-origin public website scan (up to five HTML pages).
 6. Evaluate the company using deterministic, explainable rules and inspect the decision reasons.
 7. Prepare an evidence-linked research brief and editable message/follow-up drafts. Only observations with confidence ≥0.70 drive specific commercial recommendations; lower-confidence facts remain visible in the evidence ledger but do not drive the offer.
 8. Generate an unofficial prospect-specific demo website with local Ollama and preview its pages in a sandboxed iframe.
@@ -67,7 +67,7 @@ Cohorts use allow-listed fields and operators, parameterized SQL and AND logic. 
 
 The scanner checks the same host's robots.txt first and fails closed when access is disallowed or the policy cannot be safely read (404/410 means no robots file). It then fetches one public HTML document only. It resolves the hostname, rejects non-public IP addresses, pins each TCP connection to the validated public IP, disables proxy use, blocks cross-host redirects and HTTPS-to-HTTP downgrade redirects, allows only standard HTTP/HTTPS ports, enforces an eight-second total deadline for each robots/page fetch, including redirects and body reads, and a two-megabyte HTML response limit, and rejects compressed responses. It does not execute JavaScript, fetch assets, submit forms, access authenticated pages or contact the company.
 
-The scan records HTML-derived findings, metrics, evidence and carefully qualified observations such as “booking link not detected on the scanned page.” It is a technical first-pass, not a full Lighthouse/PageSpeed, Core Web Vitals, accessibility or multi-page SEO audit. A single page cannot establish site-wide quality or prove that a booking/contact tool is absent elsewhere.
+The scan records HTML-derived findings, metrics, evidence and carefully qualified observations across up to five same-origin HTML pages. It follows internal navigation links only, skips common asset/document extensions, enforces per-page robots checks and reports pages skipped by safety or time limits. It is a technical first-pass, not a full Lighthouse/PageSpeed, Core Web Vitals or accessibility certification.
 
 ## Decision engine and personalization
 
@@ -89,7 +89,7 @@ Agency discovery costs are stored as integer micro-units and grouped by currency
 
 - Broad multi-source company intelligence beyond existing Sellbird discovery/profile stages is not yet automated.
 - The deterministic decision engine is explainable and records reasons. Only observations with confidence >= 0.70 contribute to research-depth and verified-pain scoring; low-confidence observations remain visible but do not inflate the score. A company with no recorded website and no qualifying observations stays in human review rather than being automatically rejected. An AI reasoning layer is not yet connected and cannot override safety gates.
-- Scanner scope is one HTML page; multi-page scanning and Lighthouse-compatible reports remain future work.
+- Scanner scope is capped at five same-origin HTML pages with a 40-second orchestration budget; Lighthouse-compatible reports and browser-based accessibility/performance audits remain future work.
 - Demo visual editing and approved image generation/assets remain future work. Local structural QA checks saved pages and safe rendering; browser end-to-end, accessibility and performance QA remain outstanding.
 - Email infrastructure readiness, reply classification and notification adapters are still outstanding. The Phase 8 sales pipeline automatically advances from recorded contact status changes, with a manual reconciliation action for historical records. Real-time inbox ingestion and company-level reply-intent classification are still outstanding.
 - No mailbox is accessed, no email is read or sent, no WhatsApp message is sent, no calendar is booked, no site is published and no paid provider is called by this acquisition workspace.
