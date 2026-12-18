@@ -124,6 +124,26 @@ def test_email_readiness_reports_dns_records_without_sending(client, acquisition
     assert "no email was sent" in data["note"]
 
 
+def test_email_readiness_does_not_treat_unrelated_txt_or_permissive_spf_as_ready(client, acquisition_env, monkeypatch):
+    async def fake_dns(name, record_type):
+        if record_type == "MX":
+            return ["mx.example.net"]
+        if name == "existing.example":
+            return ["v=spf1 +all"]
+        if name == "_dmarc.existing.example":
+            return ["v=DMARC1; p=reject"]
+        if name == "selector1._domainkey.existing.example":
+            return ["some unrelated TXT value"]
+        return []
+    monkeypatch.setattr(acquisition, "_dns_records", fake_dns)
+    response = client.get(f"/api/agency/leads/{acquisition_env['company_id']}/email-readiness")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "needs_review"
+    assert data["checks"]["spf"]["policy"] == "permissive_or_unknown"
+    assert data["checks"]["dkim"]["selectors"] == []
+
+
 def test_email_readiness_flags_null_mx_domains(client, acquisition_env, monkeypatch):
     async def fake_dns(name, record_type):
         if record_type == "MX":
