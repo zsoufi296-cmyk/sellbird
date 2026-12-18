@@ -474,6 +474,10 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
         state = StateManager(db_path=str(dash.DB_PATH))
         await state.init_db()
         await state.update_prospect_status(contact_id, status)
+    asyncio.run(update_status("contacted"))
+    contacted = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert contacted.json()["item"]["stage"] == "contacted"
+
     asyncio.run(update_status("replied"))
 
     automatic = client.get(f"/api/agency/leads/{company_id}/pipeline")
