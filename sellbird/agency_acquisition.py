@@ -46,6 +46,8 @@ def _domain(value):
     if parsed.username or parsed.password:
         raise ValueError("website URL cannot contain credentials")
     host = parsed.hostname.lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
     if host == "localhost" or "." not in host:
         raise ValueError("website must use a public domain")
     return host.encode("idna").decode("ascii")
@@ -775,8 +777,8 @@ async def scan_company_website(company_id: str):
         observations = [
             ("website_audit_score",str(report["score"]),float(report["score"])/100),
             ("poor_mobile",str(not metrics["mobile_viewport"]),0.98),
-            ("booking_missing",str(not metrics["booking_link"]),0.90),
-            ("weak_conversion",str(not (metrics["forms"] or metrics["contact_link"])),0.90),
+            ("booking_link_not_detected",str(not metrics["booking_link"]),0.65),
+            ("contact_path_not_detected",str(not (metrics["forms"] or metrics["contact_link"])),0.65),
         ]
         for fact_type,value,confidence in observations:
             await db.execute(
@@ -1022,10 +1024,14 @@ async def create_lead_personalization(company_id: str):
         recommendations = []
         if {"booking_missing","no_booking"} & signal_types:
             recommendations.append("CRM and appointment-booking workflow")
+        elif "booking_link_not_detected" in signal_types:
+            recommendations.append("Assess whether appointment booking would improve the customer journey")
         if {"poor_mobile","slow_site","website_audit_score"} & signal_types:
             recommendations.append("Responsive website redesign and conversion optimization")
         if {"weak_conversion","no_contact_form"} & signal_types:
             recommendations.append("Lead-capture forms and CRM follow-up")
+        elif "contact_path_not_detected" in signal_types:
+            recommendations.append("Review contact and lead-capture paths on the full website")
         if not recommendations:
             recommendations.append("Discovery call and website/conversion assessment")
         service = "; ".join(dict.fromkeys(recommendations))
