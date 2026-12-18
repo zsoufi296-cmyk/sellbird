@@ -5179,3 +5179,7 @@ app.include_router(agency_reports_router)
 # Client-scoped local asset library; files are never exposed as public static paths.
 from sellbird.agency_assets import router as agency_assets_router
 app.include_router(agency_assets_router)
+
+# Evidence-led lead discovery, company research, website audits and deterministic qualification.
+from sellbird.agency_acquisition import router as agency_acquisition_router
+app.include_router(agency_acquisition_router)
