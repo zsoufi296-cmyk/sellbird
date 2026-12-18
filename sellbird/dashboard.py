@@ -1237,6 +1237,65 @@ async def create_agency_website(request: Request):
     return JSONResponse({"success": True, "website": record}, status_code=201)
 
 
+@app.post("/api/agency/websites/generate")
+async def generate_agency_website(request: Request):
+    """Generate a multi-page draft with an explicitly selected local Ollama model."""
+    from sellbird.agency_site_generator import (
+        LocalModelUnavailable, build_project_data, generate_site_copy,
+    )
+    from sellbird.models.website import Website, WebsiteVersion
+
+    body = await _json_body(request)
+    brief = body.get("brief") or {}
+    if not isinstance(brief, dict):
+        return _refuse("Website brief must be an object.", 400)
+    services = brief.get("services") or []
+    if not isinstance(services, list) or len(services) > 8:
+        return _refuse("Provide up to 8 services as a list.", 400)
+    brief = {
+        "business_name": str(brief.get("business_name") or "").strip()[:180],
+        "industry": str(brief.get("industry") or "").strip()[:100],
+        "audience": str(brief.get("audience") or "").strip()[:500],
+        "description": str(brief.get("description") or "").strip()[:1800],
+        "services": [str(value).strip()[:180] for value in services if str(value).strip()][:8],
+        "location": str(brief.get("location") or "").strip()[:180],
+        "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
+    }
+    project_id = str(body.get("project_id") or "").strip()
+    name = str(body.get("name") or brief["business_name"]).strip()[:180]
+    slug = str(body.get("slug") or "").strip()
+    model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
+    if not project_id or not name or not brief["business_name"] or not brief["description"]:
+        return _refuse("Project, website name, business name and business description are required.", 400)
+    if not brief["services"]:
+        return _refuse("Add at least one service to the website brief.", 400)
+
+    try:
+        copy = await asyncio.to_thread(generate_site_copy, brief, model)
+        project_data = build_project_data(brief, copy)
+        website = Website(project_id=project_id, name=name, slug=slug, status="draft")
+        WebsiteVersion(website_id="pending", project_data=project_data,
+                       change_note="Generated from business brief with local model " + model)
+    except LocalModelUnavailable as exc:
+        return _refuse(str(exc), 503)
+    except Exception as exc:
+        return _refuse(f"Could not generate website draft: {exc}", 400)
+
+    state = _state()
+    await state.init_db()
+    try:
+        website_id = await state.create_website(website, project_data)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_website(website_id)
+    await state.log_action("agency_website_ai_draft_created", _who(request),
+                           {"website_id": website_id, "project_id": project_id, "model": model})
+    return JSONResponse({
+        "success": True, "website": record, "model": model,
+        "message": "Generated an editable local draft. Review all claims and details; nothing was published."
+    }, status_code=201)
+
+
 @app.get("/api/agency/websites/{website_id}/versions")
 async def get_agency_website_versions(website_id: str, limit: int = 50):
     """Return version metadata and project JSON for a website draft."""
