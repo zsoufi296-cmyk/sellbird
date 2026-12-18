@@ -6697,11 +6697,12 @@ function fillSelect(id, rows, labelFn, emptyLabel) {
 }
 let _agencyOps={clients:[],projects:[],services:[]};
 async function loadAgencyOperations() {
-  const [clients,projects,services,proposals,milestones]=await Promise.all([
+  const [clients,projects,services,proposals,milestones,invoices,finance]=await Promise.all([
     api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
-    api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones')
+    api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones'),
+    api('/api/agency/invoices'),api('/api/agency/finance/summary')
   ]);
-  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones) return;
+  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones||!invoices||!finance) return;
   _agencyOps={clients,projects,services:services.items||[]};
   const activeClients=clients.filter(c=>!['archived','completed'].includes(c.status));
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
@@ -6709,9 +6710,13 @@ async function loadAgencyOperations() {
   fillSelect('proposal-project',projects,p=>p.name,'No project');
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('proposal-service',_agencyOps.services.filter(s=>s.active),s=>s.name+' — '+moneyMinor(s.price_minor,s.currency),'Custom line item');
+  fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('invoice-project',projects,p=>p.name+' — '+p.company_name,'No project');
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
+  renderAgencyInvoices(invoices.items||[]);
+  renderAgencyFinance(finance.currencies||[]);
 }
 function renderAgencyMilestones(items) {
  const el=document.getElementById('agency-milestones-list'); if(!el)return;
@@ -6767,6 +6772,31 @@ async function addAgencyProposal(){
 async function updateAgencyProposal(id,status){
  const r=await api('/api/agency/proposals/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
  if(!r||!r.success){showToast(failMsg(r,'Could not update proposal.'),'error');}loadAgencyOperations();
+}
+function renderAgencyInvoices(items){
+ const el=document.getElementById('agency-invoices-list');if(!el)return;
+ if(!items.length){el.innerHTML=emptyState(icon('file-text'),'No invoices yet','Create an internal invoice draft for an agency client.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Invoice</th><th>Client</th><th>Total</th><th>Due</th><th>Status</th></tr></thead><tbody>'+items.map(i=>'<tr><td><b>'+escHtml(i.invoice_number)+'</b><div class="muted">'+escHtml(i.title)+'</div></td><td>'+escHtml(i.client_name||'')+'</td><td>'+escHtml(moneyMinor(i.total_minor,i.currency))+'</td><td>'+escHtml(i.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyInvoice('+jsq(i.id)+',this.value)">'+['draft','approved','paid','void'].map(s=>'<option value="'+s+'"'+(i.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+}
+function renderAgencyFinance(rows){
+ const el=document.getElementById('agency-finance-summary');if(!el)return;
+ if(!rows.length){el.innerHTML='<p class="muted">No invoice totals yet. Amounts will be grouped by currency.</p>';return;}
+ el.innerHTML='<div class="stats">'+rows.map(r=>'<div class="stat"><span>'+escHtml(r.currency)+' outstanding</span><div class="stat-main"><b class="v">'+escHtml(moneyMinor(r.outstanding_minor,r.currency))+'</b></div><span>'+Number(r.outstanding_count||0)+' approved · '+escHtml(moneyMinor(r.paid_minor,r.currency))+' paid</span></div>').join('')+'</div>';
+}
+async function addAgencyInvoice(){
+ const client_id=document.getElementById('invoice-client').value,title=document.getElementById('invoice-title').value.trim();
+ const description=document.getElementById('invoice-description').value.trim();
+ const quantity=Number(document.getElementById('invoice-quantity').value),price=Number(document.getElementById('invoice-unit-price').value),tax=Number(document.getElementById('invoice-tax').value||0);
+ if(!client_id||!title||!description||!Number.isFinite(quantity)||quantity<=0||!Number.isFinite(price)||price<0||!Number.isFinite(tax)||tax<0){showToast('Complete client, title, line description, quantity and valid amounts.','error');return;}
+ const r=await api('/api/agency/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('invoice-project').value||null,title,currency:'USD',due_date:document.getElementById('invoice-due').value,tax_amount:tax.toFixed(2),items:[{description,quantity,unit_price_minor:Math.round(price*100)}]})});
+ if(!r||!r.id){showToast(failMsg(r,'Could not save invoice draft.'),'error');return;}
+ ['invoice-title','invoice-description','invoice-unit-price','invoice-tax','invoice-due'].forEach(id=>document.getElementById(id).value='');
+ showToast('Invoice draft saved locally. Nothing was sent and no payment was requested.','success');loadAgencyOperations();
+}
+async function updateAgencyInvoice(id,status){
+ const r=await api('/api/agency/invoices/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update invoice.'),'error');
+ loadAgencyOperations();
 }
 async function loadAgencyOnboarding(){
  const client=document.getElementById('onboarding-client').value,el=document.getElementById('agency-onboarding-list');
