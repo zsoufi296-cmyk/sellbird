@@ -1616,8 +1616,25 @@ class StateManager:
                 "SELECT stage FROM agency_sales_pipeline WHERE company_id=?", (company_id,)
             )).fetchone()
             old_stage = current[0] if current else "new_lead"
-            if (old_stage in {"won","lost"} or rank.get(target,-1) <= rank.get(old_stage,-1)
-                    or target not in transitions.get(old_stage,set())):
+            if old_stage in {"won","lost"} or rank.get(target,-1) <= rank.get(old_stage,-1):
+                await db.rollback()
+                return
+            preferred_paths = {
+                ("new_lead","proposal"): ["interested","proposal"],
+                ("contacted","proposal"): ["interested","proposal"],
+                ("new_lead","negotiation"): ["interested","proposal","negotiation"],
+                ("contacted","negotiation"): ["interested","proposal","negotiation"],
+                ("interested","negotiation"): ["proposal","negotiation"],
+                ("meeting","negotiation"): ["proposal","negotiation"],
+            }
+            path = [target] if target in transitions.get(old_stage,set()) else preferred_paths.get((old_stage,target),[])
+            previous = old_stage
+            for next_stage in path:
+                if next_stage not in transitions.get(previous,set()):
+                    path = []
+                    break
+                previous = next_stage
+            if not path or previous != target:
                 await db.rollback()
                 return
             stamp = _utcnow().isoformat(timespec="seconds")
@@ -1634,12 +1651,15 @@ class StateManager:
                     VALUES(?,?,?,'','','',?,?)""",
                     (_new_id(),company_id,target,stamp,stamp),
                 )
-            await db.execute(
-                """INSERT INTO agency_sales_stage_events
-                (id,company_id,from_stage,to_stage,reason,created_at)
-                VALUES(?,?,?,?,?,?)""",
-                (_new_id(),company_id,old_stage,target,reason,stamp),
-            )
+            previous = old_stage
+            for next_stage in path:
+                await db.execute(
+                    """INSERT INTO agency_sales_stage_events
+                    (id,company_id,from_stage,to_stage,reason,created_at)
+                    VALUES(?,?,?,?,?,?)""",
+                    (_new_id(),company_id,previous,next_stage,reason,stamp),
+                )
+                previous = next_stage
             await db.commit()
 
     # ── Consent, the do-not-contact list for numbers, and texts ──
