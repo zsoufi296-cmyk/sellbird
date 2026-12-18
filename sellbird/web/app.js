@@ -6797,10 +6797,12 @@ async function toggleAgencyService(id,active){
  const r=await api('/api/agency/services/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active})});
  if(!r||!r.success){showToast(failMsg(r,'Could not update service.'),'error');return;}loadAgencyOperations();
 }
+let _agencyProposals=[];
 function renderAgencyProposals(items){
+ _agencyProposals=Array.isArray(items)?items:[];
  const el=document.getElementById('agency-proposals-list');if(!el)return;
- if(!items.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
- el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status</th></tr></thead><tbody>'+items.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(s=>'<option value="'+s+'"'+(p.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+ if(!_agencyProposals.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status / export</th></tr></thead><tbody>'+_agencyProposals.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(v=>'<option value="'+v+'"'+(p.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="btn btn-secondary btn-sm" type="button" onclick="printAgencyDocument(\\'proposal\\','+jsq(p.id)+')">Print / PDF</button></td></tr>').join('')+'</tbody></table></div>';
 }
 function agencyLineRow(){
  return '<div class="form-row agency-line-row" style="align-items:end;margin:8px 0">'+
@@ -6886,15 +6888,33 @@ async function updateAgencyAppointment(id,status){
  if(!r||!r.success)showToast(failMsg(r,'Could not update appointment.'),'error');
  loadAgencyOperations();
 }
+let _agencyInvoices=[];
 function renderAgencyInvoices(items){
+ _agencyInvoices=Array.isArray(items)?items:[];
  const el=document.getElementById('agency-invoices-list');if(!el)return;
- if(!items.length){el.innerHTML=emptyState(icon('file-text'),'No invoices yet','Create an internal invoice draft for an agency client.');return;}
- el.innerHTML='<div class="table-card"><table><thead><tr><th>Invoice</th><th>Client</th><th>Total</th><th>Due</th><th>Status</th></tr></thead><tbody>'+items.map(i=>'<tr><td><b>'+escHtml(i.invoice_number)+'</b><div class="muted">'+escHtml(i.title)+'</div></td><td>'+escHtml(i.client_name||'')+'</td><td>'+escHtml(moneyMinor(i.total_minor,i.currency))+'</td><td>'+escHtml(i.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyInvoice('+jsq(i.id)+',this.value)">'+['draft','approved','paid','void'].map(s=>'<option value="'+s+'"'+(i.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+ if(!_agencyInvoices.length){el.innerHTML=emptyState(icon('file-text'),'No invoices yet','Create an internal invoice draft for an agency client.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Invoice</th><th>Client</th><th>Total</th><th>Due</th><th>Status / export</th></tr></thead><tbody>'+_agencyInvoices.map(i=>'<tr><td><b>'+escHtml(i.invoice_number)+'</b><div class="muted">'+escHtml(i.title)+'</div></td><td>'+escHtml(i.client_name||'')+'</td><td>'+escHtml(moneyMinor(i.total_minor,i.currency))+'</td><td>'+escHtml(i.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyInvoice('+jsq(i.id)+',this.value)">'+['draft','approved','paid','void'].map(v=>'<option value="'+v+'"'+(i.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="btn btn-secondary btn-sm" type="button" onclick="printAgencyDocument(\\'invoice\\','+jsq(i.id)+')">Print / PDF</button></td></tr>').join('')+'</tbody></table></div>';
 }
 function renderAgencyFinance(rows){
  const el=document.getElementById('agency-finance-summary');if(!el)return;
  if(!rows.length){el.innerHTML='<p class="muted">No invoice totals yet. Amounts will be grouped by currency.</p>';return;}
  el.innerHTML='<div class="stats">'+rows.map(r=>'<div class="stat"><span>'+escHtml(r.currency)+' outstanding</span><div class="stat-main"><b class="v">'+escHtml(moneyMinor(r.outstanding_minor,r.currency))+'</b></div><span>'+Number(r.outstanding_count||0)+' approved · '+escHtml(moneyMinor(r.paid_minor,r.currency))+' paid</span></div>').join('')+'</div>';
+}
+function printAgencyDocument(kind,id){
+ const record=(kind==='invoice'?_agencyInvoices:_agencyProposals).find(item=>item.id===id);
+ if(!record){showToast('Document record is no longer loaded. Refresh the workspace and try again.','error');return;}
+ let lines=[];
+ try{lines=JSON.parse(record.items_json||'[]');}catch(_){lines=[];}
+ if(!Array.isArray(lines)){showToast('Document line items are invalid.','error');return;}
+ const rows=lines.map(line=>'<tr><td>'+escHtml(line.description||'')+'</td><td>'+escHtml(String(line.quantity??1))+'</td><td>'+escHtml(moneyMinor(line.unit_price_minor,record.currency))+'</td><td>'+escHtml(moneyMinor(line.line_total_minor,record.currency))+'</td></tr>').join('');
+ const invoice=kind==='invoice',heading=invoice?'Invoice draft':'Proposal draft';
+ const dateLine=invoice?('Issue date: '+escHtml(record.issue_date||'—')+' · Due date: '+escHtml(record.due_date||'—')):('Valid until: '+escHtml(record.valid_until||'—'));
+ const tax=invoice?'<p>Tax: '+escHtml(moneyMinor(record.tax_minor,record.currency))+'</p>':'';
+ const notes=record.notes?'<p class="notes">'+escHtml(record.notes)+'</p>':'';
+ const html='<!doctype html><html><head><meta charset="utf-8"><title>'+escHtml(heading+' '+(record.invoice_number||record.title))+'</title><style>body{font:15px Arial,sans-serif;color:#17202a;max-width:850px;margin:40px auto;padding:0 24px}h1{margin-bottom:4px}.muted{color:#667085}.draft{display:inline-block;border:1px solid #9a6700;padding:5px 9px;border-radius:5px;color:#8a5a00;font-weight:bold}table{width:100%;border-collapse:collapse;margin:24px 0}th,td{border-bottom:1px solid #ddd;padding:10px;text-align:left}th{background:#f5f6f8}.total{text-align:right;font-size:22px;font-weight:bold;margin-top:18px}.notes{white-space:pre-wrap;border-top:1px solid #ddd;padding-top:16px}@media print{body{margin:0;max-width:none}.no-print{display:none}}</style></head><body><span class="draft">INTERNAL DRAFT · NOT SENT</span><h1>'+escHtml(heading)+'</h1><p class="muted">'+escHtml(record.invoice_number||record.title)+'</p><h2>'+escHtml(record.client_name||'Client')+'</h2><p>'+dateLine+'</p><table><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Line total</th></tr></thead><tbody>'+rows+'</tbody></table>'+tax+'<div class="total">Total: '+escHtml(moneyMinor(record.total_minor,record.currency))+'</div>'+notes+'<p class="muted">Prepared in Sellbird agency workspace. This document is a draft and has not been sent or paid.</p><button class="no-print" onclick="window.print()">Print / Save as PDF</button></body></html>';
+ const popup=window.open('','_blank');
+ if(!popup){showToast('Allow pop-ups for the local dashboard to print this draft.','error');return;}
+ popup.document.open();popup.document.write(html);popup.document.close();popup.focus();
 }
 async function addAgencyInvoice(){
  const client_id=document.getElementById('invoice-client').value,title=document.getElementById('invoice-title').value.trim();
