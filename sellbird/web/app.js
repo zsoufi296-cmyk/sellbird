@@ -7135,15 +7135,16 @@ async function selectAgencyAcquisitionCompany(companyId) {
   selectedAcquisitionCompanyId = companyId;
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
-  const [observations, audits, decisions, demos, pipeline] = await Promise.all([
+  const [observations, audits, decisions, demos, pipeline, contacts] = await Promise.all([
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/contacts'),
   ]);
-  if (!observations || !audits || !decisions || !demos || !pipeline) { panel.innerHTML = offlineState(); return; }
-  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [], demoItems = demos.items || [];
+  if (!observations || !audits || !decisions || !demos || !pipeline || !contacts) { panel.innerHTML = offlineState(); return; }
+  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [], demoItems = demos.items || [], contactItems = contacts.items || [];
   const pipelineItem = pipeline.item || {}, pipelineHistory = pipeline.history || [];
   panel.innerHTML =
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
@@ -7151,6 +7152,22 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
     '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
+    '<h3>People and contacts (' + contactItems.length + ')</h3>' +
+    (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Source</th></tr></thead><tbody>' +
+      contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
+        escHtml(person.title || '—') + '</td><td>' + escHtml(person.email || '—') + '</td><td>' +
+        escHtml(person.email_status || 'unverified') + '</td><td>' +
+        (person.source_url ? '<a href="' + escHtml(person.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : escHtml(person.source || '—')) +
+        '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No linked contacts yet.</p>') +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-first">First name</label><input class="form-input" id="agency-contact-first" maxlength="100" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-last">Last name</label><input class="form-input" id="agency-contact-last" maxlength="100" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-title">Job title</label><input class="form-input" id="agency-contact-title" maxlength="120" required></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-email">Email (stored as unverified)</label><input class="form-input" id="agency-contact-email" type="email" maxlength="254" required></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-source">Evidence URL</label><input class="form-input" id="agency-contact-source" type="url" placeholder="https://company.example/team" required></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-phone">Phone (optional)</label><input class="form-input" id="agency-contact-phone" maxlength="80"></div>' +
+      '<div class="form-group"><label class="form-label" for="agency-contact-linkedin">LinkedIn URL (optional)</label><input class="form-input" id="agency-contact-linkedin" type="url"></div></div>' +
+    '<button class="btn btn-secondary" type="button" onclick="addAgencyAcquisitionContact()">Add contact to Sellbird</button>' +
+    '<p class="muted">New contacts are linked to Sellbird with email status “guess”. This does not verify an address or send a message.</p>' +
     '<h3>Observations (' + obs.length + ')</h3>' +
     (obs.length ? '<div class="table-card"><table><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
       obs.map(item => '<tr><td>' + escHtml(item.fact_type) + '</td><td>' +
@@ -7205,6 +7222,31 @@ async function selectAgencyAcquisitionCompany(companyId) {
        '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
      '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div>';
 }
+
+async function addAgencyAcquisitionContact() {
+  if (!selectedAcquisitionCompanyId) return;
+  const value = id => (document.getElementById(id)?.value || '').trim();
+  const payload = {
+    first_name: value('agency-contact-first'),
+    last_name: value('agency-contact-last'),
+    title: value('agency-contact-title'),
+    email: value('agency-contact-email'),
+    source_url: value('agency-contact-source'),
+    phone: value('agency-contact-phone'),
+    linkedin_url: value('agency-contact-linkedin'),
+    source: 'manual_research',
+  };
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/contacts', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not add contact.', 'error');
+    return;
+  }
+  showToast(result.created ? 'Contact linked. Email remains unverified.' : 'Existing contact reused.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
 
 async function addAgencyAcquisitionObservation() {
   if (!selectedAcquisitionCompanyId) return;
