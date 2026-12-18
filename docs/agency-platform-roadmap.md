@@ -64,8 +64,8 @@ the roadmap:
 - **Website editor foundation:** GrapesJS 0.23.9 is pinned in
   `sellbird/web/package.json`; a local asset-vendoring script, editor shell,
   project JSON load/save, general-business/real-estate/consulting/dental starter
-templates, desktop/tablet/mobile device widths and standalone HTML export are
-implemented in the dashboard code. Run the setup in
+templates, multi-page editing, desktop/tablet/mobile device widths and static
+multi-page ZIP export are implemented in the dashboard code. Run the setup in
   `sellbird/web/README.md` to install the browser bundles locally.
 
 The website studio now has code for visual editing and HTML export, but the
