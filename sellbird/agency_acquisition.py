@@ -1221,11 +1221,12 @@ def _fetch_robots(raw_url: str, deadline=None):
         connection.close()
 
 
-def _fetch_public_html(raw_url: str):
+def _fetch_public_html(raw_url: str, deadline=None):
     current = raw_url
     original_host = None
     https_required = False
-    deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
+    request_deadline = time.monotonic() + SCAN_TIMEOUT_SECONDS
+    deadline = min(deadline, request_deadline) if deadline is not None else request_deadline
     for redirect_count in range(SCAN_MAX_REDIRECTS + 1):
         parsed = urlsplit(current)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -1359,12 +1360,12 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
     return links
 
 
-async def _scan_call_with_deadline(function, *args, deadline):
-    remaining = deadline - time.monotonic()
+async def _scan_call_with_deadline(function, *args, overall_deadline, **kwargs):
+    remaining = overall_deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("website scan exceeded its overall time budget")
     try:
-        return await asyncio.wait_for(asyncio.to_thread(function,*args),timeout=remaining)
+        return await asyncio.wait_for(asyncio.to_thread(function,*args,**kwargs),timeout=remaining)
     except asyncio.TimeoutError as exc:
         if time.monotonic() >= overall_deadline:
             raise TimeoutError("website scan exceeded its overall time budget") from exc
@@ -1384,14 +1385,14 @@ async def _scan_public_site(raw_url: str):
         page_url = queue.pop(0)
         try:
             robots_allowed, robots_url = await _scan_call_with_deadline(
-                _fetch_robots,page_url,deadline=deadline
+                _fetch_robots,page_url,overall_deadline=deadline,deadline=deadline
             )
             if not robots_allowed:
                 raise ValueError("robots.txt disallows this page; scan blocked")
             evidence.append({"url":robots_url,"description":"robots.txt checked before scanning this page.","captured_at":_now()})
             page_started = time.monotonic()
             final_url, html, status_code, byte_count = await _scan_call_with_deadline(
-                _fetch_public_html,page_url,deadline=deadline
+                _fetch_public_html,page_url,overall_deadline=deadline,deadline=deadline
             )
             elapsed_ms = int((time.monotonic()-page_started)*1000)
             final_key = _scan_page_key(final_url)
