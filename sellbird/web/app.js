@@ -7079,6 +7079,9 @@ function parseAgencyCsv(text) {
     industry: ['industry', 'sector', 'category'],
     location: ['location', 'city', 'country', 'address'],
     description: ['description', 'about'],
+    company_size: ['company_size', 'size', 'employees', 'employee_count'],
+    source: ['source', 'provider', 'source_name'],
+    external_id: ['external_id', 'provider_id', 'place_id', 'business_id'],
     source_url: ['source_url', 'evidence_url', 'profile_url'],
     phone: ['phone', 'telephone', 'phone_number']
   };
