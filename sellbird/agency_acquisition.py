@@ -1166,17 +1166,23 @@ async def create_lead_personalization(company_id: str):
             "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
         )).fetchone()
         facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
-        signal_types = {item["fact_type"].lower() for item in facts}
+        # Keep every fact in the evidence ledger, but only let reasonably
+        # confident observations drive a commercial recommendation.
+        actionable_types = {
+            str(item["fact_type"]).lower()
+            for item in facts
+            if item.get("confidence") is not None and float(item["confidence"]) >= 0.7
+        }
         recommendations = []
-        if {"booking_missing","no_booking"} & signal_types:
+        if {"booking_missing","no_booking"} & actionable_types:
             recommendations.append("CRM and appointment-booking workflow")
-        elif "booking_link_not_detected" in signal_types:
+        elif "booking_link_not_detected" in actionable_types:
             recommendations.append("Assess whether appointment booking would improve the customer journey")
-        if {"poor_mobile","slow_site","website_audit_score"} & signal_types:
+        if {"poor_mobile","slow_site","website_audit_score"} & actionable_types:
             recommendations.append("Responsive website redesign and conversion optimization")
-        if {"weak_conversion","no_contact_form"} & signal_types:
+        if {"weak_conversion","no_contact_form"} & actionable_types:
             recommendations.append("Lead-capture forms and CRM follow-up")
-        elif "contact_path_not_detected" in signal_types:
+        elif "contact_path_not_detected" in actionable_types:
             recommendations.append("Review contact and lead-capture paths on the full website")
         if not recommendations:
             recommendations.append("Discovery call and website/conversion assessment")
@@ -1194,8 +1200,8 @@ async def create_lead_personalization(company_id: str):
         company_name = company["name"]
         report = (
             f"Prospect research brief: {company_name}\\n"
-            f"Industry: {company['industry'] or 'Not verified'}\\n"
-            f"Location: {company['location'] or 'Not verified'}\\n"
+            f"Recorded industry (not independently verified): {company['industry'] or 'Not recorded'}\\n"
+            f"Recorded location (not independently verified): {company['location'] or 'Not recorded'}\\n"
             f"Website: {company['website'] or 'Not recorded'}\\n"
             f"Potential service fit: {service}\\n"
             f"Latest audit: {audit['summary'] if audit else 'No website audit recorded.'}\\n"
