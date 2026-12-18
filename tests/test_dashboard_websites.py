@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.dashboard as dash
+import sellbird.agency_site_generator as site_generator
 from sellbird.models.company import Company
 from sellbird.models.client import Client
 from sellbird.models.project import Project
@@ -123,3 +124,60 @@ def test_website_version_rejects_non_json_and_oversized_data():
         WebsiteVersion(website_id="site-1", project_data={"bad": object()})
     with pytest.raises(ValidationError):
         WebsiteVersion(website_id="site-1", project_data={"html": "x" * 2_000_001})
+
+
+def test_local_model_website_generation_creates_editable_mult_page_draft(client, website_env, monkeypatch):
+    monkeypatch.setattr(site_generator, "generate_site_copy", lambda brief, model: {
+        "headline": "A better home search",
+        "subheadline": "Local property guidance.",
+        "about": "We help buyers and sellers.",
+        "services": ["Buying", "Selling", "Valuation"],
+        "cta": "Talk to us",
+        "contact_heading": "Start a conversation",
+    })
+    response = client.post("/api/agency/websites/generate", json={
+        "project_id": website_env["project_id"],
+        "name": "Acme property website",
+        "slug": "acme-property",
+        "model": "qwen2.5:3b",
+        "brief": {
+            "business_name": "Acme Property",
+            "industry": "Real estate",
+            "audience": "Home buyers and sellers",
+            "description": "A local property agency helping people buy and sell homes.",
+            "services": ["Buying", "Selling", "Valuation"],
+            "location": "Algiers",
+        },
+    })
+    assert response.status_code == 201
+    result = response.json()
+    assert result["success"] is True
+    assert result["website"]["current_version"] == 1
+    assert result["model"] == "qwen2.5:3b"
+    versions = client.get(
+        f"/api/agency/websites/{result['website']['id']}/versions/1"
+    ).json()
+    assert [page["name"] for page in versions["project_data"]["pages"]] == [
+        "Home", "Services", "About", "Contact"
+    ]
+    assert "A better home search" in str(versions["project_data"])
+
+
+def test_local_model_website_generation_reports_missing_local_model(client, website_env, monkeypatch):
+    from sellbird.agency_site_generator import LocalModelUnavailable
+
+    def unavailable(brief, model):
+        raise LocalModelUnavailable("Ollama is not running.")
+
+    monkeypatch.setattr(site_generator, "generate_site_copy", unavailable)
+    response = client.post("/api/agency/websites/generate", json={
+        "project_id": website_env["project_id"],
+        "name": "Acme site",
+        "brief": {
+            "business_name": "Acme",
+            "description": "A company description.",
+            "services": ["Consulting"],
+        },
+    })
+    assert response.status_code == 503
+    assert "Ollama is not running" in response.json()["error"]
