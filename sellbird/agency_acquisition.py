@@ -17,6 +17,7 @@ import aiosqlite
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from sellbird.agents.research import ResearchAgent
 from sellbird.paths import PROJECT_ROOT
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
@@ -120,6 +121,13 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_personalization_company
       ON agency_personalization_drafts(company_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_research_briefs (
+      id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL, brief_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      UNIQUE(company_id, version)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_research_company
+      ON agency_research_briefs(company_id, version DESC);
     CREATE TABLE IF NOT EXISTS agency_cost_events (
       id TEXT PRIMARY KEY, run_id TEXT REFERENCES agency_discovery_runs(id) ON DELETE SET NULL,
       provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
@@ -543,6 +551,87 @@ async def import_global_leads(request: Request):
     except (ValueError, TypeError) as exc:
         await db.rollback()
         return JSONResponse({"error": str(exc)}, 400)
+    finally:
+        await db.close()
+
+
+@router.post("/leads/{company_id}/research")
+async def build_company_research_brief(company_id: str):
+    """Synthesize existing sourced observations and audits; no web or AI calls."""
+    db = await _db()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        company = await (await db.execute(
+            """SELECT id,name,domain,website,industry,company_size,location
+               FROM companies WHERE id=?""",
+            (company_id,)
+        )).fetchone()
+        if not company:
+            await db.rollback()
+            return JSONResponse({"error":"company not found"},404)
+        agency_rows = await (await db.execute(
+            """SELECT fact_type,value_text,value_num,confidence,source_name,
+                      evidence_url AS source_url,observed_at
+               FROM agency_company_observations WHERE company_id=?""",
+            (company_id,)
+        )).fetchall()
+        core_rows = await (await db.execute(
+            """SELECT signal_code AS fact_type,value_text,value_num,confidence,
+                      collector AS source_name,evidence_url AS source_url,observed_at
+               FROM observations WHERE company_id=? AND prospect_id=''""",
+            (company_id,)
+        )).fetchall()
+        audit = await (await db.execute(
+            """SELECT website,findings_json,created_at FROM agency_website_audits
+               WHERE company_id=? ORDER BY created_at DESC LIMIT 1""",
+            (company_id,)
+        )).fetchone()
+        contact_row = await (await db.execute(
+            "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
+        )).fetchone()
+        version_row = await (await db.execute(
+            "SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs WHERE company_id=?",
+            (company_id,)
+        )).fetchone()
+        version = int(version_row[0])
+        brief = ResearchAgent.build_brief(
+            dict(company),
+            [dict(row) for row in agency_rows] + [dict(row) for row in core_rows],
+            dict(audit) if audit else None,
+            contact_count=int(contact_row[0]),
+        )
+        brief_id = _id()
+        stamp = _now()
+        await db.execute(
+            """INSERT INTO agency_research_briefs
+            (id,company_id,version,brief_json,created_at) VALUES(?,?,?,?,?)""",
+            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp)
+        )
+        await db.commit()
+        return {"brief_id":brief_id,"version":version,**brief}
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/research")
+async def get_company_research_brief(company_id: str):
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
+               WHERE company_id=? ORDER BY version DESC LIMIT 1""",
+            (company_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"research brief not found"},404)
+        try:
+            brief = json.loads(row["brief_json"])
+        except (TypeError,ValueError):
+            return JSONResponse({"error":"saved research brief is unreadable"},500)
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
     finally:
         await db.close()
 
