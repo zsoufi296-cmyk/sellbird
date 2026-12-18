@@ -7324,7 +7324,7 @@ async function evaluateAgencyAcquisitionLead() {
 async function scanAgencyAcquisitionWebsite() {
   if (!selectedAcquisitionCompanyId) return;
   const panel = document.getElementById('agency-acq-company-detail');
-  panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning one public HTML page…</p>');
+  panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning up to five same-origin public HTML pages…</p>');
   const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
@@ -7339,9 +7339,15 @@ async function scanAgencyAcquisitionWebsite() {
   const card = document.createElement('div');
   card.className = 'card';
   card.innerHTML = '<b>Latest website scan · ' + Number(result.score) + '/100</b><p>' +
-    escHtml(result.summary || '') + '</p><p class="muted">HTTP ' +
+    escHtml(result.summary || '') + '</p><p class="muted">Primary page HTTP ' +
     Number(result.http_status) + ' · ' + Number(result.metrics?.response_ms || 0) +
-    ' ms · ' + Number(result.metrics?.html_bytes || 0) + ' bytes</p>';
+    ' ms · ' + Number(result.metrics?.site_total_html_bytes || result.metrics?.html_bytes || 0) +
+    ' total HTML bytes</p>' +
+    (result.pages || []).map(page => '<p><b>' + escHtml(page.url) + '</b> · score ' +
+      Number(page.score) + '/100 · HTTP ' + Number(page.http_status) + ' · ' +
+      Number(page.metrics?.response_ms || 0) + ' ms</p>').join('') +
+    (result.skipped_pages || []).map(page => '<p class="muted">Not scanned: ' +
+      escHtml(page.url) + ' · ' + escHtml(page.reason) + '</p>').join('');
   target.prepend(card);
 }
 
