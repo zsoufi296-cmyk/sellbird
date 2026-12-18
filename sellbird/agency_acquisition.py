@@ -46,6 +46,12 @@ def _domain(value):
     if parsed.username or parsed.password:
         raise ValueError("website URL cannot contain credentials")
     host = parsed.hostname.lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("website must use a public domain, not an IP literal")
     if host.startswith("www."):
         host = host[4:]
     if host == "localhost" or "." not in host:
@@ -319,7 +325,15 @@ async def inspect_company_email_readiness(company_id: str):
     ]
     results = await asyncio.gather(*lookups)
     mx_records, root_txt, dmarc_txt = results[:3]
-    dkim_found = [selector for selector,result in zip(selectors,results[3:]) if result]
+    def valid_dkim_record(record):
+        tags = {}
+        for part in str(record).split(";"):
+            if "=" in part:
+                key,value = part.split("=",1)
+                tags[key.strip().lower()] = value.strip()
+        return bool(tags.get("p")) and tags.get("v","DKIM1").upper() == "DKIM1"
+    dkim_found = [selector for selector,result in zip(selectors,results[3:])
+                  if result and any(valid_dkim_record(record) for record in result)]
     spf_records = [item for item in (root_txt or []) if item.lower().startswith("v=spf1")]
     dmarc_records = [item for item in (dmarc_txt or []) if item.lower().startswith("v=dmarc1")]
     spf = "unavailable" if root_txt is None else "missing" if not spf_records else "multiple" if len(spf_records)>1 else "present"
@@ -339,7 +353,7 @@ async def inspect_company_email_readiness(company_id: str):
         "dkim":{"status":"unavailable" if all(item is None for item in results[3:]) else "selector_found" if dkim_found else "not_detected_among_common_selectors","selectors":dkim_found},
     }
     dns_unavailable = mx_records is None or root_txt is None or dmarc_txt is None or all(item is None for item in results[3:])
-    ready = mx_status=="present" and spf=="present" and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
+    ready = mx_status=="present" and spf=="present" and spf_policy in {"hardfail","softfail"} and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
     return {
         "company_id":company_id,"domain":domain,
         "status":"dns_ready" if ready else "needs_review" if not dns_unavailable else "partial",
