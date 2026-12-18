@@ -487,6 +487,7 @@ def test_scanner_blocks_same_host_https_downgrade_redirect(monkeypatch):
     monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
     monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
     monkeypatch.setattr(acquisition, "_PinnedHTTPConnection", FakeConnection)
+    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url, deadline=None: (True, "https://public.example/robots.txt"))
     with pytest.raises(ValueError, match="HTTPS downgrade"):
         acquisition._fetch_public_html("https://public.example/")
 
@@ -519,8 +520,36 @@ def test_scanner_keeps_https_required_after_an_upgrade_redirect(monkeypatch):
     monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
     monkeypatch.setattr(acquisition, "_PinnedHTTPConnection", FakeConnection)
     monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
+    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url, deadline=None: (True, "https://public.example/robots.txt"))
     with pytest.raises(ValueError, match="HTTPS downgrade"):
         acquisition._fetch_public_html("http://public.example/")
+
+
+def test_scanner_checks_robots_before_following_a_redirect(monkeypatch):
+    class RedirectResponse:
+        status = 302
+        def getheader(self, name, default=""):
+            return "https://public.example/private" if name.lower() == "location" else default
+    class FakeConnection:
+        requests = 0
+        def __init__(self, *args, **kwargs):
+            pass
+        def request(self, *args, **kwargs):
+            FakeConnection.requests += 1
+        def getresponse(self):
+            return RedirectResponse()
+        def close(self):
+            pass
+    robots_calls = []
+    monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
+    monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
+    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url, deadline=None: (
+        robots_calls.append(url) or (False, "https://public.example/robots.txt")
+    ))
+    with pytest.raises(ValueError, match="robots.txt disallows the redirect destination"):
+        acquisition._fetch_public_html("https://public.example/")
+    assert robots_calls == ["https://public.example/private"]
+    assert FakeConnection.requests == 1
 
 
 def test_html_audit_reports_mobile_seo_and_conversion_findings():
