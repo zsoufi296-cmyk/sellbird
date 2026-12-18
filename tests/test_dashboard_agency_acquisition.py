@@ -318,6 +318,45 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
     assert any(item["fact_type"] == "booking_link_not_detected" for item in observations)
 
 
+def test_multi_page_scanner_caps_same_origin_crawl_at_five_pages(monkeypatch):
+    calls = []
+    def fake_robots(url):
+        return True, "https://existing.example/robots.txt"
+    def fake_fetch(url):
+        calls.append(url)
+        if url == "https://existing.example/":
+            links = "".join(f'<a href="/page-{index}">Page</a>' for index in range(1,9))
+        else:
+            links = ""
+        html = f"<html lang='en'><head><title>Test</title></head><body><h1>Page</h1>{links}</body></html>"
+        return url, html, 200, len(html.encode("utf-8"))
+    monkeypatch.setattr(acquisition, "_fetch_robots", fake_robots)
+    monkeypatch.setattr(acquisition, "_fetch_public_html", fake_fetch)
+    result = asyncio.run(acquisition._scan_public_site("https://existing.example/"))
+    assert len(result["pages"]) == 5
+    assert len(calls) == 5
+    assert result["metrics"]["site_page_count"] == 5
+
+
+def test_multi_page_scanner_records_linked_page_robots_blocks(monkeypatch):
+    def fake_robots(url):
+        if url.endswith("/private"):
+            raise ValueError("robots.txt disallows this page; scan blocked")
+        return True, "https://existing.example/robots.txt"
+    def fake_fetch(url):
+        links = '<a href="/contact">Contact</a><a href="/private">Private</a>' if url.endswith("/") else ""
+        html = f"<html><head><title>Test</title></head><body><h1>Page</h1>{links}</body></html>"
+        return url, html, 200, len(html.encode("utf-8"))
+    monkeypatch.setattr(acquisition, "_fetch_robots", fake_robots)
+    monkeypatch.setattr(acquisition, "_fetch_public_html", fake_fetch)
+    result = asyncio.run(acquisition._scan_public_site("https://existing.example/"))
+    assert len(result["pages"]) == 2
+    assert result["skipped_pages"] == [{
+        "url":"https://existing.example/private",
+        "reason":"robots.txt disallows this page; scan blocked",
+    }]
+
+
 def test_scanner_enforces_overall_deadline_for_threaded_requests():
     async def run():
         with pytest.raises(TimeoutError, match="overall time budget"):
