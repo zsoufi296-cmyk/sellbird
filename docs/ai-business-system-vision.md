@@ -104,7 +104,7 @@ Only after the operator-led acquisition system demonstrates repeatable results: 
 - Global Leads API now supports paginated listing and manual/imported company batches with domain/name-location deduplication.
 - Acquisition runs record seen/added/updated counts.
 - Agency-specific observations store fact type, value, source, evidence URL, timestamp and confidence.
-- Website audit evidence can be recorded and reviewed. **An automated website scanner is not yet implemented**; the API explicitly says it does not fetch websites.
+- A safe single-page public website scanner now fetches HTML only, pins connections to validated public IPs, blocks private/reserved targets and cross-host redirects, limits ports/redirects/response size/time, and never executes scripts, downloads assets or submits forms. It records findings, metrics, evidence and derived observations. This is a first-pass audit, not a full Lighthouse/PageSpeed or authenticated multi-page audit.
 - Deterministic v1 lead evaluation stores score, accept/review/reject recommendation, reasons and rules version. It is not an autonomous AI decision.
 - Discovery cost events are recorded in integer micro-units and summarized by currency.
 - Existing local website builder and local Ollama copy generation are reusable foundations, but per-prospect demo generation and public preview hosting still need dedicated workflows.
