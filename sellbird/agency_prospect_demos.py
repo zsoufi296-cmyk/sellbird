@@ -297,6 +297,68 @@ async def preview_prospect_demo(demo_id: str, version: int = 0, page: int = 0):
         await db.close()
 
 
+@router.get("/demos/{demo_id}/qa")
+async def qa_prospect_demo(demo_id: str, version: int = 0):
+    """Run local structural QA on a saved demo version; never publishes it."""
+    db = await _db()
+    try:
+        demo = await (await db.execute(
+            "SELECT id,name,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
+        )).fetchone()
+        if not demo:
+            return JSONResponse({"error":"demo not found"},404)
+        selected_version = int(version or demo["current_version"])
+        row = await (await db.execute(
+            "SELECT project_data_json FROM agency_prospect_demo_versions WHERE demo_id=? AND version=?",
+            (demo_id,selected_version)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"demo version not found"},404)
+        project_data = json.loads(row["project_data_json"])
+    finally:
+        await db.close()
+
+    pages = project_data.get("pages") if isinstance(project_data,dict) else None
+    if not isinstance(pages,list) or not 1 <= len(pages) <= 20:
+        return {"demo_id":demo_id,"version":selected_version,"status":"blocked",
+                "findings":[{"severity":"error","code":"INVALID_PAGE_SET","detail":"Expected 1-20 page objects."}],
+                "note":"Local QA only. No deployment or publication was attempted."}
+    findings, page_results = [], []
+    contact_page = False
+    for index,page in enumerate(pages):
+        if not isinstance(page,dict):
+            findings.append({"severity":"error","code":"INVALID_PAGE","page":index,"detail":"Page entry is not an object."})
+            continue
+        page_name = _clean(page.get("name"),100) or f"Page {index+1}"
+        contact_page = contact_page or "contact" in page_name.lower()
+        try:
+            rendered = _render_preview(demo["name"],{"pages":[page]})
+        except (ValueError,TypeError,AttributeError) as exc:
+            findings.append({"severity":"error","code":"RENDER_FAILED","page":page_name,"detail":str(exc)[:240]})
+            continue
+        has_h1 = "<h1" in rendered.lower()
+        if not has_h1:
+            findings.append({"severity":"warning","code":"MISSING_PRIMARY_HEADING","page":page_name,
+                             "detail":"No H1 heading was found in the safe rendered page."})
+        if "<script" in rendered.lower() or "javascript:" in rendered.lower():
+            findings.append({"severity":"error","code":"UNSAFE_MARKUP","page":page_name,
+                             "detail":"Unsafe script or link content survived the preview renderer."})
+        page_results.append({"name":page_name,"has_h1":has_h1,"rendered_bytes":len(rendered.encode("utf-8"))})
+    if not contact_page:
+        findings.append({"severity":"warning","code":"CONTACT_PAGE_MISSING",
+                         "detail":"No page is named Contact; verify a clear contact path before delivery."})
+    findings.append({"severity":"info","code":"INTERACTIVE_FORMS_DISABLED",
+                     "detail":"The prospect demo sandbox intentionally disables form submission and external scripts."})
+    errors = sum(1 for item in findings if item["severity"]=="error")
+    warnings = sum(1 for item in findings if item["severity"]=="warning")
+    status = "blocked" if errors else "passed_with_warnings" if warnings else "passed"
+    return {
+        "demo_id":demo_id,"version":selected_version,"status":status,
+        "page_count":len(pages),"pages":page_results,"findings":findings,
+        "note":"Structural QA of a private local preview only. This is not a live-site, accessibility, performance or deployment certification.",
+    }
+
+
 @router.post("/demos/{demo_id}/versions")
 async def save_prospect_demo_version(demo_id: str, request: Request):
     payload = await request.json()
