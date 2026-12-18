@@ -204,6 +204,38 @@ def test_scanner_blocks_same_host_https_downgrade_redirect(monkeypatch):
         acquisition._fetch_public_html("https://public.example/")
 
 
+def test_scanner_keeps_https_required_after_an_upgrade_redirect(monkeypatch):
+    class RedirectResponse:
+        status = 302
+        def __init__(self, location):
+            self.location = location
+        def getheader(self, name, default=""):
+            return self.location if name.lower() == "location" else default
+        def read(self, limit=-1):
+            return b""
+
+    responses = iter([
+        RedirectResponse("https://public.example/secure"),
+        RedirectResponse("http://public.example/downgrade"),
+    ])
+
+    class FakeConnection:
+        def __init__(self, *args, **kwargs):
+            pass
+        def request(self, *args, **kwargs):
+            pass
+        def getresponse(self):
+            return next(responses)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
+    monkeypatch.setattr(acquisition, "_PinnedHTTPConnection", FakeConnection)
+    monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
+    with pytest.raises(ValueError, match="HTTPS downgrade"):
+        acquisition._fetch_public_html("http://public.example/")
+
+
 def test_html_audit_reports_mobile_seo_and_conversion_findings():
     report = acquisition._analyse_html(
         "https://public.example/", "<html><body><img src='/x.png'></body></html>", 3000, 1200
