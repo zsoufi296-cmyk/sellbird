@@ -88,6 +88,9 @@ def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acq
     saved = asyncio.run(read_contact())
     assert saved.email_status == "guess"
     assert saved.email_verified is False
+    people = client.get("/api/prospects")
+    assert people.status_code == 200
+    assert any(person["id"] == data["contact_id"] for person in people.json())
 
 
 def test_global_lead_contact_rejects_invalid_email_or_missing_evidence(client, acquisition_env):
