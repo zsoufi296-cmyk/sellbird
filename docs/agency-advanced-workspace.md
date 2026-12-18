@@ -8,13 +8,13 @@ project, task and website workspace.
 - Internal tracking only; no client notifications.
 
 ## Service catalogue
-- Reusable services with category, description, currency, minor-unit price and one-time/monthly/yearly billing.
+- Reusable services with category, description, ISO-style three-letter currency, integer minor-unit price and one-time/monthly/yearly billing. Fractional or out-of-range minor-unit prices are rejected.
 - Services can be deactivated without deleting their history.
 
 ## Proposals
 - Draft quotations linked to an agency client and optionally a project.
 - Line items support quantity, integer minor-unit prices and server-calculated totals using decimal arithmetic.
-- A linked project must belong to the same client; invalid quantities, fractional minor-unit prices and excessive totals are rejected.
+- A linked project must belong to the same client; referenced services must exist and use the proposal currency. Invalid quantities, fractional minor-unit prices, non-ASCII currency codes and excessive totals are rejected.
 - Draft / approved / rejected / expired are internal workflow states. Approval does not send the proposal.
 
 ## Client onboarding
