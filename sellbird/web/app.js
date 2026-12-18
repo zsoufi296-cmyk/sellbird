@@ -2560,13 +2560,14 @@ async function addAgencyWebsite() {
   const projectId = document.getElementById('website-project').value;
   const name = document.getElementById('website-name').value.trim();
   const slug = document.getElementById('website-slug').value.trim();
+  const template = document.getElementById('website-template')?.value || 'general';
   if (!projectId || !name) { showToast('Choose a project and enter a website name.', 'error'); return; }
   const button = document.getElementById('website-add');
   button.disabled = true;
   const result = await api('/api/agency/websites', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({project_id: projectId, name, slug, project_data: {pages: []}}),
+    body: JSON.stringify({project_id: projectId, name, slug, project_data: starterWebsiteProject(template)}),
   });
   button.disabled = false;
   if (!result || !result.success) {
