@@ -77,6 +77,25 @@ async def _db():
     return db
 
 
+def _transition_path(start: str, target: str) -> list[str]:
+    """Find the shortest valid forward path through the governed CRM stages."""
+    if start == target:
+        return []
+    queue = [(start, [])]
+    visited = {start}
+    while queue:
+        stage, path = queue.pop(0)
+        for next_stage in STAGES:
+            if next_stage not in TRANSITIONS.get(stage, set()) or next_stage in visited:
+                continue
+            next_path = path + [next_stage]
+            if next_stage == target:
+                return next_path
+            visited.add(next_stage)
+            queue.append((next_stage, next_path))
+    return []
+
+
 def _parse_action_at(value):
     raw = _clean(value, 64)
     if not raw:
@@ -148,7 +167,7 @@ async def get_company_pipeline(company_id: str):
 
 @router.post("/leads/{company_id}/pipeline/sync-from-contacts")
 async def sync_pipeline_from_contacts(company_id: str):
-    """Advance company CRM from existing Sellbird contact states; never sends."""
+    """Reconcile CRM from historical contact statuses and classified conversations."""
     db = await _db()
     try:
         await db.execute("BEGIN IMMEDIATE")
@@ -163,34 +182,76 @@ async def sync_pipeline_from_contacts(company_id: str):
             (company_id,)
         )).fetchall()
         counts = {str(row["status"] or "new"):int(row["count"]) for row in rows}
-        target = ""
+        conversations = await (await db.execute(
+            """SELECT c.intent,c.stage,COUNT(*) AS count
+               FROM conversations c JOIN prospects p ON p.id=c.prospect_id
+               WHERE p.company_id=? GROUP BY c.intent,c.stage""",
+            (company_id,)
+        )).fetchall()
+        intent_counts, conversation_stage_counts = {}, {}
+        for row in conversations:
+            intent = str(row["intent"] or "")
+            stage = str(row["stage"] or "")
+            count = int(row["count"])
+            if intent:
+                intent_counts[intent] = intent_counts.get(intent,0) + count
+            if stage:
+                conversation_stage_counts[stage] = conversation_stage_counts.get(stage,0) + count
+
+        candidates = []
         if counts.get("meeting",0) or counts.get("meeting_booked",0):
-            target = "meeting"
-        elif any(counts.get(status,0) for status in ("interested","replied","accepted_offer")):
-            target = "interested"
-        elif counts.get("contacted",0):
-            target = "contacted"
+            candidates.append("meeting")
+        if intent_counts.get("accepted_offer",0) or counts.get("accepted_offer",0):
+            candidates.append("proposal")
+        if any(conversation_stage_counts.get(stage,0) for stage in ("negotiating","closing")):
+            candidates.append("negotiation")
+        if (any(counts.get(status,0) for status in ("interested","replied","accepted_offer"))
+                or any(intent_counts.get(intent,0) for intent in ("interested","objection","question"))):
+            candidates.append("interested")
+        if counts.get("contacted",0):
+            candidates.append("contacted")
+        total_contacts = sum(counts.values())
+        terminal_contacts = counts.get("lost",0) + counts.get("opted_out",0)
+        if total_contacts and terminal_contacts == total_contacts:
+            candidates.append("lost")
+
         current = await (await db.execute(
             "SELECT * FROM agency_sales_pipeline WHERE company_id=?", (company_id,)
         )).fetchone()
-        if not target:
-            await db.commit()
-            return {"synced":False,"stage":current["stage"] if current else "",
-                    "contact_counts":counts,"note":"No contact activity can advance the company stage."}
         old_stage = current["stage"] if current else "new_lead"
+        if old_stage in {"won","lost"}:
+            await db.commit()
+            return {"synced":False,"stage":old_stage,"contact_counts":counts,
+                    "intent_counts":intent_counts,"conversation_stage_counts":conversation_stage_counts,
+                    "note":"Existing terminal company stage was preserved; automatic sync never reopens Won or Lost."}
         rank = {stage:index for index,stage in enumerate(STAGES)}
-        if old_stage in {"won","lost"} or rank.get(target,-1) <= rank.get(old_stage,-1):
+        target = max(candidates,key=lambda stage:rank[stage]) if candidates else ""
+        if not target or rank.get(target,-1) <= rank.get(old_stage,-1):
             await db.commit()
             return {"synced":False,"stage":old_stage,"contact_counts":counts,
-                    "note":"Existing company stage was preserved; contact sync never moves a stage backwards or reopens a terminal stage."}
-        if target not in TRANSITIONS.get(old_stage,set()):
+                    "intent_counts":intent_counts,"conversation_stage_counts":conversation_stage_counts,
+                    "note":"No newer recorded contact or conversation activity can advance the company stage."}
+        path = _transition_path(old_stage,target)
+        if not path:
             await db.commit()
             return {"synced":False,"stage":old_stage,"contact_counts":counts,
+                    "intent_counts":intent_counts,"conversation_stage_counts":conversation_stage_counts,
                     "note":f"Stage transition {old_stage} to {target} requires manual review."}
-        stamp = _now()
-        reason = "Synced from Sellbird contact states: " + ", ".join(
-            f"{key}={counts[key]}" for key in sorted(counts)
+        reason = "Reconciled from Sellbird contacts/conversations: " + ", ".join(
+            [f"status:{key}={counts[key]}" for key in sorted(counts)] +
+            [f"intent:{key}={intent_counts[key]}" for key in sorted(intent_counts)] +
+            [f"conversation_stage:{key}={conversation_stage_counts[key]}" for key in sorted(conversation_stage_counts)]
         )
+        stamp = _now()
+        previous = old_stage
+        for next_stage in path:
+            await db.execute(
+                """INSERT INTO agency_sales_stage_events
+                (id,company_id,from_stage,to_stage,reason,created_at)
+                VALUES(?,?,?,?,?,?)""",
+                (_id(),company_id,previous,next_stage,reason,stamp)
+            )
+            previous = next_stage
         if current:
             await db.execute(
                 "UPDATE agency_sales_pipeline SET stage=?,updated_at=? WHERE company_id=?",
@@ -203,15 +264,11 @@ async def sync_pipeline_from_contacts(company_id: str):
                 VALUES(?,?,?,'','','',?,?)""",
                 (_id(),company_id,target,stamp,stamp)
             )
-        await db.execute(
-            """INSERT INTO agency_sales_stage_events
-            (id,company_id,from_stage,to_stage,reason,created_at)
-            VALUES(?,?,?,?,?,?)""",
-            (_id(),company_id,old_stage,target,reason,stamp)
-        )
         await db.commit()
-        return {"synced":True,"from_stage":old_stage,"stage":target,
-                "contact_counts":counts,"note":"Company CRM advanced from recorded Sellbird contact activity. No message was sent."}
+        return {"synced":True,"from_stage":old_stage,"stage":target,"stage_path":path,
+                "contact_counts":counts,"intent_counts":intent_counts,
+                "conversation_stage_counts":conversation_stage_counts,
+                "note":"Company CRM reconciled from recorded Sellbird activity. No message was sent or meeting created."}
     finally:
         await db.close()
 
