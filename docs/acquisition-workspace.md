@@ -45,7 +45,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /discovery/summary\`
 - \`GET /pipeline\`
 - \`GET /leads/{company_id}/pipeline\`
-- \`PUT /leads/{company_id}/pipeline\` — manual stage and next-action updates with transition history.
+- \`PUT /leads/{company_id}/pipeline\` — authenticated manual stage and next-action updates with validated transitions, UTC-normalized action times, and append-only stage history. Stages are `new_lead`, `contacted`, `interested`, `qualified`, `meeting`, `proposal`, `negotiation`, `won`, and `lost`; saving a stage never sends a message or creates a meeting.
 
 ## Global Leads import and source discovery
 
