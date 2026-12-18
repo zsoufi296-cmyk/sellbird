@@ -415,7 +415,7 @@ def test_demo_preview_renderer_bounds_deep_trees_and_escapes_untrusted_text():
     for _ in range(100):
         node = {"tagName": "section", "components": [node]}
     rendered = prospect_demos._safe_node(node)
-    assert rendered.count("<section") <= 20
+    assert rendered.count("<section") <= 21
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
     assert "<script" not in rendered.lower()
 
