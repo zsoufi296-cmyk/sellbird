@@ -280,6 +280,32 @@ def test_scanner_blocks_private_dns_results(monkeypatch):
         acquisition._resolve_public_host("example.test", 443)
 
 
+def test_scanner_body_reader_enforces_byte_limit_and_total_deadline():
+    class FakeResponse:
+        def __init__(self, chunks):
+            self.chunks = iter(chunks)
+        def read1(self, size):
+            return next(self.chunks, b"")[:size]
+
+    class FakeSocket:
+        def settimeout(self, value):
+            self.timeout = value
+
+    class FakeConnection:
+        sock = FakeSocket()
+
+    deadline = acquisition.time.monotonic() + 2
+    with pytest.raises(ValueError, match="exceeds"):
+        acquisition._read_scan_body(
+            FakeResponse([b"1234", b"5678"]), FakeConnection(), 5, deadline, "HTML response"
+        )
+    with pytest.raises(TimeoutError, match="total time limit"):
+        acquisition._read_scan_body(
+            FakeResponse([b"data"]), FakeConnection(), 100,
+            acquisition.time.monotonic() - 1, "HTML response",
+        )
+
+
 def test_scanner_blocks_same_host_https_downgrade_redirect(monkeypatch):
     class RedirectResponse:
         status = 302
