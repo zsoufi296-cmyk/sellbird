@@ -1,0 +1,99 @@
+"""Protected API tests for internal agency invoice drafts and summaries."""
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+import sellbird.agency_advanced as advanced
+import sellbird.agency_finance as finance
+import sellbird.dashboard as dash
+from sellbird.models.client import Client
+from sellbird.models.company import Company
+from sellbird.models.project import Project
+from sellbird.state import StateManager
+
+ORIGIN = "http://127.0.0.1:5555"
+
+
+@pytest.fixture
+def finance_env(tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    database = tmp_path / "data" / "sellbird.db"
+    monkeypatch.setattr(dash, "DB_PATH", database)
+    monkeypatch.setattr(advanced, "DB", database)
+    monkeypatch.setattr(finance, "DB", database)
+    dash.token_store.configure(tmp_path / "data" / "dashboard-token")
+
+    async def seed():
+        state = StateManager(db_path=str(database))
+        await state.init_db()
+        company = await state.add_company(Company(name="Finance Test", domain="finance.example"))
+        client_id = await state.add_client(Client(company_id=company, status="active"))
+        project_id = await state.add_project(Project(client_id=client_id, name="Website"))
+        return client_id, project_id
+
+    client_id, project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id}
+
+
+@pytest.fixture
+def client(finance_env):
+    with TestClient(
+        dash.app,
+        base_url=ORIGIN,
+        headers={"Authorization": f"Bearer {finance_env['token']}"},
+    ) as test:
+        yield test
+
+
+def test_invoice_draft_and_finance_summary(client, finance_env):
+    created = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "title": "Website delivery",
+        "currency": "USD",
+        "items": [
+            {"description": "Design", "quantity": 1, "unit_price_minor": 120000},
+            {"description": "Development", "quantity": 2, "unit_price_minor": 80000},
+        ],
+        "tax_amount": "20.00",
+        "due_date": "2027-03-01",
+    })
+    assert created.status_code == 200
+    body = created.json()
+    assert body["status"] == "draft"
+    assert body["subtotal_minor"] == 280000
+    assert body["tax_minor"] == 2000
+    assert body["total_minor"] == 282000
+
+    listed = client.get("/api/agency/invoices?client_id=" + finance_env["client_id"])
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["invoice_number"] == body["invoice_number"]
+
+    invoice_id = body["id"]
+    approved = client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "approved"})
+    assert approved.json()["status"] == "approved"
+    summary = client.get("/api/agency/finance/summary").json()["currencies"]
+    assert summary == [{
+        "currency": "USD", "invoice_count": 1, "draft_count": 0,
+        "outstanding_count": 1, "paid_count": 0, "void_count": 0,
+        "outstanding_minor": 282000, "paid_minor": 0,
+    }]
+
+    paid = client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "paid"})
+    assert paid.json()["status"] == "paid"
+    assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "draft"}).status_code == 400
+
+
+def test_invoice_validation_and_client_project_ownership(client, finance_env):
+    base = {
+        "client_id": finance_env["client_id"], "title": "Invalid test",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    }
+    assert client.post("/api/agency/invoices", json={**base, "items": []}).status_code == 400
+    assert client.post("/api/agency/invoices", json={**base, "due_date": "tomorrow"}).status_code == 400
+    assert client.post("/api/agency/invoices", json={
+        **base, "client_id": "missing"
+    }).status_code == 404
+    assert client.patch("/api/agency/invoices/missing", json={"status": "paid"}).status_code == 404
+    assert client.get("/api/agency/invoices?status=unknown").status_code == 400
