@@ -81,6 +81,13 @@ def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acq
     assert item["email"] == "jane@example.com"
     assert item["email_status"] == "guess"
     assert item["source_url"] == "https://existing.example/team"
+    async def read_contact():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        return await state.get_prospect(data["contact_id"])
+    saved = asyncio.run(read_contact())
+    assert saved.email_status == "guess"
+    assert saved.email_verified is False
 
 
 def test_global_lead_contact_rejects_invalid_email_or_missing_evidence(client, acquisition_env):
