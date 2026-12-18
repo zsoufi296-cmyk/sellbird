@@ -207,6 +207,8 @@ async def import_global_leads(request: Request):
                 )).fetchone()
             if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
                 raise ValueError("domain and external_id identify different existing companies")
+            if by_domain and external_id and by_domain["external_id"] and by_domain["external_id"] != external_id:
+                raise ValueError("domain is already linked to a different external_id")
             if by_external_id and domain and by_external_id["domain"] and by_external_id["domain"].lower().removeprefix("www.") != domain:
                 raise ValueError("external_id is already linked to a different company domain")
 
