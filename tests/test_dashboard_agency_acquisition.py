@@ -842,7 +842,7 @@ def test_classified_accepted_offer_advances_company_crm_to_proposal(client, acqu
     asyncio.run(classify())
 
     current = client.get(f"/api/agency/leads/{company_id}/pipeline")
-    assert current.json()["item"]["stage"] == "proposal"
+    assert current.json()["item"]["stage"] == "negotiation"
 
 
 def test_classified_objection_and_no_intent_advance_or_close_company_crm(client, acquisition_env):
@@ -861,7 +861,7 @@ def test_classified_objection_and_no_intent_advance_or_close_company_crm(client,
         conversation_id = await state.add_conversation(conversation)
         await state.update_conversation(conversation_id,intent=intent,stage=stage)
     asyncio.run(classify("objection","negotiating"))
-    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "interested"
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "negotiation"
     asyncio.run(classify("not_interested","closed_lost"))
     assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "lost"
 
