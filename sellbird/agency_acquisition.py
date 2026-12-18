@@ -676,15 +676,25 @@ async def evaluate_lead(company_id: str):
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,value_num,confidence FROM agency_company_observations WHERE company_id=?",
+            "SELECT fact_type,value_text,value_num,confidence,observed_at FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC",
             (company_id,)
         )).fetchall()
         core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,confidence
-               FROM observations WHERE company_id=? AND prospect_id=''""",
+            """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
+               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
             (company_id,)
         )).fetchall()
-        all_observations = [dict(item) for item in observations] + [dict(item) for item in core_observations]
+        # Repeated scans/runs update the evidence timeline, not the score by
+        # multiplying the same signal. Keep only the latest fact per code.
+        latest_by_fact = {}
+        for item in sorted(
+            [dict(row) for row in observations] + [dict(row) for row in core_observations],
+            key=lambda row: str(row.get("observed_at") or ""), reverse=True,
+        ):
+            key = str(item.get("fact_type") or "").strip().casefold()
+            if key and key not in latest_by_fact:
+                latest_by_fact[key] = item
+        all_observations = list(latest_by_fact.values())
         credible_observations = [
             item for item in all_observations
             if item.get("confidence") is not None and float(item["confidence"]) >= 0.7
