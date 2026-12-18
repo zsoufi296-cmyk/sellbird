@@ -260,6 +260,8 @@ async def create_global_lead_contact(company_id: str, request: Request):
     candidate_id = contact.id
     contact_id = await state.add_prospect(contact,lead_source="other")
     saved_contact = await state.get_prospect(contact_id)
+    if not saved_contact or saved_contact.company_id != company_id:
+        return JSONResponse({"error":"email or LinkedIn profile is already linked to a different company"},409)
     return {"success":True,"created":contact_id == candidate_id,"contact_id":contact_id,
             "email_status":saved_contact.email_status if saved_contact and saved_contact.email_status else "guess",
             "note":"Contact linked to Sellbird; nothing was sent."}
