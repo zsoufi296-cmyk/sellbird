@@ -449,7 +449,7 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
     assert synced.status_code == 200
     assert synced.json()["synced"] is True
     assert synced.json()["stage"] == "interested"
-    assert "replied=1" in synced.json()["note"]
+    assert synced.json()["contact_counts"]["replied"] == 1
 
     asyncio.run(update_status("meeting"))
     meeting = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
