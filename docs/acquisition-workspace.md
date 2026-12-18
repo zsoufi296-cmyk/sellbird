@@ -33,6 +33,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /leads/{company_id}/personalizations\`
 - \`POST /leads/{company_id}/demos/generate\`
 - \`GET /leads/{company_id}/demos\`
+- \`GET /demos/{demo_id}/versions\`
 - \`GET /demos/{demo_id}/versions/{version}\`
 - \`GET /demos/{demo_id}/preview?version=1&page=0\`
 - \`POST /demos/{demo_id}/versions\` — save a private local JSON revision.
