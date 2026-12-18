@@ -7305,14 +7305,31 @@ async function generateAgencyProspectDemo() {
   await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
 }
 
-async function previewAgencyProspectDemo(demoId, version) {
+async function previewAgencyProspectDemo(demoId, version, pageIndex = 0) {
   const panel = document.getElementById('agency-acq-demo-preview');
   if (!panel) return;
   panel.innerHTML = '<span class="skel"></span>';
-  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/preview?version=' + Number(version || 0));
+  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/preview?version=' +
+    Number(version || 0) + '&page=' + Number(pageIndex || 0));
   if (!data || data.error) {
     panel.innerHTML = '<p class="error">' + escHtml(data?.error || 'Preview unavailable.') + '</p>';
     return;
+  }
+  panel.innerHTML = '<h3>Sandboxed concept preview · ' + escHtml(data.page_name || 'Page') +
+    ' · version ' + Number(data.version) + '</h3>';
+  if (Number(data.page_count) > 1) {
+    const selector = document.createElement('select');
+    selector.className = 'form-input';
+    selector.setAttribute('aria-label', 'Demo page');
+    for (let i = 0; i < Number(data.page_count); i++) {
+      const option = document.createElement('option');
+      option.value = String(i);
+      option.textContent = ['Home', 'Services', 'About', 'Contact'][i] || ('Page ' + (i + 1));
+      selector.appendChild(option);
+    }
+    selector.value = String(data.page_index);
+    selector.addEventListener('change', () => previewAgencyProspectDemo(demoId, version, Number(selector.value)));
+    panel.appendChild(selector);
   }
   const frame = document.createElement('iframe');
   frame.title = 'Unofficial prospect concept website preview';
@@ -7322,6 +7339,5 @@ async function previewAgencyProspectDemo(demoId, version) {
   frame.style.border = '1px solid var(--line)';
   frame.style.borderRadius = '12px';
   frame.srcdoc = data.html;
-  panel.innerHTML = '<h3>Sandboxed concept preview · version ' + Number(data.version) + '</h3>';
   panel.appendChild(frame);
 }
