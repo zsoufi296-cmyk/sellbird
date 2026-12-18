@@ -222,22 +222,22 @@ async def create_global_lead_contact(company_id: str, request: Request):
         if not company:
             return JSONResponse({"error":"company not found"},404)
         existing = await (await db.execute(
-            "SELECT id,company_id FROM prospects WHERE lower(email)=?", (email,)
+            "SELECT id,company_id,email_status FROM prospects WHERE lower(email)=?", (email,)
         )).fetchone()
         if existing:
             if existing["company_id"] != company_id:
                 return JSONResponse({"error":"email is already linked to a different company"},409)
             return {"success":True,"created":False,"contact_id":existing["id"],
-                    "email_status":"guess","note":"Existing contact reused; no email was sent."}
+                    "email_status":existing["email_status"] or "guess","note":"Existing contact reused; no email was sent."}
         if linkedin_url:
             existing = await (await db.execute(
-                "SELECT id,company_id FROM prospects WHERE linkedin_url=?", (linkedin_url,)
+                "SELECT id,company_id,email_status FROM prospects WHERE linkedin_url=?", (linkedin_url,)
             )).fetchone()
             if existing:
                 if existing["company_id"] != company_id:
                     return JSONResponse({"error":"LinkedIn profile is already linked to a different company"},409)
                 return {"success":True,"created":False,"contact_id":existing["id"],
-                        "email_status":"guess","note":"Existing contact reused; no email was sent."}
+                        "email_status":existing["email_status"] or "guess","note":"Existing contact reused; no email was sent."}
     finally:
         await db.close()
 
