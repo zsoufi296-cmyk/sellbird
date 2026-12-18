@@ -1,4 +1,4 @@
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, cp, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,4 +12,7 @@ const target = resolve(webRoot, 'vendor');
 await mkdir(target, { recursive: true });
 await copyFile(resolve(source, 'grapes.min.js'), resolve(target, 'grapes.min.js'));
 await copyFile(resolve(source, 'css/grapes.min.css'), resolve(target, 'grapes.min.css'));
+await cp(resolve(source, 'fonts'), resolve(target, 'fonts'), {recursive: true, force: true}).catch((error) => {
+  if (error.code !== 'ENOENT') throw error;
+});
 console.log('Vendored GrapesJS browser assets into sellbird/web/vendor.');
