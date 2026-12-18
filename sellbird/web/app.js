@@ -2557,7 +2557,11 @@ async function loadAgencyClients() {
       escHtml(c.company_name) + '" onchange="updateAgencyClientStatus(' + jsq(c.id) + ', this.value)">' +
       AGENCY_CLIENT_STATUSES.map(s => '<option value="' + s + '"' + (s === c.status ? ' selected' : '') +
         '>' + s.charAt(0).toUpperCase() + s.slice(1) + '</option>').join('') +
-      '</select></td><td>' + escHtml(c.notes || '—') + '</td><td>' + formatDate(c.updated_at) + '</td></tr>').join('') +
+      '</select></td><td><div class="form-row" style="gap:6px;align-items:center">' +
+      '<input class="form-input" id="agency-note-' + escHtml(c.id) + '" maxlength="4000" value="' +
+      escHtml(c.notes || '') + '" aria-label="Internal notes for ' + escHtml(c.company_name) + '">' +
+      '<button class="btn btn-secondary btn-sm" type="button" onclick="saveAgencyClientNotes(' + jsq(c.id) +
+      ')">Save</button></div></td><td>' + formatDate(c.updated_at) + '</td></tr>').join('') +
     '</tbody></table></div>';
 }
 
@@ -2582,6 +2586,22 @@ async function addAgencyClient() {
   }
   document.getElementById('agency-notes').value = '';
   showToast('Company added to the agency workspace.', 'success');
+  loadAgencyClients();
+}
+
+async function saveAgencyClientNotes(clientId) {
+  const input = document.getElementById('agency-note-' + clientId);
+  if (!input) return;
+  const result = await api('/api/agency/clients/' + encodeURIComponent(clientId), {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({notes: input.value}),
+  });
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not save client notes.'), 'error');
+    return;
+  }
+  showToast('Internal notes saved.', 'success');
   loadAgencyClients();
 }
 
