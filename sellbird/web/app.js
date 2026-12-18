@@ -6963,7 +6963,7 @@ async function updateAgencyOnboarding(id,status){
 let selectedAcquisitionCompanyId = '';
 
 async function loadAgencyAcquisitionWorkspace() {
-  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts()]);
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts(), loadAgencySalesPipelineBoard()]);
 }
 
 async function loadAgencyAcquisitionSummary() {
@@ -7467,5 +7467,34 @@ async function saveAgencySalesPipeline() {
     return;
   }
   showToast('CRM stage saved manually.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await Promise.all([
+    selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId),
+    loadAgencySalesPipelineBoard(),
+  ]);
+}
+
+
+async function loadAgencySalesPipelineBoard() {
+  const board = document.getElementById('agency-sales-pipeline-board');
+  if (!board) return;
+  const data = await api('/api/agency/pipeline');
+  if (!data) { board.innerHTML = offlineState(); return; }
+  const stages = data.stages || [];
+  const items = data.items || [];
+  const grouped = {};
+  stages.forEach(stage => { grouped[stage] = []; });
+  items.forEach(item => {
+    if (grouped[item.stage]) grouped[item.stage].push(item);
+  });
+  board.innerHTML = '<div style="display:flex;gap:12px;overflow-x:auto;padding:4px 2px 14px">' +
+    stages.map(stage => '<div style="min-width:220px;max-width:280px;flex:1;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px">' +
+      '<h4 style="margin:0 0 10px;text-transform:capitalize">' + escHtml(stage.replace(/_/g,' ')) +
+      ' <span class="muted">(' + (data.counts?.[stage] || 0) + ')</span></h4>' +
+      (grouped[stage].length ? grouped[stage].map(item => '<div class="card" style="margin:8px 0;padding:10px">' +
+        '<b>' + escHtml(item.name) + '</b><p class="muted">' + escHtml(item.industry || item.location || '') +
+        '</p>' + (item.next_action ? '<p>' + escHtml(item.next_action) + '</p>' : '') +
+        '<button class="btn btn-secondary btn-sm" type="button" onclick="selectAgencyAcquisitionCompany(' +
+        jsq(item.company_id) + ')">Open lead</button></div>').join('') :
+        '<p class="muted">No opportunities</p>') +
+      '</div>').join('') + '</div>';
 }
