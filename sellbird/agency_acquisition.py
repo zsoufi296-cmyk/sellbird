@@ -1002,6 +1002,113 @@ def _fetch_public_html(raw_url: str):
     raise ValueError("website redirect limit reached")
 
 
+SCAN_MAX_PAGES = 5
+SCAN_TOTAL_BUDGET_SECONDS = 40
+SCAN_SKIP_EXTENSIONS = {
+    ".7z",".avi",".css",".csv",".doc",".docx",".eot",".gif",".gz",".ico",
+    ".jpeg",".jpg",".js",".json",".map",".mp3",".mp4",".pdf",".png",".ppt",
+    ".pptx",".rar",".rss",".svg",".tar",".tgz",".ttf",".txt",".webm",".webp",
+    ".woff",".woff2",".xls",".xlsx",".xml",".zip",
+}
+
+
+def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
+    """Extract a small set of same-origin HTML navigation links, never assets."""
+    base = urlsplit(page_url)
+    base_host = (base.hostname or "").lower().rstrip(".")
+    base_port = base.port or (443 if base.scheme == "https" else 80)
+    soup = BeautifulSoup(html, "html.parser")
+    links, seen = [], set()
+    for anchor in soup.find_all("a", href=True):
+        raw_href = _clean(anchor.get("href"), 1000)
+        if not raw_href or raw_href.startswith(("#","mailto:","tel:","javascript:","data:")):
+            continue
+        candidate = urlsplit(urljoin(page_url, raw_href))
+        if candidate.scheme not in {"http","https"} or not candidate.hostname:
+            continue
+        host = candidate.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        port = candidate.port or (443 if candidate.scheme == "https" else 80)
+        if host != base_host or port != base_port or candidate.username or candidate.password:
+            continue
+        if base.scheme == "https" and candidate.scheme != "https":
+            continue
+        path = candidate.path or "/"
+        suffix = path.lower().rsplit("/",1)[-1]
+        if "." in suffix and "." + suffix.rsplit(".",1)[-1] in SCAN_SKIP_EXTENSIONS:
+            continue
+        normalized = candidate._replace(query="",fragment="").geturl()
+        if normalized in seen or normalized == page_url:
+            continue
+        seen.add(normalized)
+        links.append(normalized)
+        if len(links) >= limit:
+            break
+    return links
+
+
+async def _scan_public_site(raw_url: str):
+    """Scan up to five same-origin HTML pages under one operator-initiated budget."""
+    started = time.monotonic()
+    queue, queued = [raw_url], {raw_url}
+    pages, skipped, evidence = [], [], []
+    while queue and len(pages) < SCAN_MAX_PAGES:
+        if time.monotonic() - started >= SCAN_TOTAL_BUDGET_SECONDS:
+            skipped.append({"url":queue[0],"reason":"overall scan time budget reached"})
+            break
+        page_url = queue.pop(0)
+        try:
+            robots_allowed, robots_url = await asyncio.to_thread(_fetch_robots,page_url)
+            if not robots_allowed:
+                raise ValueError("robots.txt disallows this page; scan blocked")
+            evidence.append({"url":robots_url,"description":"robots.txt checked before scanning this page.","captured_at":_now()})
+            page_started = time.monotonic()
+            final_url, html, status_code, byte_count = await asyncio.to_thread(_fetch_public_html,page_url)
+            elapsed_ms = int((time.monotonic()-page_started)*1000)
+            report = _analyse_html(final_url,html,elapsed_ms,byte_count)
+            report["url"] = final_url
+            report["http_status"] = status_code
+            pages.append(report)
+            evidence.append({"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.","captured_at":_now()})
+            for link in _extract_internal_page_links(final_url,html):
+                if link not in queued and len(queued) < 100:
+                    queued.add(link)
+                    queue.append(link)
+        except (ValueError,OSError,ssl.SSLError,http.client.HTTPException,TimeoutError) as exc:
+            if not pages:
+                raise
+            skipped.append({"url":page_url,"reason":_clean(exc,240)})
+    if not pages:
+        raise ValueError("no public HTML pages could be scanned")
+    primary = pages[0]
+    all_findings = []
+    for page in pages:
+        for finding in page["findings"]:
+            all_findings.append({**finding,"page_url":page["url"]})
+    for item in skipped:
+        all_findings.append({
+            "category":"coverage","severity":"info","title":"Page not scanned",
+            "detail":item["reason"],"page_url":item["url"],
+        })
+    average_score = round(sum(page["score"] for page in pages)/len(pages))
+    aggregate_metrics = dict(primary["metrics"])
+    aggregate_metrics.update({
+        "site_page_count":len(pages),
+        "site_contact_path_detected":any(page["metrics"]["forms"] or page["metrics"]["contact_link"] for page in pages),
+        "site_booking_link_detected":any(page["metrics"]["booking_link"] for page in pages),
+        "site_total_html_bytes":sum(page["metrics"]["html_bytes"] for page in pages),
+    })
+    return {
+        "score":average_score,
+        "findings":all_findings,
+        "summary":f"Multi-page scan: {len(pages)} pages scanned, {len(skipped)} skipped, {len(all_findings)} findings.",
+        "metrics":aggregate_metrics,
+        "pages":[{"url":page["url"],"http_status":page["http_status"],"score":page["score"],
+                  "summary":page["summary"],"metrics":page["metrics"]} for page in pages],
+        "evidence":evidence,
+        "skipped_pages":skipped,
+    }
+
+
 def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
     soup = BeautifulSoup(html, "html.parser")
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
@@ -1113,30 +1220,22 @@ async def scan_company_website(company_id: str):
     finally:
         await db.close()
 
-    started = time.monotonic()
     try:
-        robots_allowed, robots_url = await asyncio.to_thread(_fetch_robots,raw_url)
-        if not robots_allowed:
-            raise ValueError("robots.txt disallows this page; scan blocked")
-        final_url, html, status_code, byte_count = await asyncio.to_thread(_fetch_public_html,raw_url)
-        elapsed_ms = int((time.monotonic()-started)*1000)
-        report = _analyse_html(final_url,html,elapsed_ms,byte_count)
-    except (ValueError,OSError,ssl.SSLError,http.client.HTTPException) as exc:
+        report = await _scan_public_site(raw_url)
+    except (ValueError,OSError,ssl.SSLError,http.client.HTTPException,TimeoutError) as exc:
         return JSONResponse({"error":str(exc),"scan_status":"blocked_or_failed",
                              "note":"No form was submitted and no external contact was made."},400)
 
     db = await _db()
     try:
         audit_id = _id()
-        evidence = [{"url":robots_url,"description":"robots.txt checked before scanning.",
-                     "captured_at":_now()},
-                    {"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.",
-                     "captured_at":_now()}]
+        evidence = report.pop("evidence")
+        skipped_pages = report.pop("skipped_pages")
         await db.execute(
             """INSERT INTO agency_website_audits
             (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
             VALUES(?,?,?,'scanned',?,?,?,?,?)""",
-            (audit_id,company_id,final_url,report["score"],
+            (audit_id,company_id,report["pages"][0]["url"],report["score"],
              json.dumps(report["findings"],ensure_ascii=False),report["summary"],
              json.dumps(evidence,ensure_ascii=False),_now())
         )
@@ -1144,21 +1243,22 @@ async def scan_company_website(company_id: str):
         observations = [
             ("website_audit_score",str(report["score"]),float(report["score"])/100),
             ("poor_mobile",str(not metrics["mobile_viewport"]),0.98),
-            ("booking_link_not_detected",str(not metrics["booking_link"]),0.65),
-            ("contact_path_not_detected",str(not (metrics["forms"] or metrics["contact_link"])),0.65),
+            ("booking_link_not_detected",str(not metrics["site_booking_link_detected"]),0.65),
+            ("contact_path_not_detected",str(not metrics["site_contact_path_detected"]),0.65),
+            ("website_pages_scanned",str(metrics["site_page_count"]),0.99),
         ]
         for fact_type,value,confidence in observations:
             await db.execute(
                 """INSERT INTO agency_company_observations
                 (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
                 VALUES(?,?,?,?,?,?,?,?,?)""",
-                (_id(),company_id,fact_type,value,"safe_public_site_scanner",final_url,
-                 confidence,_now(),_now())
+                (_id(),company_id,fact_type,value,"safe_public_site_scanner",
+                 report["pages"][0]["url"],confidence,_now(),_now())
             )
         await db.commit()
         return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
-                "http_status":status_code,"robots_checked":True,**report,
-                "safety":"robots.txt was checked. One public HTML page only; no JavaScript, forms, assets, login pages or private-network targets were accessed."}
+                "robots_checked":True,**report,"skipped_pages":skipped_pages,
+                "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
     finally:
         await db.close()
 
