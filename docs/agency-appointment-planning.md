@@ -14,3 +14,8 @@ This is an internal scheduling aid for agency delivery work, not a booking provi
 - PATCH /api/agency/appointments/{id}
 
 All endpoints use dashboard authentication and local SQLite storage. No calendar provider is connected; no invitations, reminders, video links, external bookings or client messages are created.
+
+## Scheduling correctness
+- UTC timestamps retain second precision after normalization.
+- Overlap checks run inside an immediate SQLite write transaction so simultaneous local requests are serialized.
+- Changing a cancelled or completed item back to planned rechecks for conflicts before updating its status.
