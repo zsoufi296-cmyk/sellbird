@@ -166,6 +166,26 @@ def test_low_confidence_observations_do_not_inflate_lead_score(client, acquisiti
     assert not any(reason["rule"] == "verified_pain_signals" for reason in data["reasons"])
 
 
+def test_company_without_website_and_only_weak_evidence_stays_in_review(client, acquisition_env):
+    async def create_company():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        return await state.add_company(Company(
+            name="Unverified Fictional Company", industry="Consulting",
+            location="London",
+        ))
+    company_id = asyncio.run(create_company())
+    saved = client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "booking_missing", "value_text": "Not observed",
+        "source_name": "unverified_import", "evidence_url": "https://source.example/",
+        "confidence": 0.1,
+    })
+    assert saved.status_code == 200
+    result = client.post(f"/api/agency/leads/{company_id}/evaluate")
+    assert result.status_code == 200
+    assert result.json()["decision"] == "review"
+
+
 def test_audit_records_evidence_but_does_not_fetch_the_site(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     response = client.post(f"/api/agency/leads/{company_id}/audits", json={
