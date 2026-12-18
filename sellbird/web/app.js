@@ -2952,6 +2952,7 @@ async function updateAgencyClientStatus(clientId, status) {
 const AGENCY_PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
 
 async function loadAgencyProjects() {
+  loadAgencyOperations();
   const list = document.getElementById('agency-projects-list');
   const clientSelect = document.getElementById('project-client');
   if (!list || !clientSelect) return;
@@ -6680,3 +6681,111 @@ async function dismissProposedOffer() {
   d.addEventListener('close', () => { if (_inboxPoll) { clearInterval(_inboxPoll); _inboxPoll = null; } });
   d.addEventListener('click', e => { if (e.target === d) closeInboxDialog(); });
 })();
+
+
+
+/* Advanced agency workspace UI. All records remain private/internal. */
+function moneyMinor(value, currency='USD') {
+  const amount = Number(value || 0) / 100;
+  try { return new Intl.NumberFormat(undefined, {style:'currency', currency}).format(amount); }
+  catch (_) { return currency + ' ' + amount.toFixed(2); }
+}
+function fillSelect(id, rows, labelFn, emptyLabel) {
+  const el=document.getElementById(id); if(!el) return;
+  el.innerHTML='<option value="">'+escHtml(emptyLabel)+'</option>'+rows.map(x=>'<option value="'+escHtml(x.id)+'">'+escHtml(labelFn(x))+'</option>').join('');
+  el.disabled=!rows.length;
+}
+let _agencyOps={clients:[],projects:[],services:[]};
+async function loadAgencyOperations() {
+  const [clients,projects,services,proposals,milestones]=await Promise.all([
+    api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
+    api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones')
+  ]);
+  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones) return;
+  _agencyOps={clients,projects,services:services.items||[]};
+  const activeClients=clients.filter(c=>!['archived','completed'].includes(c.status));
+  fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
+  fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('proposal-project',projects,p=>p.name,'No project');
+  fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('proposal-service',_agencyOps.services.filter(s=>s.active),s=>s.name+' — '+moneyMinor(s.price_minor,s.currency),'Custom line item');
+  renderAgencyMilestones(milestones.items||[]);
+  renderAgencyServices(_agencyOps.services);
+  renderAgencyProposals(proposals.items||[]);
+}
+function renderAgencyMilestones(items) {
+ const el=document.getElementById('agency-milestones-list'); if(!el)return;
+ if(!items.length){el.innerHTML=emptyState(icon('check'),'No milestones yet','Add milestones to track important project checkpoints.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Milestone</th><th>Project</th><th>Due</th><th>Status</th></tr></thead><tbody>'+items.map(m=>'<tr><td><b>'+escHtml(m.title)+'</b><div class="muted">'+escHtml(m.description||'')+'</div></td><td>'+escHtml((_agencyOps.projects.find(p=>p.id===m.project_id)||{}).name||'Project')+'</td><td>'+escHtml(m.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyMilestone('+jsq(m.id)+',this.value)">'+['pending','in_progress','blocked','done'].map(s=>'<option value="'+s+'"'+(m.status===s?' selected':'')+'>'+s.replace('_',' ')+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyMilestone(){
+ const project_id=document.getElementById('milestone-project').value,title=document.getElementById('milestone-title').value.trim();
+ if(!project_id||!title){showToast('Choose a project and enter a milestone title.','error');return;}
+ const r=await api('/api/agency/milestones',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_id,title,due_date:document.getElementById('milestone-due').value,description:document.getElementById('milestone-description').value})});
+ if(!r||!r.item){showToast(failMsg(r,'Could not add milestone.'),'error');return;}
+ document.getElementById('milestone-title').value='';document.getElementById('milestone-due').value='';document.getElementById('milestone-description').value='';
+ showToast('Milestone saved.','success');loadAgencyOperations();
+}
+async function updateAgencyMilestone(id,status){
+ const r=await api('/api/agency/milestones/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success){showToast(failMsg(r,'Could not update milestone.'),'error');}
+ loadAgencyOperations();
+}
+function renderAgencyServices(items){
+ const el=document.getElementById('agency-services-list');if(!el)return;
+ if(!items.length){el.innerHTML=emptyState(icon('package'),'No services yet','Add reusable services before preparing client quotations.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Service</th><th>Category</th><th>Price</th><th>Billing</th><th>Availability</th></tr></thead><tbody>'+items.map(s=>'<tr><td><b>'+escHtml(s.name)+'</b><div class="muted">'+escHtml(s.description||'')+'</div></td><td>'+escHtml(s.category||'—')+'</td><td>'+escHtml(moneyMinor(s.price_minor,s.currency))+'</td><td>'+escHtml(s.billing_type)+'</td><td><button class="btn btn-secondary btn-sm" onclick="toggleAgencyService('+jsq(s.id)+','+(!s.active)+')">'+(s.active?'Deactivate':'Activate')+'</button></td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyService(){
+ const name=document.getElementById('service-name').value.trim(),price=Number(document.getElementById('service-price').value);
+ if(!name||!Number.isFinite(price)||price<0){showToast('Enter a service name and a valid non-negative price.','error');return;}
+ const r=await api('/api/agency/services',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,category:document.getElementById('service-category').value,description:document.getElementById('service-description').value,price_minor:Math.round(price*100),billing_type:document.getElementById('service-billing').value,currency:'USD'})});
+ if(!r||!r.item){showToast(failMsg(r,'Could not save service.'),'error');return;}
+ ['service-name','service-category','service-price','service-description'].forEach(id=>document.getElementById(id).value='');
+ showToast('Service added to catalogue.','success');loadAgencyOperations();
+}
+async function toggleAgencyService(id,active){
+ const r=await api('/api/agency/services/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active})});
+ if(!r||!r.success){showToast(failMsg(r,'Could not update service.'),'error');return;}loadAgencyOperations();
+}
+function renderAgencyProposals(items){
+ const el=document.getElementById('agency-proposals-list');if(!el)return;
+ if(!items.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status</th></tr></thead><tbody>'+items.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(s=>'<option value="'+s+'"'+(p.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyProposal(){
+ const client_id=document.getElementById('proposal-client').value,title=document.getElementById('proposal-title').value.trim();
+ const serviceId=document.getElementById('proposal-service').value;
+ const description=document.getElementById('proposal-description').value.trim()||(serviceId?(_agencyOps.services.find(s=>s.id===serviceId)||{}).name:'');
+ const quantity=Number(document.getElementById('proposal-quantity').value),price=Number(document.getElementById('proposal-unit-price').value);
+ if(!client_id||!title||!description||!Number.isFinite(quantity)||quantity<=0||!Number.isFinite(price)||price<0){showToast('Complete client, title, line description, quantity and price.','error');return;}
+ const r=await api('/api/agency/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('proposal-project').value||null,title,currency:'USD',valid_until:document.getElementById('proposal-valid').value,notes:document.getElementById('proposal-notes').value,items:[{service_id:serviceId||null,description,quantity,unit_price_minor:Math.round(price*100)}]})});
+ if(!r||!r.id){showToast(failMsg(r,'Could not save proposal.'),'error');return;}
+ document.getElementById('proposal-title').value='';document.getElementById('proposal-description').value='';document.getElementById('proposal-unit-price').value='';document.getElementById('proposal-notes').value='';document.getElementById('proposal-valid').value='';
+ showToast('Proposal draft saved locally. Nothing was sent.','success');loadAgencyOperations();
+}
+async function updateAgencyProposal(id,status){
+ const r=await api('/api/agency/proposals/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success){showToast(failMsg(r,'Could not update proposal.'),'error');}loadAgencyOperations();
+}
+async function loadAgencyOnboarding(){
+ const client=document.getElementById('onboarding-client').value,el=document.getElementById('agency-onboarding-list');
+ if(!client){showToast('Choose a client first.','error');return;}
+ const r=await api('/api/agency/onboarding?client_id='+encodeURIComponent(client));
+ if(!r||!Array.isArray(r.items)){el.innerHTML=offlineState();return;}
+ if(!r.items.length){el.innerHTML=emptyState(icon('clipboard-check'),'Checklist is empty','Add the first onboarding step for this client.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Checklist item</th><th>Status</th></tr></thead><tbody>'+r.items.map(x=>'<tr><td><b>'+escHtml(x.title)+'</b><div class="muted">'+escHtml(x.description||'')+'</div></td><td><select class="form-input" onchange="updateAgencyOnboarding('+jsq(x.id)+',this.value)">'+['todo','in_progress','blocked','done'].map(s=>'<option value="'+s+'"'+(x.status===s?' selected':'')+'>'+s.replace('_',' ')+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyOnboardingItem(){
+ const client_id=document.getElementById('onboarding-client').value,title=document.getElementById('onboarding-title').value.trim();
+ if(!client_id||!title){showToast('Choose a client and enter a checklist item.','error');return;}
+ const r=await api('/api/agency/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,title,description:document.getElementById('onboarding-description').value})});
+ if(!r||!r.item){showToast(failMsg(r,'Could not add onboarding item.'),'error');return;}
+ document.getElementById('onboarding-title').value='';document.getElementById('onboarding-description').value='';
+ showToast('Onboarding item added.','success');loadAgencyOnboarding();
+}
+async function updateAgencyOnboarding(id,status){
+ const r=await api('/api/agency/onboarding/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update checklist.'),'error');loadAgencyOnboarding();
+}
+

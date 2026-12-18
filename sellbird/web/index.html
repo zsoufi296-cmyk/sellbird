@@ -508,6 +508,62 @@
     <button class="btn btn-primary" type="button" id="task-add" onclick="addAgencyTask()">Add task</button>
     <div id="agency-tasks-list" style="margin-top:16px"><span class="skel"></span></div>
   </section>
+
+  <section class="sec">
+    <h2>Project milestones</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="milestone-project">Project</label><select class="form-input" id="milestone-project"><option value="">Choose a project…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="milestone-title">Milestone</label><input class="form-input" id="milestone-title" maxlength="180" placeholder="Approve homepage design"></div>
+      <div class="form-group"><label class="form-label" for="milestone-due">Due date</label><input class="form-input" id="milestone-due" type="date"></div>
+    </div>
+    <div class="form-group"><label class="form-label" for="milestone-description">Description</label><input class="form-input" id="milestone-description" maxlength="4000" placeholder="What must be delivered?"></div>
+    <button class="btn btn-primary" id="milestone-add" type="button" onclick="addAgencyMilestone()">Add milestone</button>
+    <div id="agency-milestones-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
+    <h2>Service catalogue</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="service-name">Service name</label><input class="form-input" id="service-name" maxlength="180" placeholder="Website design"></div>
+      <div class="form-group"><label class="form-label" for="service-category">Category</label><input class="form-input" id="service-category" maxlength="80" placeholder="Web design"></div>
+      <div class="form-group"><label class="form-label" for="service-price">Price (USD)</label><input class="form-input" id="service-price" type="number" min="0" step="0.01" placeholder="1500"></div>
+      <div class="form-group"><label class="form-label" for="service-billing">Billing</label><select class="form-input" id="service-billing"><option value="one_time">One time</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>
+    </div>
+    <div class="form-group"><label class="form-label" for="service-description">Description</label><input class="form-input" id="service-description" maxlength="4000" placeholder="What's included in this service?"></div>
+    <button class="btn btn-primary" id="service-add" type="button" onclick="addAgencyService()">Add service</button>
+    <div id="agency-services-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
+    <h2>Draft proposals / quotations</h2>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-project">Project (optional)</label><select class="form-input" id="proposal-project"><option value="">No project</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
+      <div class="form-group"><label class="form-label" for="proposal-service">Service (optional)</label><select class="form-input" id="proposal-service"><option value="">Custom line item</option></select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="proposal-description">Line item description</label><input class="form-input" id="proposal-description" maxlength="500" placeholder="Website design and development"></div>
+      <div class="form-group"><label class="form-label" for="proposal-quantity">Quantity</label><input class="form-input" id="proposal-quantity" type="number" min="0.01" step="0.01" value="1"></div>
+      <div class="form-group"><label class="form-label" for="proposal-unit-price">Unit price (USD)</label><input class="form-input" id="proposal-unit-price" type="number" min="0" step="0.01" placeholder="1500"></div>
+      <div class="form-group"><label class="form-label" for="proposal-valid">Valid until</label><input class="form-input" id="proposal-valid" type="date"></div>
+    </div>
+    <div class="form-group"><label class="form-label" for="proposal-notes">Internal notes</label><input class="form-input" id="proposal-notes" maxlength="5000" placeholder="Internal assumptions and scope notes"></div>
+    <button class="btn btn-primary" id="proposal-add" type="button" onclick="addAgencyProposal()">Save proposal draft</button>
+    <p class="muted">Drafts are stored internally only. Saving or approving never sends a quotation or requests payment.</p>
+    <div id="agency-proposals-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
+    <h2>Client onboarding checklist</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="onboarding-client">Client</label><select class="form-input" id="onboarding-client"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="onboarding-title">Checklist item</label><input class="form-input" id="onboarding-title" maxlength="180" placeholder="Collect brand assets"></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="onboarding-description">Description</label><input class="form-input" id="onboarding-description" maxlength="2000" placeholder="Logo, colours and guidelines"></div>
+    </div>
+    <div class="row-actions">
+      <button class="btn btn-primary" id="onboarding-add" type="button" onclick="addAgencyOnboardingItem()">Add checklist item</button>
+      <button class="btn btn-secondary" type="button" onclick="loadAgencyOnboarding()">Load selected client's checklist</button>
+    </div>
+    <div id="agency-onboarding-list" style="margin-top:14px"></div>
+  </section>
 </div>
 
 <!-- Agency website studio drafts -->

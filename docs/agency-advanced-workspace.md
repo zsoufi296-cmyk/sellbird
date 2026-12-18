@@ -30,3 +30,17 @@ All routes use the dashboard's existing authentication middleware. They store da
 the existing SQLite database and do not send messages, publish websites, collect
 payments, or book appointments. UI screens and automated test coverage remain follow-up
 work; these endpoints have not yet been runtime-tested in this environment.
+
+## Dashboard screens
+
+The Projects workspace now includes screens for:
+- Creating, listing and updating milestones.
+- Creating and activating/deactivating catalogue services.
+- Creating draft proposals with a single priced line item and updating internal status.
+- Creating and updating client onboarding checklist items.
+
+The dashboard uses USD for the current service and proposal entry forms. The API stores integer minor currency units, and the proposal form creates one line item per draft. Multi-line editing, printable/PDF proposal rendering, client-facing approval, invoices, payments, AI-generated proposal content, and customer notifications are not implemented.
+
+## Validation
+
+A dedicated API test module covers creation, listing and status updates for milestones, services, proposals and onboarding, plus invalid-reference and invalid-input cases. Tests are authored but require a CI or local run before they can be considered passing.

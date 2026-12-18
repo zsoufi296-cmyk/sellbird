@@ -1,12 +1,11 @@
 """Advanced internal agency workspace records. No external side effects."""
 import uuid
 from datetime import date, datetime, timezone
-from pathlib import Path
 import aiosqlite
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sellbird.paths import PROJECT_ROOT
-DB=PROJECT_ROOT/"data"/"sellbird.db"
+DB=PROJECT_ROOT/"data"/"sellbird.db"  # overridden by dashboard home in tests or configured installs
 router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
 def ident(): return uuid.uuid4().hex[:12]
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
