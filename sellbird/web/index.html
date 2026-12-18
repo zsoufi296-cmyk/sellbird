@@ -500,6 +500,15 @@
         <label class="form-label" for="website-slug">Internal slug</label>
         <input class="form-input" id="website-slug" maxlength="100" placeholder="acme-site">
       </div>
+      <div class="form-group">
+        <label class="form-label" for="website-template">Starter template</label>
+        <select class="form-input" id="website-template">
+          <option value="general">General business</option>
+          <option value="real_estate">Real estate</option>
+          <option value="consulting">Consulting</option>
+          <option value="dental">Dental clinic</option>
+        </select>
+      </div>
     </div>
     <button class="btn btn-primary" type="button" id="website-add" onclick="addAgencyWebsite()">Create website draft</button>
   </section>
