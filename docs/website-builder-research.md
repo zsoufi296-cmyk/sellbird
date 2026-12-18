@@ -65,7 +65,7 @@ A website must be a first-class deliverable owned by an agency project and clien
 - [ ] Add website and website-version data models linked to agency projects.
 - [ ] Add SQLite migration and protected local API for creating/listing/updating website drafts and versions.
 - [ ] Add a project-level Websites screen in the dashboard.
-- [ ] Pin and vendor/install GrapesJS core locally; do not depend on an unpinned CDN at runtime.
+- [ ] Pin GrapesJS core to 0.23.9 and vendor/install it locally; do not depend on an unpinned CDN at runtime.
 - [ ] Add a visual editor shell with a controlled local save/load adapter using project JSON.
 - [ ] Add version history and restore-as-new-version (never overwrite history).
 - [ ] Add safe preview and HTML/CSS export from a selected version.
