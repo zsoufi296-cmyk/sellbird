@@ -2543,7 +2543,7 @@ async function loadAgencyWebsites() {
   projectSelect.disabled = !projects.length;
   document.getElementById('website-add').disabled = !projects.length;
   if (!websites.length) {
-    list.innerHTML = emptyState(icon('globe'), 'No website drafts yet',
+    list.innerHTML = emptyState(icon('companies'), 'No website drafts yet',
       'Create a draft inside a delivery project. Visual editing and preview are the next integration step.');
     return;
   }
@@ -2586,7 +2586,7 @@ async function showAgencyWebsiteVersions(websiteId) {
   }
   const summary = result.map(v => 'v' + v.version + ' — ' +
     (v.change_note || 'Saved draft') + ' (' + formatDate(v.created_at) + ')').join(' | ');
-  showToast(summary || 'No saved versions.', 'info');
+  showToast(summary || 'No saved versions.', 'success');
 }
 
 const AGENCY_CLIENT_STATUSES = ['lead', 'qualified', 'proposal', 'active', 'paused', 'completed', 'archived'];
