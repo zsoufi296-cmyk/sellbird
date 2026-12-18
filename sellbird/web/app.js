@@ -2662,16 +2662,11 @@ async function openAgencyWebsiteEditor(websiteId, websiteName) {
       {name: 'Tablet', width: '768px', widthMedia: '992px'},
       {name: 'Mobile', width: '375px', widthMedia: '480px'}
     ]},
-    projectData: projectData && Array.isArray(projectData.pages) && projectData.pages.length
-      ? projectData : starterWebsiteProject(),
-    canvas: { styles: [] },
-    panels: { defaults: [
-      {id: 'commands', buttons: [
-        {id: 'undo', command: 'core:undo', label: 'Undo'},
-        {id: 'redo', command: 'core:redo', label: 'Redo'}
-      ]}
-    ]}
+    canvas: { styles: [] }
   });
+  const savedProject = projectData && Array.isArray(projectData.pages) && projectData.pages.length
+    ? projectData : starterWebsiteProject();
+  agencyWebsiteEditor.loadProjectData(savedProject);
   status.textContent = 'Draft editor · latest saved version v' + (agencyWebsiteEditorVersion || 1);
 }
 
