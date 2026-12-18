@@ -1,0 +1,152 @@
+"""Advanced internal agency workspace records. No external side effects."""
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+import aiosqlite
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from sellbird.paths import PROJECT_ROOT
+DB=PROJECT_ROOT/"data"/"sellbird.db"
+router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
+def ident(): return uuid.uuid4().hex[:12]
+def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+def clean(v,n=500): return str(v or "").strip()[:n]
+async def dbopen():
+ DB.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(DB,timeout=15); d.row_factory=aiosqlite.Row
+ await d.execute("PRAGMA foreign_keys=ON")
+ await d.executescript("""
+ CREATE TABLE IF NOT EXISTS agency_milestones(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES agency_projects(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',due_date TEXT DEFAULT '',status TEXT DEFAULT 'pending',sort_order INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
+ CREATE INDEX IF NOT EXISTS idx_milestone_project ON agency_milestones(project_id,sort_order);
+ CREATE TABLE IF NOT EXISTS agency_services(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT DEFAULT '',category TEXT DEFAULT '',currency TEXT DEFAULT 'USD',price_minor INTEGER DEFAULT 0,billing_type TEXT DEFAULT 'one_time',active INTEGER DEFAULT 1,created_at TEXT,updated_at TEXT);
+ CREATE TABLE IF NOT EXISTS agency_proposals(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id),project_id TEXT REFERENCES agency_projects(id),title TEXT NOT NULL,status TEXT DEFAULT 'draft',currency TEXT DEFAULT 'USD',total_minor INTEGER DEFAULT 0,items_json TEXT DEFAULT '[]',notes TEXT DEFAULT '',valid_until TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
+ CREATE TABLE IF NOT EXISTS agency_onboarding_items(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',status TEXT DEFAULT 'todo',sort_order INTEGER DEFAULT 0,completed_at TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
+ CREATE INDEX IF NOT EXISTS idx_onboarding_client ON agency_onboarding_items(client_id,sort_order);
+ """)
+ return d
+async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
+def datecheck(v):
+ v=clean(v,10)
+ if v: date.fromisoformat(v)
+ return v
+@router.get("/milestones")
+async def milestones(project_id:str=""):
+ d=await dbopen()
+ try:
+  q="SELECT * FROM agency_milestones"+(" WHERE project_id=?" if project_id else "")+" ORDER BY due_date,sort_order"
+  rows=await (await d.execute(q,(project_id,) if project_id else ())).fetchall()
+  return {"items":[dict(x) for x in rows]}
+ finally: await d.close()
+@router.post("/milestones")
+async def add_milestone(r:Request):
+ x=await r.json(); d=await dbopen()
+ try:
+  p=clean(x.get("project_id"),64); title=clean(x.get("title"),180)
+  if not title:return JSONResponse({"error":"title is required"},400)
+  if not await exists(d,"agency_projects",p):return JSONResponse({"error":"project not found"},404)
+  due=datecheck(x.get("due_date")); i=ident(); t=now()
+  await d.execute("INSERT INTO agency_milestones VALUES(?,?,?,?,?,?,?,?,?)",(i,p,title,clean(x.get("description"),4000),due,"pending",int(x.get("sort_order") or 0),t,t)); await d.commit()
+  row=await (await d.execute("SELECT * FROM agency_milestones WHERE id=?",(i,))).fetchone(); return {"item":dict(row)}
+ except (ValueError,TypeError) as e:return JSONResponse({"error":str(e)},400)
+ finally:await d.close()
+@router.patch("/milestones/{i}")
+async def edit_milestone(i:str,r:Request):
+ x=await r.json(); d=await dbopen()
+ try:
+  old=await (await d.execute("SELECT * FROM agency_milestones WHERE id=?",(i,))).fetchone()
+  if not old:return JSONResponse({"error":"milestone not found"},404)
+  status=clean(x.get("status",old["status"]),20)
+  if status not in {"pending","in_progress","blocked","done"}:return JSONResponse({"error":"invalid status"},400)
+  await d.execute("UPDATE agency_milestones SET title=?,description=?,due_date=?,status=?,updated_at=? WHERE id=?",(clean(x.get("title",old["title"]),180) or old["title"],clean(x.get("description",old["description"]),4000),datecheck(x.get("due_date",old["due_date"])),status,now(),i)); await d.commit()
+  return {"success":True,"status":status}
+ except ValueError as e:return JSONResponse({"error":str(e)},400)
+ finally:await d.close()
+@router.get("/services")
+async def services(active_only:bool=False):
+ d=await dbopen()
+ try:
+  rows=await (await d.execute("SELECT * FROM agency_services"+(" WHERE active=1" if active_only else "")+" ORDER BY category,name")).fetchall(); return {"items":[dict(x) for x in rows]}
+ finally:await d.close()
+@router.post("/services")
+async def add_service(r:Request):
+ x=await r.json(); name=clean(x.get("name"),180); cur=clean(x.get("currency","USD"),3).upper(); billing=clean(x.get("billing_type","one_time"),20)
+ try: price=int(x.get("price_minor",0))
+ except (ValueError,TypeError):return JSONResponse({"error":"price_minor must be integer"},400)
+ if not name or len(cur)!=3 or billing not in {"one_time","monthly","yearly"} or price<0:return JSONResponse({"error":"invalid service name, currency, billing type or price"},400)
+ d=await dbopen()
+ try:
+  i=ident(); t=now(); await d.execute("INSERT INTO agency_services VALUES(?,?,?,?,?,?,?,?,?,?)",(i,name,clean(x.get("description"),4000),clean(x.get("category"),80),cur,price,billing,1,t,t)); await d.commit()
+  row=await (await d.execute("SELECT * FROM agency_services WHERE id=?",(i,))).fetchone(); return {"item":dict(row)}
+ finally:await d.close()
+@router.patch("/services/{i}")
+async def edit_service(i:str,r:Request):
+ x=await r.json(); d=await dbopen()
+ try:
+  old=await (await d.execute("SELECT * FROM agency_services WHERE id=?",(i,))).fetchone()
+  if not old:return JSONResponse({"error":"service not found"},404)
+  try:price=int(x.get("price_minor",old["price_minor"]))
+  except (ValueError,TypeError):return JSONResponse({"error":"invalid price"},400)
+  if price<0:return JSONResponse({"error":"price cannot be negative"},400)
+  await d.execute("UPDATE agency_services SET name=?,description=?,category=?,price_minor=?,active=?,updated_at=? WHERE id=?",(clean(x.get("name",old["name"]),180) or old["name"],clean(x.get("description",old["description"]),4000),clean(x.get("category",old["category"]),80),price,int(bool(x.get("active",old["active"]))),now(),i)); await d.commit(); return {"success":True}
+ finally:await d.close()
+@router.get("/proposals")
+async def proposals(client_id:str=""):
+ d=await dbopen()
+ try:
+  q="SELECT p.*,c.name AS client_name FROM agency_proposals p JOIN agency_clients c ON c.id=p.client_id"+(" WHERE p.client_id=?" if client_id else "")+" ORDER BY p.created_at DESC"
+  rows=await (await d.execute(q,(client_id,) if client_id else ())).fetchall(); return {"items":[dict(x) for x in rows]}
+ finally:await d.close()
+@router.post("/proposals")
+async def add_proposal(r:Request):
+ x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
+ if not c or not title or len(currency)!=3 or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
+ try:
+  total=0; normalized=[]
+  for line in lines:
+   desc=clean(line.get("description"),500); qty=float(line.get("quantity",1)); unit=int(line.get("unit_price_minor",0))
+   if not desc or qty<=0 or qty>100000 or unit<0:raise ValueError("invalid proposal line")
+   amount=round(qty*unit); total+=amount; normalized.append({"description":desc,"quantity":qty,"unit_price_minor":unit,"line_total_minor":amount,"service_id":line.get("service_id")})
+  valid=datecheck(x.get("valid_until"))
+ except (ValueError,TypeError) as e:return JSONResponse({"error":str(e)},400)
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
+  p=clean(x.get("project_id"),64)
+  if p and not await exists(d,"agency_projects",p):return JSONResponse({"error":"project not found"},404)
+  i=ident(); t=now()
+  await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t)); await d.commit()
+  return {"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
+ finally:await d.close()
+@router.patch("/proposals/{i}")
+async def edit_proposal(i:str,r:Request):
+ x=await r.json(); status=clean(x.get("status","draft"),20)
+ if status not in {"draft","approved","rejected","expired"}:return JSONResponse({"error":"invalid proposal status"},400)
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_proposals",i):return JSONResponse({"error":"proposal not found"},404)
+  await d.execute("UPDATE agency_proposals SET status=?,notes=?,updated_at=? WHERE id=?",(status,clean(x.get("notes"),5000),now(),i)); await d.commit()
+  return {"success":True,"status":status,"message":"Internal status only; no client notification sent."}
+ finally:await d.close()
+@router.get("/onboarding")
+async def onboarding(client_id:str):
+ d=await dbopen()
+ try:
+  rows=await (await d.execute("SELECT * FROM agency_onboarding_items WHERE client_id=? ORDER BY sort_order,created_at",(client_id,))).fetchall(); return {"items":[dict(x) for x in rows]}
+ finally:await d.close()
+@router.post("/onboarding")
+async def add_onboarding(r:Request):
+ x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); d=await dbopen()
+ try:
+  if not title:return JSONResponse({"error":"title is required"},400)
+  if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
+  i=ident(); t=now(); await d.execute("INSERT INTO agency_onboarding_items VALUES(?,?,?,?,?,?,?,?,?)",(i,c,title,clean(x.get("description"),2000),"todo",int(x.get("sort_order") or 0),"",t,t)); await d.commit()
+  row=await (await d.execute("SELECT * FROM agency_onboarding_items WHERE id=?",(i,))).fetchone(); return {"item":dict(row)}
+ finally:await d.close()
+@router.patch("/onboarding/{i}")
+async def edit_onboarding(i:str,r:Request):
+ x=await r.json(); status=clean(x.get("status","todo"),20)
+ if status not in {"todo","in_progress","done","blocked"}:return JSONResponse({"error":"invalid status"},400)
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_onboarding_items",i):return JSONResponse({"error":"item not found"},404)
+  await d.execute("UPDATE agency_onboarding_items SET status=?,completed_at=?,updated_at=? WHERE id=?",(status,now() if status=="done" else "",now(),i)); await d.commit(); return {"success":True,"status":status}
+ finally:await d.close()

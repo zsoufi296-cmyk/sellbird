@@ -5099,3 +5099,8 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
                     proxy_headers=False, server_header=False, date_header=False)
     finally:
         dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)
+
+
+# Advanced agency workspace APIs: internal records only, no external side effects.
+from sellbird.agency_advanced import router as agency_advanced_router
+app.include_router(agency_advanced_router)
