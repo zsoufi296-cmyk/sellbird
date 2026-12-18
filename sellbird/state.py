@@ -1284,6 +1284,23 @@ class StateManager:
                 row["project_data"] = json.loads(row.pop("project_data_json"))
         return rows
 
+    async def get_website_version(self, website_id: str, version: int) -> dict | None:
+        import json
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT id, website_id, version, project_data_json, change_note, created_at
+                   FROM agency_website_versions
+                   WHERE website_id = ? AND version = ?""",
+                (website_id, int(version)),
+            ) as cursor:
+                row = await cursor.fetchone()
+                if row is None:
+                    return None
+                record = dict(row)
+        record["project_data"] = json.loads(record.pop("project_data_json"))
+        return record
+
     # ── Prospects (Contacts) ──
 
     @staticmethod
