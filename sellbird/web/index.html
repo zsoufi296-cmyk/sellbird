@@ -882,6 +882,7 @@
 </div>
 
 <script src="/static/vendor/grapes.min.js"></script>
+<script src="/static/vendor/jszip.min.js"></script>
 <dialog id="website-editor-dialog" class="website-editor-dialog" aria-labelledby="website-editor-title">
   <div class="website-editor-shell">
     <header class="website-editor-header">
@@ -895,7 +896,7 @@
         <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Mobile')">Mobile</button>
         <select id="website-editor-page-select" class="form-input website-editor-page-select" aria-label="Select website page" onchange="selectAgencyWebsitePage(this.value)"><option value="">Home</option></select>
         <button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyWebsitePage()">Add page</button>
-        <button class="btn btn-secondary btn-sm" type="button" onclick="exportAgencyWebsiteHtml()">Export HTML</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="exportAgencyWebsiteSite()">Export site ZIP</button>
         <button class="btn btn-primary btn-sm" id="website-editor-save" type="button" onclick="saveAgencyWebsiteEditor()">Save version</button>
         <button class="btn btn-ghost btn-sm" type="button" onclick="closeAgencyWebsiteEditor()" aria-label="Close website editor">Close</button>
       </div>
