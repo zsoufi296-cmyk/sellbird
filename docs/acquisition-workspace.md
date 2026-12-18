@@ -61,9 +61,8 @@ Discovery costs are recorded as integer micro-units and grouped by currency; dif
 
 ## Next engineering steps
 
-1. Add saved cohorts with auditable filter definitions and membership snapshots.
-2. Add signal definitions and configurable, versioned rules with test fixtures.
-3. Add multi-source company research ingestion with source attribution and freshness.
-4. Extend audits with safe page selection and optional Lighthouse-compatible local reports.
-5. Add personalization briefs and demo-site generation from verified company evidence.
-6. Add notifications through an explicitly selected local/push channel, keeping external communication disabled.
+1. Add signal definitions and configurable, versioned rules with test fixtures.
+2. Add multi-source company research ingestion with source attribution and freshness.
+3. Extend audits with safe page selection and optional Lighthouse-compatible local reports.
+4. Connect verified acquisition evidence to the existing demo-site generator.
+5. Add notifications through an explicitly selected local/push channel, keeping external communication disabled.
