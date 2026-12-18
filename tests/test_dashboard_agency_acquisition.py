@@ -287,6 +287,29 @@ def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, 
     assert "not permission to contact" in result["note"]
 
 
+def test_stale_website_audit_is_not_used_for_lead_scoring(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    async def save_stale_audit():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                """INSERT INTO agency_website_audits
+                (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("stale-audit-test",company_id,"https://existing.example/","scanned",5,"[]",
+                 "Old audit","[]","2000-01-01T00:00:00"),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+    asyncio.run(save_stale_audit())
+
+    result = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
+    assert not any(reason["rule"] == "website_audit_gap" for reason in result["reasons"])
+    stale = next(reason for reason in result["reasons"] if reason["rule"] == "stale_website_audit")
+    assert "older than 180 days" in stale["evidence"]
+
+
 def test_stale_observations_are_excluded_from_scoring_with_explanation(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     for fact_type in ("SLOW_SITE","BOOKING_MISSING"):
