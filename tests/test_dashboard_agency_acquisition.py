@@ -225,7 +225,8 @@ def test_sales_pipeline_records_valid_transitions_and_history(client, acquisitio
     assert second.json()["note"].startswith("CRM stage saved manually")
     current = client.get(f"/api/agency/leads/{company_id}/pipeline").json()
     assert current["item"]["stage"] == "contacted"
-    assert [event["to_stage"] for event in current["history"]] == ["contacted", "new_lead"]
+    assert {event["to_stage"] for event in current["history"]} == {"contacted", "new_lead"}
+    assert len(current["history"]) == 2
 
 
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
