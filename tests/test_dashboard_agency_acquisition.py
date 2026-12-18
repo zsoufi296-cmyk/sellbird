@@ -291,3 +291,28 @@ def test_prospect_demo_reports_local_model_unavailable(client, acquisition_env, 
     )
     assert response.status_code == 503
     assert response.json()["code"] == "local_model_unavailable"
+
+
+def test_native_sellbird_observations_are_visible_and_used_by_acquisition(client, acquisition_env):
+    async def add_native_fact():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.upsert_signal_code(
+            "BOOKING_MISSING", label="Booking missing", status="confirmed"
+        )
+        await state.add_observation(
+            "BOOKING_MISSING",
+            company_id=acquisition_env["company_id"],
+            collector="website_profile",
+            value_text="No booking flow detected",
+            confidence=0.9,
+            evidence_url="https://existing.example/contact",
+        )
+
+    asyncio.run(add_native_fact())
+    company_id = acquisition_env["company_id"]
+    observations = client.get(f"/api/agency/leads/{company_id}/observations").json()["items"]
+    assert any(item["fact_type"] == "BOOKING_MISSING" and item["origin"] == "sellbird_signal"
+               for item in observations)
+    decision = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
+    assert any(reason["rule"] == "verified_pain_signals" for reason in decision["reasons"])
