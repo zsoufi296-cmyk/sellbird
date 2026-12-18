@@ -840,9 +840,7 @@ def _fetch_robots(raw_url: str):
         encoding = (response.getheader("Content-Encoding") or "identity").lower()
         if encoding not in {"", "identity"}:
             raise ValueError("compressed robots.txt responses are not accepted")
-        body = response.read(256 * 1024 + 1)
-        if len(body) > 256 * 1024:
-            raise ValueError("robots.txt exceeds the 256 KB limit; scan blocked")
+        body = _read_scan_body(response, connection, 256 * 1024, deadline, "robots.txt")
         text = body.decode("utf-8", errors="replace")
         parser = urllib.robotparser.RobotFileParser()
         parser.set_url(robots_url)
