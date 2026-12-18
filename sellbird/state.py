@@ -3979,6 +3979,17 @@ class StateManager:
                 ),
             )
             await db.commit()
+        # New conversations can already carry a classified intent (for example,
+        # accepted_offer/closing). Sync after the durable insert so Handler's
+        # first-time reply path does not depend on a later UPDATE to reach CRM.
+        try:
+            await self._sync_agency_company_pipeline(
+                convo.prospect_id, convo.intent, convo.stage
+            )
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not synchronize agency CRM from new conversation %s", convo.id
+            )
         return convo.id
 
     async def get_conversation(self, convo_id: str) -> Conversation | None:
