@@ -759,3 +759,195 @@ async def scan_company_website(company_id: str):
                 "safety":"One public HTML page only. No JavaScript, forms, assets, login pages or private-network targets were accessed."}
     finally:
         await db.close()
+
+
+# ── Saved cohorts: auditable, repeatable company segments ────────────────────
+COHORT_FIELDS = {
+    "industry": "industry",
+    "location": "location",
+    "source": "source",
+    "company_size": "company_size",
+    "domain": "domain",
+    "name": "name",
+    "website": "website",
+}
+COHORT_OPERATORS = {"equals", "contains", "in", "has_value"}
+
+
+async def _ensure_cohorts(db):
+    await db.executescript("""
+    CREATE TABLE IF NOT EXISTS agency_cohorts (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+      rules_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agency_cohort_snapshots (
+      id TEXT PRIMARY KEY, cohort_id TEXT NOT NULL REFERENCES agency_cohorts(id) ON DELETE CASCADE,
+      member_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS agency_cohort_members (
+      snapshot_id TEXT NOT NULL REFERENCES agency_cohort_snapshots(id) ON DELETE CASCADE,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      company_name TEXT NOT NULL, domain TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(snapshot_id, company_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_cohort_snapshots
+      ON agency_cohort_snapshots(cohort_id, created_at DESC);
+    """)
+
+
+def _cohort_where(rules):
+    if not isinstance(rules, list) or len(rules) > 20:
+        raise ValueError("rules must be a list containing at most 20 conditions")
+    clauses, params = [], []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise ValueError("each cohort rule must be an object")
+        field = _clean(rule.get("field"), 40)
+        op = _clean(rule.get("operator"), 20)
+        if field not in COHORT_FIELDS or op not in COHORT_OPERATORS:
+            raise ValueError("unsupported cohort field or operator")
+        column = COHORT_FIELDS[field]
+        if op == "has_value":
+            clauses.append(f"trim(COALESCE({column},'')) != ''")
+            continue
+        value = rule.get("value")
+        if op == "in":
+            if not isinstance(value, list) or not value or len(value) > 20:
+                raise ValueError("the 'in' operator requires 1-20 values")
+            clean_values = [_clean(item, 180) for item in value]
+            if any(not item for item in clean_values):
+                raise ValueError("cohort values cannot be empty")
+            clauses.append(f"{column} IN ({','.join('?' for _ in clean_values)})")
+            params.extend(clean_values)
+        else:
+            value = _clean(value, 180)
+            if not value:
+                raise ValueError("cohort rule value is required")
+            if op == "equals":
+                clauses.append(f"lower(trim(COALESCE({column},'')))=lower(trim(?))")
+                params.append(value)
+            else:
+                clauses.append(f"{column} LIKE ? ESCAPE '\\'")
+                escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                params.append("%" + escaped + "%")
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+
+@router.get("/cohorts")
+async def list_cohorts():
+    db = await _db()
+    try:
+        await _ensure_cohorts(db)
+        rows = await (await db.execute("""
+            SELECT c.*, s.id AS latest_snapshot_id, s.member_count AS latest_member_count,
+                   s.created_at AS latest_refreshed_at
+            FROM agency_cohorts c
+            LEFT JOIN agency_cohort_snapshots s ON s.id=(
+              SELECT id FROM agency_cohort_snapshots WHERE cohort_id=c.id
+              ORDER BY created_at DESC LIMIT 1
+            )
+            ORDER BY c.updated_at DESC
+        """)).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["rules"] = json.loads(item.pop("rules_json"))
+            items.append(item)
+        return {"items": items}
+    finally:
+        await db.close()
+
+
+@router.post("/cohorts")
+async def create_cohort(request: Request):
+    try:
+        payload = await request.json()
+        name = _clean(payload.get("name"), 120)
+        description = _clean(payload.get("description"), 1000)
+        rules = payload.get("rules", [])
+        where, params = _cohort_where(rules)
+        if not name:
+            raise ValueError("cohort name is required")
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    cohort_id, stamp = _id(), _now()
+    db = await _db()
+    try:
+        await _ensure_cohorts(db)
+        await db.execute(
+            "INSERT INTO agency_cohorts(id,name,description,rules_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+            (cohort_id, name, description, json.dumps(rules, ensure_ascii=False), stamp, stamp)
+        )
+        await db.commit()
+        return {"id": cohort_id, "success": True,
+                "message": "Cohort saved. Refresh it to create a dated membership snapshot."}
+    finally:
+        await db.close()
+
+
+@router.post("/cohorts/{cohort_id}/refresh")
+async def refresh_cohort(cohort_id: str):
+    db = await _db()
+    try:
+        await _ensure_cohorts(db)
+        cohort = await (await db.execute(
+            "SELECT rules_json FROM agency_cohorts WHERE id=?", (cohort_id,)
+        )).fetchone()
+        if not cohort:
+            return JSONResponse({"error": "cohort not found"}, 404)
+        try:
+            rules = json.loads(cohort["rules_json"])
+            where, params = _cohort_where(rules)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            return JSONResponse({"error": "stored cohort rules are invalid: " + str(exc)}, 400)
+        await db.execute("BEGIN IMMEDIATE")
+        rows = await (await db.execute(
+            "SELECT id,name,domain FROM companies" + where + " ORDER BY lower(name),id",
+            tuple(params)
+        )).fetchall()
+        snapshot_id, stamp = _id(), _now()
+        await db.execute(
+            "INSERT INTO agency_cohort_snapshots(id,cohort_id,member_count,created_at) VALUES(?,?,?,?)",
+            (snapshot_id, cohort_id, len(rows), stamp)
+        )
+        await db.executemany(
+            "INSERT INTO agency_cohort_members(snapshot_id,company_id,company_name,domain) VALUES(?,?,?,?)",
+            [(snapshot_id, row["id"], row["name"], row["domain"] or "") for row in rows]
+        )
+        await db.execute("UPDATE agency_cohorts SET updated_at=? WHERE id=?", (stamp, cohort_id))
+        await db.commit()
+        return {"snapshot_id": snapshot_id, "member_count": len(rows),
+                "created_at": stamp, "message": "Membership snapshot saved; no company was contacted."}
+    finally:
+        await db.close()
+
+
+@router.get("/cohorts/{cohort_id}/members")
+async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
+    db = await _db()
+    try:
+        await _ensure_cohorts(db)
+        cohort = await (await db.execute(
+            "SELECT id FROM agency_cohorts WHERE id=?", (cohort_id,)
+        )).fetchone()
+        if not cohort:
+            return JSONResponse({"error": "cohort not found"}, 404)
+        if snapshot_id:
+            snapshot = await (await db.execute(
+                "SELECT id,member_count,created_at FROM agency_cohort_snapshots WHERE id=? AND cohort_id=?",
+                (snapshot_id, cohort_id)
+            )).fetchone()
+        else:
+            snapshot = await (await db.execute(
+                "SELECT id,member_count,created_at FROM agency_cohort_snapshots WHERE cohort_id=? ORDER BY created_at DESC LIMIT 1",
+                (cohort_id,)
+            )).fetchone()
+        if not snapshot:
+            return {"snapshot": None, "items": []}
+        rows = await (await db.execute(
+            "SELECT company_id,company_name,domain FROM agency_cohort_members WHERE snapshot_id=? ORDER BY lower(company_name)",
+            (snapshot["id"],)
+        )).fetchall()
+        return {"snapshot": dict(snapshot), "items": [dict(row) for row in rows]}
+    finally:
+        await db.close()
