@@ -6,6 +6,8 @@ call hosted/paid AI providers. Every verified fact retains its source URL.
 """
 from __future__ import annotations
 
+import ipaddress
+import json
 import math
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -37,8 +39,19 @@ def _fresh(value, now: datetime) -> bool:
 def _public_http_url(value) -> bool:
     try:
         parsed = urlsplit(str(value or "").strip())
-        return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and not parsed.username and not parsed.password
-    except ValueError:
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            return False
+        host = parsed.hostname.encode("idna").decode("ascii").lower().rstrip(".")
+        try:
+            address = ipaddress.ip_address(host)
+            if not address.is_global:
+                return False
+        except ValueError:
+            if "." not in host or host in {"localhost"} or host.endswith(".local"):
+                return False
+        _ = parsed.port
+        return True
+    except (ValueError, UnicodeError):
         return False
 
 
@@ -104,7 +117,7 @@ class ResearchAgent:
             if audit_status == "fresh":
                 try:
                     raw_findings = audit.get("findings_json") or "[]"
-                    parsed_findings = __import__("json").loads(raw_findings) if isinstance(raw_findings, str) else raw_findings
+                    parsed_findings = json.loads(raw_findings) if isinstance(raw_findings, str) else raw_findings
                     if not isinstance(parsed_findings, list):
                         parsed_findings = []
                 except (TypeError, ValueError):
@@ -128,11 +141,14 @@ class ResearchAgent:
                             "status": "requires_manual_confirmation",
                         })
 
-        known_codes = {code for code in latest_by_fact if code in {
-            "services", "service_list", "products", "product_list", "target_customer",
-            "customer_segment", "technology", "tech_stack", "booking_provider",
-            "booking_link", "contact_path", "decision_maker",
-        }}
+        known_codes = {
+            item["fact_type"].casefold() for item in verified_facts
+            if item["fact_type"].casefold() in {
+                "services", "service_list", "products", "product_list", "target_customer",
+                "customer_segment", "technology", "tech_stack", "booking_provider",
+                "booking_link", "contact_path", "decision_maker",
+            }
+        }
         unknowns = []
         for label, codes in (
             ("Services offered", {"services", "service_list", "products", "product_list"}),
