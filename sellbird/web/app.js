@@ -2580,6 +2580,33 @@ async function addAgencyWebsite() {
   loadAgencyWebsites();
 }
 
+async function generateAgencyWebsiteWithLocalModel() {
+  const projectId=document.getElementById('website-project').value;
+  const businessName=document.getElementById('website-business').value.trim();
+  const name=document.getElementById('website-name').value.trim()||businessName;
+  const services=document.getElementById('website-services').value.split(',').map(x=>x.trim()).filter(Boolean).slice(0,8);
+  const description=document.getElementById('website-description').value.trim();
+  if(!projectId||!businessName||!description||!services.length){showToast('Choose a project and complete business name, description and at least one service.','error');return;}
+  const button=document.getElementById('website-ai-generate');button.disabled=true;
+  const result=await api('/api/agency/websites/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    project_id:projectId,name,slug:document.getElementById('website-slug').value.trim(),
+    model:document.getElementById('website-local-model').value.trim()||'qwen2.5:3b',
+    brief:{
+      business_name:businessName,
+      industry:document.getElementById('website-template').value,
+      audience:document.getElementById('website-audience').value,
+      description,services,
+      location:document.getElementById('website-location').value,
+      call_to_action:document.getElementById('website-cta').value
+    }
+  })});
+  button.disabled=false;
+  if(!result||!result.success){showToast(failMsg(result,'Local website generation failed.'),'error');return;}
+  ['website-name','website-slug','website-business','website-audience','website-description','website-services','website-location','website-cta'].forEach(id=>document.getElementById(id).value='');
+  showToast('Local model generated a four-page editable draft. Review every claim before publishing.','success');
+  loadAgencyWebsites();
+}
+
 let agencyWebsiteEditor = null;
 let agencyWebsiteEditorId = '';
 let agencyWebsiteEditorVersion = 0;
