@@ -986,6 +986,33 @@ def test_booked_meeting_advances_company_crm_automatically(client, acquisition_e
     assert current.json()["item"]["stage"] == "meeting"
 
 
+def test_new_classified_conversation_advances_company_crm_without_followup_update(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name":"Jordan","last_name":"Example","title":"Founder",
+        "email":"jordan@example.com","source_url":"https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    client.get(f"/api/agency/leads/{company_id}/pipeline")
+
+    async def record_first_classified_reply():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id,"replied")
+        conversation = Conversation(
+            id="",prospect_id=contact_id,intent="accepted_offer",stage="closing"
+        )
+        await state.add_conversation(conversation)
+
+    asyncio.run(record_first_classified_reply())
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert current.status_code == 200
+    assert current.json()["item"]["stage"] == "negotiation"
+    assert [event["to_stage"] for event in current.json()["history"]] == [
+        "negotiation", "proposal", "interested"
+    ]
+
+
 def test_classified_accepted_offer_advances_company_crm_to_negotiation(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
