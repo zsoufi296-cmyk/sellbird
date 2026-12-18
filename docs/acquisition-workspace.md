@@ -28,6 +28,12 @@ All routes are under `/api/agency` and inherit the dashboard authentication midd
 - `GET /leads/{company_id}/decisions`
 - `POST /discovery/costs`
 - `GET /discovery/summary`
+- `GET /cohorts`
+- `POST /cohorts`
+- `POST /cohorts/{cohort_id}/refresh`
+- `GET /cohorts/{cohort_id}/members`
+- `POST /leads/{company_id}/personalize`
+- `GET /leads/{company_id}/personalizations`
 
 ## Website scanner safety
 
@@ -47,10 +53,10 @@ Discovery costs are recorded as integer micro-units and grouped by currency; dif
 
 - Discovery is manual JSON import; no third-party search provider is configured.
 - Company intelligence is recorded through observations and website scanning; broad multi-source research automation is not yet implemented.
-- Cohort builder and configurable rule authoring are not yet implemented.
+- Cohorts support saved AND-conditions over allow-listed company fields and immutable dated membership snapshots; complex nested logic and a visual rule builder remain future work.
 - Website scanning is a single-page technical audit, not a full multi-page crawler or Lighthouse replacement.
 - The AI reasoning layer is not yet connected to the deterministic rules.
-- Personalization and outreach message drafting remain separate follow-on work.
+- Personalization produces editable evidence-linked briefs and message drafts only; it does not send them.
 - No mailbox is accessed, no email is sent or read, no WhatsApp message is sent, no site is published, and no paid service is called by this acquisition workspace.
 
 ## Next engineering steps
