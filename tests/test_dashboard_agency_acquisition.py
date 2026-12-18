@@ -504,6 +504,26 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
     assert terminal.json()["stage"] == "won"
 
 
+def test_opted_out_contact_never_advances_company_crm(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Sam", "last_name": "Example", "title": "Manager",
+        "email": "sam@example.com", "source_url": "https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    client.get(f"/api/agency/leads/{company_id}/pipeline")
+    async def update_status(status):
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id,status)
+    asyncio.run(update_status("opted_out"))
+    asyncio.run(update_status("replied"))
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert current.json()["item"]["stage"] == "new_lead"
+    saved = asyncio.run(StateManager(db_path=str(dash.DB_PATH)).get_prospect(contact_id))
+    assert saved.status == "opted_out"
+
+
 def test_manual_pipeline_sync_reconciles_contact_replies_recorded_before_crm_setup(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
