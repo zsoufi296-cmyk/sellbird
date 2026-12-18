@@ -2965,6 +2965,7 @@ async function loadAgencyProjects() {
       '<option value="' + escHtml(c.id) + '">' + escHtml(c.company_name) + '</option>').join('');
   clientSelect.disabled = !clients.length;
   document.getElementById('project-add').disabled = !clients.length;
+  await loadAgencyTasks(projects);
   if (!projects.length) {
     list.innerHTML = emptyState(icon('companies'), 'No projects yet',
       'Add a client first, then create its first delivery project.');
@@ -3042,6 +3043,88 @@ async function saveAgencyProjectNotes(projectId) {
   }
   showToast('Project notes saved.', 'success');
   loadAgencyProjects();
+}
+
+const AGENCY_TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'];
+
+async function loadAgencyTasks(projects) {
+  const list = document.getElementById('agency-tasks-list');
+  const projectSelect = document.getElementById('task-project');
+  if (!list || !projectSelect) return;
+  projectSelect.innerHTML = '<option value="">Choose a project…</option>' +
+    projects.map(p => '<option value="' + escHtml(p.id) + '">' +
+      escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
+  projectSelect.disabled = !projects.length;
+  document.getElementById('task-add').disabled = !projects.length;
+  const tasks = await api('/api/agency/tasks?limit=500');
+  if (!Array.isArray(tasks)) { list.innerHTML = offlineState(); return; }
+  if (!tasks.length) {
+    list.innerHTML = emptyState(icon('check'), 'No delivery tasks yet',
+      'Add the first task to break a client project into manageable work.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Task</th><th>Project / client</th><th>Priority</th><th>Due</th><th>Status</th></tr></thead><tbody>' +
+    tasks.map(task => '<tr><td><b>' + escHtml(task.title) + '</b><div class="muted">' +
+      escHtml(task.assigned_to || 'Unassigned') + '</div></td><td>' + escHtml(task.project_name) +
+      '<div class="muted">' + escHtml(task.company_name) + '</div></td><td>' +
+      badge(task.priority) + '</td><td>' + escHtml(task.due_date || '—') + '</td><td>' +
+      '<select class="form-input" aria-label="Task status for ' + escHtml(task.title) +
+      '" onchange="updateAgencyTaskStatus(' + jsq(task.id) + ', this.value)">' +
+      AGENCY_TASK_STATUSES.map(status => '<option value="' + status + '"' +
+        (status === task.status ? ' selected' : '') + '>' +
+        status.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') +
+        '</option>').join('') + '</select></td></tr>').join('') + '</tbody></table></div>';
+}
+
+async function addAgencyTask() {
+  const projectId = document.getElementById('task-project').value;
+  const title = document.getElementById('task-title').value.trim();
+  if (!projectId || !title) {
+    showToast('Choose a project and enter a task title.', 'error');
+    return;
+  }
+  const button = document.getElementById('task-add');
+  button.disabled = true;
+  const result = await api('/api/agency/tasks', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      project_id: projectId,
+      title,
+      priority: document.getElementById('task-priority').value,
+      due_date: document.getElementById('task-due').value,
+      assigned_to: document.getElementById('task-assignee').value,
+    }),
+  });
+  button.disabled = false;
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not create task.'), 'error');
+    return;
+  }
+  document.getElementById('task-title').value = '';
+  document.getElementById('task-due').value = '';
+  document.getElementById('task-assignee').value = '';
+  showToast('Delivery task created.', 'success');
+  const projects = await api('/api/agency/projects?limit=500');
+  if (Array.isArray(projects)) loadAgencyTasks(projects);
+}
+
+async function updateAgencyTaskStatus(taskId, status) {
+  if (!AGENCY_TASK_STATUSES.includes(status)) return;
+  const result = await api('/api/agency/tasks/' + encodeURIComponent(taskId), {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({status}),
+  });
+  if (!result || !result.success) {
+    showToast(failMsg(result, 'Could not update task status.'), 'error');
+    const projects = await api('/api/agency/projects?limit=500');
+    if (Array.isArray(projects)) loadAgencyTasks(projects);
+    return;
+  }
+  showToast('Task status updated.', 'success');
+  const projects = await api('/api/agency/projects?limit=500');
+  if (Array.isArray(projects)) loadAgencyTasks(projects);
 }
 
 const COMPANIES_PER_PAGE = 50;
