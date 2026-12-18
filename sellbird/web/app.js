@@ -7068,17 +7068,19 @@ async function selectAgencyAcquisitionCompany(companyId) {
   selectedAcquisitionCompanyId = companyId;
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
-  const [observations, audits, decisions] = await Promise.all([
+  const [observations, audits, decisions, demos] = await Promise.all([
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
   ]);
-  if (!observations || !audits || !decisions) { panel.innerHTML = offlineState(); return; }
-  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [];
+  if (!observations || !audits || !decisions || !demos) { panel.innerHTML = offlineState(); return; }
+  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [], demoItems = demos.items || [];
   panel.innerHTML =
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
     '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
     '<h3>Observations (' + obs.length + ')</h3>' +
     (obs.length ? '<div class="table-card"><table><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
@@ -7105,7 +7107,14 @@ async function selectAgencyAcquisitionCompany(companyId) {
       escHtml(d.decision.toUpperCase()) + ' · ' + Number(d.score) + '/100</b><p class="muted">' +
       escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
       '<p class="muted">This company has not been evaluated yet.</p>') +
-    '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>';
+    '<p class="muted">Website audits include the safe single-page public HTML scanner. Broader multi-page performance audits remain future work.</p>' +
+     '<h3>Prospect demo websites (' + demoItems.length + ')</h3>' +
+     (demoItems.length ? demoItems.map(d => '<div class="card"><b>' + escHtml(d.name) + '</b><p class="muted">Version ' +
+       Number(d.current_version) + ' · ' + escHtml(d.status) + ' · Local model: ' + escHtml(d.model) + '</p>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
+       jsq(d.id) + ',' + Number(d.current_version) + ')">Preview sandbox</button></div>').join('') :
+       '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
+     '<div id="agency-acq-demo-preview"></div>';
 }
 
 async function addAgencyAcquisitionObservation() {
@@ -7279,4 +7288,40 @@ async function createAgencyLeadPersonalization() {
   draft.append(heading, note, report, message, followup);
   panel.prepend(draft);
   showToast('Personalized report and message drafts prepared locally.', 'success');
+}
+
+
+async function generateAgencyProspectDemo() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/demos/generate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({model: 'qwen2.5:3b'}),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Local demo generation failed. Check Ollama.', 'error');
+    return;
+  }
+  showToast('Private concept demo generated locally. Not published.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+async function previewAgencyProspectDemo(demoId, version) {
+  const panel = document.getElementById('agency-acq-demo-preview');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/preview?version=' + Number(version || 0));
+  if (!data || data.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(data?.error || 'Preview unavailable.') + '</p>';
+    return;
+  }
+  const frame = document.createElement('iframe');
+  frame.title = 'Unofficial prospect concept website preview';
+  frame.setAttribute('sandbox', '');
+  frame.style.width = '100%';
+  frame.style.height = '720px';
+  frame.style.border = '1px solid var(--line)';
+  frame.style.borderRadius = '12px';
+  frame.srcdoc = data.html;
+  panel.innerHTML = '<h3>Sandboxed concept preview · version ' + Number(data.version) + '</h3>';
+  panel.appendChild(frame);
 }
