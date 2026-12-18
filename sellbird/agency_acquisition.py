@@ -1012,6 +1012,11 @@ SCAN_SKIP_EXTENSIONS = {
 }
 
 
+def _scan_page_key(value: str):
+    parsed = urlsplit(value)
+    return parsed._replace(path=parsed.path or "/",query="",fragment="").geturl()
+
+
 def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
     """Extract a small set of same-origin HTML navigation links, never assets."""
     base = urlsplit(page_url)
@@ -1027,7 +1032,10 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
         if candidate.scheme not in {"http","https"} or not candidate.hostname:
             continue
         host = candidate.hostname.encode("idna").decode("ascii").lower().rstrip(".")
-        port = candidate.port or (443 if candidate.scheme == "https" else 80)
+        try:
+            port = candidate.port or (443 if candidate.scheme == "https" else 80)
+        except ValueError:
+            continue
         if host != base_host or port != base_port or candidate.username or candidate.password:
             continue
         if base.scheme == "https" and candidate.scheme != "https":
@@ -1036,8 +1044,8 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
         suffix = path.lower().rsplit("/",1)[-1]
         if "." in suffix and "." + suffix.rsplit(".",1)[-1] in SCAN_SKIP_EXTENSIONS:
             continue
-        normalized = candidate._replace(query="",fragment="").geturl()
-        if normalized in seen or normalized == page_url:
+        normalized = candidate._replace(path=candidate.path or "/",query="",fragment="").geturl()
+        if normalized in seen or _scan_page_key(normalized) == _scan_page_key(page_url):
             continue
         seen.add(normalized)
         links.append(normalized)
@@ -1049,7 +1057,7 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
 async def _scan_public_site(raw_url: str):
     """Scan up to five same-origin HTML pages under one operator-initiated budget."""
     started = time.monotonic()
-    queue, queued = [raw_url], {raw_url}
+    queue, queued = [raw_url], {_scan_page_key(raw_url)}
     pages, skipped, evidence = [], [], []
     while queue and len(pages) < SCAN_MAX_PAGES:
         if time.monotonic() - started >= SCAN_TOTAL_BUDGET_SECONDS:
@@ -1070,8 +1078,9 @@ async def _scan_public_site(raw_url: str):
             pages.append(report)
             evidence.append({"url":final_url,"description":"Fetched public HTML document; no scripts or assets executed.","captured_at":_now()})
             for link in _extract_internal_page_links(final_url,html):
-                if link not in queued and len(queued) < 100:
-                    queued.add(link)
+                link_key = _scan_page_key(link)
+                if link_key not in queued and len(queued) < 100:
+                    queued.add(link_key)
                     queue.append(link)
         except (ValueError,OSError,ssl.SSLError,http.client.HTTPException,TimeoutError) as exc:
             if not pages:
