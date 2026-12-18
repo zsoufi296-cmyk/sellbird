@@ -99,13 +99,21 @@ async def list_sales_pipeline(stage: str = "", limit: int = 200):
             params.append(stage)
         limit = max(1,min(int(limit),500))
         rows = await (await db.execute(
-            """SELECT p.*,c.name,c.domain,c.website,c.industry,c.location
-               FROM agency_sales_pipeline p JOIN companies c ON c.id=p.company_id"""
-            + where + " ORDER BY p.updated_at DESC LIMIT ?",
+            """SELECT COALESCE(p.id,'') AS id,c.id AS company_id,
+                      COALESCE(p.stage,'new_lead') AS stage,
+                      COALESCE(p.next_action,'') AS next_action,
+                      COALESCE(p.next_action_at,'') AS next_action_at,
+                      COALESCE(p.notes,'') AS notes,
+                      COALESCE(p.updated_at,c.updated_at) AS updated_at,
+                      p.created_at,c.name,c.domain,c.website,c.industry,c.location
+               FROM companies c LEFT JOIN agency_sales_pipeline p ON c.id=p.company_id"""
+            + where + " ORDER BY COALESCE(p.updated_at,c.updated_at) DESC LIMIT ?",
             (*params,limit)
         )).fetchall()
         counts = await (await db.execute(
-            "SELECT stage,COUNT(*) AS count FROM agency_sales_pipeline GROUP BY stage"
+            """SELECT COALESCE(p.stage,'new_lead') AS stage,COUNT(*) AS count
+               FROM companies c LEFT JOIN agency_sales_pipeline p ON c.id=p.company_id
+               GROUP BY COALESCE(p.stage,'new_lead')"""
         )).fetchall()
         return {"items":[dict(row) for row in rows],
                 "counts":{row["stage"]:row["count"] for row in counts},
