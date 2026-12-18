@@ -272,6 +272,13 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
     assert any(item["fact_type"] == "booking_link_not_detected" for item in observations)
 
 
+def test_scanner_rejects_scheme_mismatched_standard_ports():
+    with pytest.raises(ValueError, match="standard port"):
+        acquisition._fetch_public_html("https://public.example:80/")
+    with pytest.raises(ValueError, match="standard port"):
+        acquisition._fetch_robots("http://public.example:443/")
+
+
 def test_scanner_blocks_private_dns_results(monkeypatch):
     monkeypatch.setattr(acquisition.socket, "getaddrinfo", lambda *args, **kwargs: [
         (acquisition.socket.AF_INET, acquisition.socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))
