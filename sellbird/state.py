@@ -1554,6 +1554,77 @@ class StateManager:
         implied = deals.STAGE_FOR_STATUS.get(status)
         if implied:
             await self.set_stage(prospect_id, implied, reason=f"status: {status}")
+        await self._sync_agency_company_pipeline(prospect_id, status)
+
+    async def _sync_agency_company_pipeline(self, prospect_id: str, status: str):
+        """Advance the optional company CRM when a linked Sellbird contact changes state."""
+        target = (
+            "meeting" if status in {"meeting", "meeting_booked"} else
+            "interested" if status in {"interested", "replied", "accepted_offer"} else
+            "contacted" if status == "contacted" else ""
+        )
+        if not target or storage.manages_schema(self.db_path):
+            return
+        transitions = {
+            "new_lead": {"contacted", "interested", "qualified", "meeting", "lost"},
+            "contacted": {"interested", "qualified", "meeting", "lost"},
+            "interested": {"qualified", "meeting", "proposal", "lost"},
+            "qualified": {"meeting", "proposal", "negotiation", "lost"},
+            "meeting": {"proposal", "negotiation", "won", "lost"},
+            "proposal": {"negotiation", "won", "lost"},
+            "negotiation": {"won", "lost"},
+            "won": set(),
+            "lost": set(),
+        }
+        rank = {stage:index for index,stage in enumerate((
+            "new_lead","contacted","interested","qualified","meeting",
+            "proposal","negotiation","won","lost",
+        ))}
+        async with self._connect() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            tables = await (await db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN (?,?)",
+                ("agency_sales_pipeline","agency_sales_stage_events"),
+            )).fetchall()
+            if len(tables) != 2:
+                await db.rollback()
+                return
+            prospect = await (await db.execute(
+                "SELECT company_id FROM prospects WHERE id=?", (prospect_id,)
+            )).fetchone()
+            company_id = prospect[0] if prospect else ""
+            if not company_id:
+                await db.rollback()
+                return
+            current = await (await db.execute(
+                "SELECT stage FROM agency_sales_pipeline WHERE company_id=?", (company_id,)
+            )).fetchone()
+            old_stage = current[0] if current else "new_lead"
+            if (old_stage in {"won","lost"} or rank.get(target,-1) <= rank.get(old_stage,-1)
+                    or target not in transitions.get(old_stage,set())):
+                await db.rollback()
+                return
+            stamp = _utcnow().isoformat(timespec="seconds")
+            reason = f"Automatic sync from Sellbird contact status: {status}"
+            if current:
+                await db.execute(
+                    "UPDATE agency_sales_pipeline SET stage=?,updated_at=? WHERE company_id=?",
+                    (target,stamp,company_id),
+                )
+            else:
+                await db.execute(
+                    """INSERT INTO agency_sales_pipeline
+                    (id,company_id,stage,next_action,next_action_at,notes,updated_at,created_at)
+                    VALUES(?,?,?,'','','',?,?)""",
+                    (_new_id(),company_id,target,stamp,stamp),
+                )
+            await db.execute(
+                """INSERT INTO agency_sales_stage_events
+                (id,company_id,from_stage,to_stage,reason,created_at)
+                VALUES(?,?,?,?,?,?)""",
+                (_new_id(),company_id,old_stage,target,reason,stamp),
+            )
+            await db.commit()
 
     # ── Consent, the do-not-contact list for numbers, and texts ──
 
