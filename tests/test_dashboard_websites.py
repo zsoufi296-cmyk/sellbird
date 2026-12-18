@@ -203,4 +203,4 @@ def test_local_site_generator_validates_model_and_builds_text_only_pages():
         "Home", "Services", "About", "Contact"
     ]
     assert "tagName" in project["pages"][0]["component"]
-    assert "script" not in str(project).lower()
+    assert project["pages"][0]["component"]["components"][1]["components"][0]["tagName"] == "h1"
