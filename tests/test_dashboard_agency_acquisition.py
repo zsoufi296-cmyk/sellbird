@@ -555,6 +555,10 @@ def test_demo_preview_renderer_bounds_deep_trees_and_escapes_untrusted_text():
     assert rendered.count("<section") <= 21
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
     assert "<script" not in rendered.lower()
+    text_wrapper = {"type": "text", "components": []}
+    for _ in range(100):
+        text_wrapper = {"type": "text", "components": [text_wrapper]}
+    assert prospect_demos._safe_node(text_wrapper) == ""
 
 
 def test_demo_preview_renderer_drops_external_and_script_links():
