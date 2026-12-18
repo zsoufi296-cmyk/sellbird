@@ -7194,8 +7194,10 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
     '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
     '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build evidence research brief</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
     '<div id="agency-acq-email-readiness"></div>' +
+    '<div id="agency-acq-research-brief"></div>' +
     '<h3>People and contacts (' + contactItems.length + ')</h3>' +
     (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Phone</th><th>LinkedIn</th><th>Source</th></tr></thead><tbody>' +
       contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
@@ -7269,6 +7271,33 @@ async function selectAgencyAcquisitionCompany(companyId) {
        jsq(d.id) + ',' + Number(d.current_version) + ')">Run QA</button></div>').join('') :
        '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
      '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div><div id="agency-acq-demo-qa"></div>';
+}
+
+async function buildAgencyResearchBrief() {
+  if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-research-brief');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research', {method:'POST'});
+  if (!result || result.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research brief unavailable.') + '</p>';
+    return;
+  }
+  const facts = result.verified_facts || [];
+  const unverified = result.unverified_observations || [];
+  const unknowns = result.unknowns || [];
+  const hypotheses = result.opportunity_hypotheses || [];
+  panel.innerHTML = '<div class="card"><b>Research Agent · version ' + Number(result.version) + '</b>' +
+    '<p>' + escHtml(result.summary || '') + '</p>' +
+    '<p class="muted">Audit status: ' + escHtml(result.audit_status || 'unknown') + ' · ' + facts.length + ' verified facts</p>' +
+    '<h4>Source-linked facts</h4>' + (facts.length ? facts.map(fact => '<p><b>' + escHtml(fact.fact_type) + ':</b> ' + escHtml(fact.value) + ' · confidence ' + Number(fact.confidence).toFixed(2) +
+      (fact.source_url ? ' · <a href="' + escHtml(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current source-linked facts passed the verification threshold.</p>') +
+    '<h4>Opportunity hypotheses (manual confirmation required)</h4>' + (hypotheses.length ? hypotheses.map(item => '<p>' + escHtml(item.hypothesis) +
+      (item.evidence_url ? ' · <a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Audit evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current audit hypotheses.</p>') +
+    '<h4>Unknowns</h4>' + (unknowns.length ? '<ul>' + unknowns.map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' : '<p class="muted">No listed research gaps.</p>') +
+    (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
+    '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
+    '<p class="muted">' + escHtml(result.evidence_policy || '') + '</p></div>';
 }
 
 async function checkAgencyEmailReadiness() {
