@@ -5171,3 +5171,7 @@ app.include_router(agency_finance_router)
 # Internal appointment planning only; no external calendar invitations.
 from sellbird.agency_calendar import router as agency_calendar_router
 app.include_router(agency_calendar_router)
+
+# Client-scoped local asset library; files are never exposed as public static paths.
+from sellbird.agency_assets import router as agency_assets_router
+app.include_router(agency_assets_router)
