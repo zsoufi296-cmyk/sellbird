@@ -635,7 +635,21 @@
         </select>
       </div>
     </div>
-    <button class="btn btn-primary" type="button" id="website-add" onclick="addAgencyWebsite()">Create website draft</button>
+    <button class="btn btn-secondary" type="button" id="website-add" onclick="addAgencyWebsite()">Create basic starter draft</button>
+    <div class="subhead">Generate a website with a local AI model</div>
+    <p class="muted">Uses Ollama on this computer only. No paid API key is needed, but Ollama and the selected model must already be installed. Generated copy is an editable draft and must be reviewed.</p>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="website-business">Business / brand name</label><input class="form-input" id="website-business" maxlength="180" placeholder="Acme Property Group"></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="website-audience">Target audience</label><input class="form-input" id="website-audience" maxlength="500" placeholder="Home buyers and property owners"></div>
+      <div class="form-group"><label class="form-label" for="website-local-model">Local model</label><input class="form-input" id="website-local-model" maxlength="100" value="qwen2.5:3b"></div>
+    </div>
+    <div class="form-group"><label class="form-label" for="website-description">What does the business do?</label><textarea class="form-input" id="website-description" rows="3" maxlength="1800" placeholder="Describe the business, its experience and the value it provides. Do not include claims you cannot verify."></textarea></div>
+    <div class="form-row">
+      <div class="form-group" style="flex:2"><label class="form-label" for="website-services">Services (comma-separated)</label><input class="form-input" id="website-services" maxlength="1200" placeholder="Buying, selling, property valuation"></div>
+      <div class="form-group"><label class="form-label" for="website-location">City / service area (optional)</label><input class="form-input" id="website-location" maxlength="180" placeholder="Dubai"></div>
+      <div class="form-group"><label class="form-label" for="website-cta">Main call to action</label><input class="form-input" id="website-cta" maxlength="80" placeholder="Talk to our team"></div>
+    </div>
+    <button class="btn btn-primary" type="button" id="website-ai-generate" onclick="generateAgencyWebsiteWithLocalModel()">Generate editable website draft</button>
   </section>
   <section class="sec">
     <h2>Website drafts and saved versions</h2>
