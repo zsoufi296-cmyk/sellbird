@@ -1570,7 +1570,7 @@ class StateManager:
             )
 
     async def _sync_agency_company_pipeline(self, prospect_id: str, status: str):
-        """Advance the optional company CRM when a linked Sellbird contact changes state."""
+        """Advance the optional company CRM from linked contact or conversation activity."""
         target = (
             "meeting" if status in {"meeting", "meeting_booked"} else
             "proposal" if status == "accepted_offer" else
@@ -1620,7 +1620,7 @@ class StateManager:
                 await db.rollback()
                 return
             stamp = _utcnow().isoformat(timespec="seconds")
-            reason = f"Automatic sync from Sellbird contact status: {status}"
+            reason = f"Automatic sync from Sellbird activity: {status}"
             if current:
                 await db.execute(
                     "UPDATE agency_sales_pipeline SET stage=?,updated_at=? WHERE company_id=?",
