@@ -191,7 +191,7 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
 
 def _spreadsheet_safe_cell(value):
     text = str(value or "")
-    if text[:1] in {"=","+","-","@","\\t","\\r"}:
+    if text[:1] in {"=","+","-","@","\t","\r"}:
         return "'" + text
     return text
 
@@ -225,7 +225,7 @@ async def export_global_leads_csv(q: str = "", industry: str = "", location: str
             (*params,limit)
         )).fetchall()
         output = io.StringIO(newline="")
-        writer = csv.writer(output,lineterminator="\\r\\n")
+        writer = csv.writer(output,lineterminator="\r\n")
         headers = ["id","name","domain","website","industry","company_size","location",
                    "description","source","source_url","phone","external_id","created_at","updated_at"]
         writer.writerow(headers)
