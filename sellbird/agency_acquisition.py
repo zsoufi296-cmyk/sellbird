@@ -640,7 +640,7 @@ async def evaluate_lead(company_id: str):
             reasons.append({"rule":"verified_pain_signals","points":min(20,len(high)*10),"evidence":f"{len(high)} high-confidence pain signals"})
         score = max(0,min(100,score))
         decision = "accept" if score >= 60 else "review" if score >= 30 else "reject"
-        if not company["website"] and not all_observations:
+        if not company["website"] and not credible_observations:
             decision = "review"
         decision_id = _id()
         await db.execute(
