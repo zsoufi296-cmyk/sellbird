@@ -574,7 +574,7 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
       <meta name="viewport" content="width=device-width, initial-scale=1"></head>
       <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/">Home</a><a href="/contact">Contact us</a></body></html>"""
     monkeypatch.setattr(acquisition, "_fetch_robots", lambda url, deadline=None: (True, "https://existing.example/robots.txt"))
-    monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
+    monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url, deadline=None: (
         url, html, 200, len(html.encode("utf-8"))
     ))
     response = client.post(f"/api/agency/leads/{company_id}/scan", json={})
@@ -617,11 +617,11 @@ def test_multi_page_scanner_caps_same_origin_crawl_at_five_pages(monkeypatch):
 
 
 def test_multi_page_scanner_records_linked_page_robots_blocks(monkeypatch):
-    def fake_robots(url):
+    def fake_robots(url, deadline=None):
         if url.endswith("/private"):
             raise ValueError("robots.txt disallows this page; scan blocked")
         return True, "https://existing.example/robots.txt"
-    def fake_fetch(url):
+    def fake_fetch(url, deadline=None):
         links = '<a href="/contact">Contact</a><a href="/private">Private</a>' if url.endswith("/") else ""
         html = f"<html><head><title>Test</title></head><body><h1>Page</h1>{links}</body></html>"
         return url, html, 200, len(html.encode("utf-8"))
