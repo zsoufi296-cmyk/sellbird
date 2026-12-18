@@ -58,12 +58,19 @@ the roadmap:
   register.
 - **Tests authored:** fictional-data persistence and dashboard API tests for
   the client and project foundations.
+- **Website draft foundation:** project-owned website records, bounded editor
+  JSON payloads, append-only version history, protected local APIs, and a
+  dashboard register for creating drafts and viewing saved version summaries.
+- **Builder research:** `docs/website-builder-research.md` compares GrapesJS,
+  Webstudio, Craft.js and Payload CMS. GrapesJS core is the leading embedded
+  editor candidate; no dependency has been installed yet.
 
-These foundations do not yet implement service catalogues, proposals,
-onboarding checklists, tasks, milestones, artifact versioning, approvals,
-website generation, production deployment, invoicing or client logins. The
-tests have been added but must pass in a real test run before this work is
-considered validated.
+The current website screen creates and tracks drafts only. It does not yet
+provide the visual drag-and-drop editor, rendered preview, asset manager,
+HTML/CSS export, approval records or production deployment. Service
+catalogues, proposals, onboarding checklists, tasks, milestones, invoicing and
+client logins also remain future work. Tests have been authored but must pass
+in a real test run before this work is considered validated.
 
 ## Phased roadmap
 
