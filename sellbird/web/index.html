@@ -479,6 +479,35 @@
   </section>
 </div>
 
+<!-- Agency website studio drafts -->
+<div id="agencywebsites" class="section">
+  <div class="section-head">
+    <div><h1 tabindex="-1">Website studio</h1><p>Create and track website drafts inside delivery projects. Drafts are versioned locally; this screen does not publish or deploy websites.</p></div>
+  </div>
+  <section class="sec">
+    <h2>Start a website draft</h2>
+    <div class="form-row">
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="website-project">Delivery project</label>
+        <select class="form-input" id="website-project"><option value="">Loading projects…</option></select>
+      </div>
+      <div class="form-group" style="flex:2">
+        <label class="form-label" for="website-name">Website name</label>
+        <input class="form-input" id="website-name" maxlength="180" placeholder="Acme marketing website">
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="website-slug">Internal slug</label>
+        <input class="form-input" id="website-slug" maxlength="100" placeholder="acme-site">
+      </div>
+    </div>
+    <button class="btn btn-primary" type="button" id="website-add" onclick="addAgencyWebsite()">Create website draft</button>
+  </section>
+  <section class="sec">
+    <h2>Website drafts and saved versions</h2>
+    <div id="agency-websites-list"><span class="skel"></span><span class="skel"></span></div>
+  </section>
+</div>
+
 <!-- Contacts -->
 <div id="prospects" class="section">
   <div class="section-head">
