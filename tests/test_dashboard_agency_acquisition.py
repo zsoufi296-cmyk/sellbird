@@ -504,6 +504,26 @@ def test_sales_pipeline_syncs_reply_and_meeting_states_from_sellbird_contacts(cl
     assert terminal.json()["stage"] == "won"
 
 
+def test_manual_pipeline_sync_reconciles_contact_replies_recorded_before_crm_setup(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name": "Alex", "last_name": "Example", "title": "Owner",
+        "email": "alex@example.com", "source_url": "https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+    async def record_old_reply():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id,"replied")
+    asyncio.run(record_old_reply())
+
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "new_lead"
+    synced = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert synced.status_code == 200
+    assert synced.json()["synced"] is True
+    assert synced.json()["stage"] == "interested"
+
+
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "new_lead"})
