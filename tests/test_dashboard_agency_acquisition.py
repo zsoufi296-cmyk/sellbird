@@ -238,6 +238,43 @@ def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env
     assert "invalid stage transition" in response.json()["error"]
 
 
+def test_sales_pipeline_normalizes_action_time_and_supports_stage_filter(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    created = client.put(f"/api/agency/leads/{company_id}/pipeline", json={
+        "stage": "new_lead",
+        "next_action_at": "2026-12-20T10:00:00+01:00",
+    })
+    assert created.status_code == 200
+    assert created.json()["next_action_at"] == "2026-12-20T09:00:00"
+    filtered = client.get("/api/agency/pipeline?stage=new_lead")
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["company_id"] == company_id
+
+
+def test_sales_pipeline_rejects_invalid_action_time_without_writing(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    response = client.put(f"/api/agency/leads/{company_id}/pipeline", json={
+        "stage": "new_lead", "next_action_at": "next Tuesday maybe",
+    })
+    assert response.status_code == 400
+    assert "invalid next_action_at" in response.json()["error"]
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline")
+    assert current.status_code == 200
+    assert current.json()["item"] is None
+
+
+def test_sales_pipeline_endpoints_require_dashboard_auth(acquisition_env):
+    with TestClient(dash.app, base_url=ORIGIN) as unauthenticated:
+        listing = unauthenticated.get("/api/agency/pipeline")
+        update = unauthenticated.put(
+            f"/api/agency/leads/{acquisition_env['company_id']}/pipeline",
+            json={"stage": "new_lead"},
+        )
+    assert listing.status_code in {401, 403}
+    assert update.status_code in {401, 403}
+
+
 def test_personalization_does_not_turn_low_confidence_signals_into_sales_claims(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     client.post(f"/api/agency/leads/{company_id}/observations", json={
