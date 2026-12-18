@@ -753,6 +753,7 @@ function loadCurrentTab() {
     case 'signals': loadSignals(); break;
     case 'discover': loadDiscoverProviders(); break;
     case 'companies': if (!companyDrill) loadCompanies(); break;
+    case 'agencyacq': loadAgencyAcquisitionWorkspace(); break;
     case 'agencyclients': loadAgencyClients(); break;
     case 'agencyprojects': loadAgencyProjects(); break;
     case 'agencywebsites': loadAgencyWebsites(); break;
@@ -6952,3 +6953,192 @@ async function updateAgencyOnboarding(id,status){
  if(!r||!r.success)showToast(failMsg(r,'Could not update checklist.'),'error');loadAgencyOnboarding();
 }
 
+
+
+// ── AI Business System: evidence-led acquisition workspace ──
+let selectedAcquisitionCompanyId = '';
+
+async function loadAgencyAcquisitionWorkspace() {
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary()]);
+}
+
+async function loadAgencyAcquisitionSummary() {
+  const el = document.getElementById('agency-acq-summary');
+  if (!el) return;
+  const data = await api('/api/agency/discovery/summary');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  const runs = data.runs || {};
+  const costs = (data.costs_by_currency || []).map(item =>
+    '<span class="pill">' + escHtml(item.currency) + ' ' +
+    (Number(item.amount_micros || 0) / 1000000).toFixed(2) +
+    ' · ' + Number(item.events || 0) + ' events</span>').join(' ');
+  el.innerHTML = '<div class="stats-grid">' +
+    '<div class="stat-card"><span class="muted">Discovery runs</span><b>' + Number(runs.count || 0) + '</b></div>' +
+    '<div class="stat-card"><span class="muted">Records seen</span><b>' + Number(runs.seen || 0) + '</b></div>' +
+    '<div class="stat-card"><span class="muted">New leads</span><b>' + Number(runs.added || 0) + '</b></div>' +
+    '<div class="stat-card"><span class="muted">Updated leads</span><b>' + Number(runs.updated || 0) + '</b></div>' +
+    '</div><div class="muted" style="margin-top:8px">Recorded costs (kept separate by currency): ' +
+    (costs || 'No costs recorded yet.') + '</div>';
+}
+
+async function loadAgencyAcquisitionLeads() {
+  const list = document.getElementById('agency-acq-leads-list');
+  if (!list) return;
+  list.innerHTML = '<span class="skel"></span><span class="skel"></span>';
+  const params = new URLSearchParams();
+  const q = document.getElementById('agency-acq-filter-q')?.value.trim();
+  const industry = document.getElementById('agency-acq-filter-industry')?.value.trim();
+  const location = document.getElementById('agency-acq-filter-location')?.value.trim();
+  if (q) params.set('q', q);
+  if (industry) params.set('industry', industry);
+  if (location) params.set('location', location);
+  params.set('limit', '200');
+  const data = await api('/api/agency/leads?' + params.toString());
+  if (!data) { list.innerHTML = offlineState(); return; }
+  const items = data.items || [];
+  if (!items.length) {
+    list.innerHTML = emptyState(icon('companies'), 'No matching companies',
+      'Import company records above or change the filters.');
+    return;
+  }
+  list.innerHTML = '<div class="table-card"><table><thead><tr><th>Company</th><th>Industry</th><th>Location</th><th>Source</th><th>Review</th></tr></thead><tbody>' +
+    items.map(company => '<tr><td><b>' + escHtml(company.name) + '</b><div class="muted">' +
+      escHtml(company.domain || company.website || '') + '</div></td><td>' +
+      escHtml(company.industry || '—') + '</td><td>' + escHtml(company.location || '—') +
+      '</td><td>' + escHtml(company.source || '—') + '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="selectAgencyAcquisitionCompany(\'' +
+      escHtml(company.id) + '\')">Open evidence</button></td></tr>').join('') +
+    '</tbody></table></div><p class="muted">' + Number(data.total || items.length) + ' companies in this result.</p>';
+}
+
+async function importAgencyAcquisitionLeads() {
+  const output = document.getElementById('agency-acq-import-result');
+  let records;
+  try {
+    records = JSON.parse(document.getElementById('agency-acq-import-json').value || '[]');
+  } catch (error) {
+    output.innerHTML = '<p class="error">Invalid JSON: ' + escHtml(error.message) + '</p>';
+    return;
+  }
+  if (!Array.isArray(records) || !records.length) {
+    output.innerHTML = '<p class="muted">Paste a non-empty JSON array first.</p>';
+    return;
+  }
+  const result = await api('/api/agency/leads/import', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      source: document.getElementById('agency-acq-source').value || 'manual_import',
+      query: document.getElementById('agency-acq-query').value,
+      leads: records,
+    }),
+  });
+  if (!result || result.error) {
+    output.innerHTML = '<p class="error">' + escHtml(result?.error || 'Import failed.') + '</p>';
+    return;
+  }
+  output.innerHTML = '<p class="success">Imported ' + Number(result.seen) +
+    ' records: ' + Number(result.added) + ' added, ' + Number(result.updated) +
+    ' updated. No company was contacted.</p>';
+  document.getElementById('agency-acq-import-json').value = '';
+  await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary()]);
+}
+
+async function recordAgencyAcquisitionCost() {
+  const result = await api('/api/agency/discovery/costs', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      operation: document.getElementById('agency-acq-cost-operation').value,
+      amount: document.getElementById('agency-acq-cost-amount').value,
+      currency: document.getElementById('agency-acq-cost-currency').value,
+      provider: document.getElementById('agency-acq-cost-provider').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not record cost.', 'error');
+    return;
+  }
+  showToast('Cost recorded.', 'success');
+  await loadAgencyAcquisitionSummary();
+}
+
+async function selectAgencyAcquisitionCompany(companyId) {
+  selectedAcquisitionCompanyId = companyId;
+  const panel = document.getElementById('agency-acq-company-detail');
+  panel.innerHTML = '<span class="skel"></span>';
+  const [observations, audits, decisions] = await Promise.all([
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
+  ]);
+  if (!observations || !audits || !decisions) { panel.innerHTML = offlineState(); return; }
+  const obs = observations.items || [], auditItems = audits.items || [], decisionItems = decisions.items || [];
+  panel.innerHTML =
+    '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
+    '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
+    '<h3>Observations (' + obs.length + ')</h3>' +
+    (obs.length ? '<div class="table-card"><table><thead><tr><th>Fact</th><th>Value</th><th>Source</th><th>Confidence</th><th>Evidence</th></tr></thead><tbody>' +
+      obs.map(item => '<tr><td>' + escHtml(item.fact_type) + '</td><td>' +
+        escHtml(item.value_text || item.value_num || '') + '</td><td>' +
+        escHtml(item.source_name || '—') + '</td><td>' +
+        Math.round(Number(item.confidence) * 100) + '%</td><td>' +
+        (item.evidence_url ? '<a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Open evidence</a>' : '—') +
+        '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No observations recorded yet.</p>') +
+    '<h3>Add an evidence-backed observation</h3>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-fact">Fact type</label><input class="form-input" id="agency-acq-fact" maxlength="80" placeholder="booking_missing"></div>' +
+    '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-value">Observed fact</label><input class="form-input" id="agency-acq-value" maxlength="4000" placeholder="No booking option found on contact page"></div>' +
+    '<div class="form-group"><label class="form-label" for="agency-acq-confidence">Confidence (0–1)</label><input class="form-input" id="agency-acq-confidence" type="number" min="0" max="1" step="0.01" value="0.8"></div></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-source-name">Source name</label><input class="form-input" id="agency-acq-source-name" placeholder="Manual website review"></div>' +
+    '<div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-evidence">Evidence URL</label><input class="form-input" id="agency-acq-evidence" type="url" placeholder="https://company.example/contact"></div></div>' +
+    '<button class="btn btn-secondary" type="button" onclick="addAgencyAcquisitionObservation()">Save observation</button>' +
+    '<h3>Website audits (' + auditItems.length + ')</h3>' +
+    (auditItems.length ? auditItems.map(a => '<div class="card"><b>Audit score: ' +
+      (a.score === null ? 'Not scored' : escHtml(a.score + '/100')) + '</b><p>' +
+      escHtml(a.summary || '') + '</p><span class="muted">' + escHtml(a.website) +
+      ' · ' + escHtml(a.created_at) + '</span></div>').join('') : '<p class="muted">No audit evidence recorded.</p>') +
+    '<h3>Latest decisions</h3>' +
+    (decisionItems.length ? decisionItems.slice(0,3).map(d => '<div class="card"><b>' +
+      escHtml(d.decision.toUpperCase()) + ' · ' + Number(d.score) + '/100</b><p class="muted">' +
+      escHtml(d.rules_version) + ' · ' + escHtml(d.created_at) + '</p></div>').join('') :
+      '<p class="muted">This company has not been evaluated yet.</p>') +
+    '<p class="muted">Website audits shown here are recorded evidence. An automated public-site scanner is still being built.</p>';
+}
+
+async function addAgencyAcquisitionObservation() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/observations', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      fact_type: document.getElementById('agency-acq-fact').value,
+      value_text: document.getElementById('agency-acq-value').value,
+      confidence: document.getElementById('agency-acq-confidence').value,
+      source_name: document.getElementById('agency-acq-source-name').value,
+      evidence_url: document.getElementById('agency-acq-evidence').value,
+    }),
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Could not save observation.', 'error');
+    return;
+  }
+  showToast('Evidence-backed observation saved.', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+}
+
+async function evaluateAgencyAcquisitionLead() {
+  if (!selectedAcquisitionCompanyId) return;
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
+  });
+  if (!result || result.error) {
+    showToast(result?.error || 'Evaluation failed.', 'error');
+    return;
+  }
+  const reasons = (result.reasons || []).map(item =>
+    item.rule + ': ' + item.points + ' points — ' + item.evidence).join('\n');
+  showToast('Decision: ' + result.decision.toUpperCase() + ' · score ' + result.score + '/100', 'success');
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  const panel = document.getElementById('agency-acq-company-detail');
+  const resultBox = document.createElement('pre');
+  resultBox.className = 'card';
+  resultBox.textContent = 'Latest evaluation: ' + result.decision.toUpperCase() +
+    ' · ' + result.score + '/100\n' + reasons;
+  panel.prepend(resultBox);
+}
