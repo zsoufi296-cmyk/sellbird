@@ -87,10 +87,12 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     assert client.post("/api/agency/milestones",json={"project_id":advanced_env["project_id"],"title":"Bad date","due_date":"next week"}).status_code==400
     assert client.post("/api/agency/services",json={"name":"Bad service","price_minor":-1}).status_code==400
     assert client.post("/api/agency/services",json={"name":"Fractional service","price_minor":1.5}).status_code==400
+    assert client.post("/api/agency/services",json={"name":"Boolean service","price_minor":True}).status_code==400
     assert client.post("/api/agency/services",json={"name":"Bad currency","currency":"€€€"}).status_code==400
     service=client.post("/api/agency/services",json={"name":"EUR service","currency":"EUR","price_minor":100})
     assert service.status_code==200
     sid=service.json()["item"]["id"]
+    assert client.patch(f"/api/agency/services/{sid}",json={"active":"false"}).status_code==400
     mismatch=client.post("/api/agency/proposals",json={
         "client_id":advanced_env["client_id"],"title":"Currency mismatch",
         "items":[{"description":"Work","unit_price_minor":100,"service_id":sid}],
