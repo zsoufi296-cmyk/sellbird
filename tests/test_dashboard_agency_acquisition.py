@@ -84,6 +84,24 @@ def test_email_readiness_reports_dns_records_without_sending(client, acquisition
     assert "no email was sent" in data["note"]
 
 
+def test_email_readiness_flags_null_mx_domains(client, acquisition_env, monkeypatch):
+    async def fake_dns(name, record_type):
+        if record_type == "MX":
+            return ["."]
+        if name == "existing.example":
+            return ["v=spf1 -all"]
+        if name == "_dmarc.existing.example":
+            return ["v=DMARC1; p=reject"]
+        if name == "default._domainkey.existing.example":
+            return ["v=DKIM1; p=public-key"]
+        return []
+    monkeypatch.setattr(acquisition, "_dns_records", fake_dns)
+    response = client.get(f"/api/agency/leads/{acquisition_env['company_id']}/email-readiness")
+    assert response.status_code == 200
+    assert response.json()["checks"]["mx"]["status"] == "null_mx"
+    assert response.json()["status"] == "needs_review"
+
+
 def test_global_lead_contact_links_to_sellbird_unverified_by_default(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     created = client.post(f"/api/agency/leads/{company_id}/contacts", json={
