@@ -305,6 +305,7 @@ def test_stale_website_audit_is_not_used_for_lead_scoring(client, acquisition_en
     asyncio.run(save_stale_audit())
 
     result = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
+    assert result["rules_version"] == "rules-v2"
     assert not any(reason["rule"] == "website_audit_gap" for reason in result["reasons"])
     stale = next(reason for reason in result["reasons"] if reason["rule"] == "stale_website_audit")
     assert "older than 180 days" in stale["evidence"]
