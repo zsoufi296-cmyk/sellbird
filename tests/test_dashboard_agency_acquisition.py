@@ -159,3 +159,38 @@ def test_html_audit_reports_mobile_seo_and_conversion_findings():
     categories = {item["category"] for item in report["findings"]}
     assert {"mobile", "seo", "conversion", "performance"} <= categories
     assert report["score"] < 100
+
+
+def test_cohort_filters_are_saved_and_members_are_queryable(client, acquisition_env):
+    created = client.post("/api/agency/cohorts", json={
+        "name": "Consulting companies with websites",
+        "description": "A reusable fictional test cohort",
+        "filters": {"industry": "Consulting", "has_website": True},
+    })
+    assert created.status_code == 200
+    cohort_id = created.json()["id"]
+    members = client.get(f"/api/agency/cohorts/{cohort_id}/members")
+    assert members.status_code == 200
+    assert [item["id"] for item in members.json()["items"]] == [acquisition_env["company_id"]]
+    invalid = client.post("/api/agency/cohorts", json={
+        "name": "Unsafe", "filters": {"sql": "DROP TABLE companies"},
+    })
+    assert invalid.status_code == 400
+
+
+def test_personalization_creates_local_drafts_from_recorded_evidence(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "booking_missing", "value_text": "No booking option found",
+        "source_name": "manual_review", "evidence_url": "https://existing.example/contact",
+        "confidence": 0.9,
+    })
+    result = client.post(f"/api/agency/leads/{company_id}/personalize")
+    assert result.status_code == 200
+    data = result.json()
+    assert "appointment-booking" in data["service_recommendation"]
+    assert "editable drafts only" in data["note"]
+    assert "No booking option found" not in data["message_draft"]
+    saved = client.get(f"/api/agency/leads/{company_id}/personalizations").json()["items"]
+    assert len(saved) == 1
+    assert saved[0]["company_id"] == company_id
