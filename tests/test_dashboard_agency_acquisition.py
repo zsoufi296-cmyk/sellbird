@@ -380,3 +380,25 @@ def test_import_rejects_conflicting_domain_and_external_id_atomically(client):
     assert replacement.status_code == 400
     domain_lead = client.get("/api/agency/leads?q=Fictional Domain").json()["items"][0]
     assert domain_lead["external_id"] == "provider:domain-company"
+
+
+def test_global_lead_sources_include_native_discover_company_attribution(client):
+    async def add_discovered_company():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        return await state.add_company(Company(
+            name="Fictional Discover Business", domain="discover.example",
+            website="https://discover.example", source="discover:osm",
+            source_url="https://www.openstreetmap.org/node/42",
+            external_id="osm:node/42",
+        ))
+
+    company_id = asyncio.run(add_discovered_company())
+    response = client.get(f"/api/agency/leads/{company_id}/sources")
+    assert response.status_code == 200
+    items = response.json()["items"]
+    assert len(items) == 1
+    assert items[0]["origin"] == "company_record"
+    assert items[0]["source"] == "discover:osm"
+    assert items[0]["source_url"] == "https://www.openstreetmap.org/node/42"
+    assert items[0]["external_id"] == "osm:node/42"
