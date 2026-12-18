@@ -171,8 +171,9 @@ The branch now contains the GrapesJS editor integration code, but the pinned
 browser bundles must first be installed locally with the commands in
 sellbird/web/README.md. The editor code has not yet been exercised in a browser.
 Starter templates for general business, real estate, consulting and dental
-clinic sites are available. Multi-page static ZIP export is available from the editor;
-asset upload, customer
-review portal, custom-domain routing, hosting adapter and production publishing
-remain unimplemented. A draft record or local export is not a live customer
-website. No customer site has been published.
+clinic sites are available. An optional local-Ollama brief generator creates a
+four-page editable draft from structured business details; it does not call a
+hosted model API. Multi-page static ZIP export is available from the editor.
+Asset upload, customer review portal, custom-domain routing, hosting adapter and
+production publishing remain unimplemented. A draft record or local export is
+not a live customer website. No customer site has been published.
