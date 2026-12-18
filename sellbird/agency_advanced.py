@@ -116,12 +116,15 @@ async def add_proposal(r:Request):
    if total>999999999999:raise ValueError("proposal total is too large")
    normalized.append({"description":desc,"quantity":str(qty),"unit_price_minor":unit,"line_total_minor":amount,"service_id":line.get("service_id")})
   valid=datecheck(x.get("valid_until"))
- except (ValueError,TypeError) as e:return JSONResponse({"error":str(e)},400)
+ except (ValueError,TypeError,InvalidOperation) as e:return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
   p=clean(x.get("project_id"),64)
-  if p and not await exists(d,"agency_projects",p):return JSONResponse({"error":"project not found"},404)
+  if p:
+   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
+   if not project:return JSONResponse({"error":"project not found"},404)
+   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
   i=ident(); t=now()
   await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t)); await d.commit()
   return {"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
