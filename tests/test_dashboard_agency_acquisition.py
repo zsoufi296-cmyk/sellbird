@@ -179,6 +179,31 @@ def test_scanner_blocks_private_dns_results(monkeypatch):
         acquisition._resolve_public_host("example.test", 443)
 
 
+def test_scanner_blocks_same_host_https_downgrade_redirect(monkeypatch):
+    class RedirectResponse:
+        status = 302
+        def getheader(self, name, default=""):
+            return "http://public.example/landing" if name.lower() == "location" else default
+        def read(self, limit=-1):
+            return b""
+
+    class FakeConnection:
+        def __init__(self, *args, **kwargs):
+            self.requested = False
+        def request(self, *args, **kwargs):
+            self.requested = True
+        def getresponse(self):
+            return RedirectResponse()
+        def close(self):
+            pass
+
+    monkeypatch.setattr(acquisition, "_resolve_public_host", lambda host, port: "93.184.216.34")
+    monkeypatch.setattr(acquisition, "_PinnedHTTPSConnection", FakeConnection)
+    monkeypatch.setattr(acquisition, "_PinnedHTTPConnection", FakeConnection)
+    with pytest.raises(ValueError, match="HTTPS downgrade"):
+        acquisition._fetch_public_html("https://public.example/")
+
+
 def test_html_audit_reports_mobile_seo_and_conversion_findings():
     report = acquisition._analyse_html(
         "https://public.example/", "<html><body><img src='/x.png'></body></html>", 3000, 1200
