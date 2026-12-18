@@ -262,6 +262,23 @@ def test_observations_are_provenance_aware_and_feed_explainable_scoring(client, 
     assert "not permission to contact" in result["note"]
 
 
+def test_repeated_scans_of_same_signal_do_not_inflate_lead_score(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    for index in range(12):
+        saved = client.post(f"/api/agency/leads/{company_id}/observations", json={
+            "fact_type":"SLOW_SITE", "value_text":f"Slow response observed {index}",
+            "source_name":"scanner", "evidence_url":"https://existing.example/",
+            "confidence":0.9,
+        })
+        assert saved.status_code == 200
+    result = client.post(f"/api/agency/leads/{company_id}/evaluate").json()
+    research = next(reason for reason in result["reasons"] if reason["rule"] == "research_depth")
+    pain = next(reason for reason in result["reasons"] if reason["rule"] == "verified_pain_signals")
+    assert research["points"] == 4
+    assert pain["points"] == 10
+    assert "1 observations" in research["evidence"]
+
+
 def test_low_confidence_observations_do_not_inflate_lead_score(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     saved = client.post(f"/api/agency/leads/{company_id}/observations", json={
