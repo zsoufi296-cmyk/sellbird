@@ -741,6 +741,24 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_agency_website_versions
       ON agency_website_versions(website_id, version DESC);
     """,
+    # ── v27: agency delivery tasks ──
+    """
+    CREATE TABLE IF NOT EXISTS agency_tasks (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES agency_projects(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'todo',
+      priority TEXT NOT NULL DEFAULT 'normal',
+      due_date TEXT DEFAULT '',
+      assigned_to TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_tasks_project
+      ON agency_tasks(project_id, status, due_date, updated_at);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
