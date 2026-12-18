@@ -31,8 +31,8 @@ def _validate_copy(payload):
         services = []
     return {
         "headline": _plain(payload.get("headline"), 180) or "A better way to move your business forward",
-        "subheadline": _plain(payload.get("subheadline"), 500),
-        "about": _plain(payload.get("about"), 1200),
+        "subheadline": _plain(payload.get("subheadline"), 500) or "Discover how our team can help you reach your goals.",
+        "about": _plain(payload.get("about"), 1200) or "Learn more about our business, our approach and how we work with customers.",
         "services": [_plain(x, 240) for x in services[:8] if _plain(x, 240)],
         "cta": _plain(payload.get("cta"), 80) or "Get in touch",
         "contact_heading": _plain(payload.get("contact_heading"), 180) or "Let's talk",
