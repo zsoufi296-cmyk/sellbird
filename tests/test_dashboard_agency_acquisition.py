@@ -62,6 +62,25 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert leads[0]["domain"] == "new.example"
 
 
+def test_sellbird_run_costs_sync_into_agency_ledger_once(client, acquisition_env):
+    async def record_run():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        run_id = await state.start_run("discover", provider="openstreetmap")
+        await state.finish_run(run_id, records=12, cost_usd=1.25)
+    asyncio.run(record_run())
+
+    first = client.post("/api/agency/discovery/costs/sync")
+    assert first.status_code == 200
+    assert first.json()["synced"] == 1
+    assert first.json()["total_usd"] == "1.25"
+    second = client.post("/api/agency/discovery/costs/sync")
+    assert second.status_code == 200
+    assert second.json()["synced"] == 0
+    summary = client.get("/api/agency/discovery/summary").json()
+    assert summary["costs_by_currency"] == [{"currency":"USD","events":1,"amount_micros":1_250_000}]
+
+
 def test_email_readiness_reports_dns_records_without_sending(client, acquisition_env, monkeypatch):
     async def fake_dns(name, record_type):
         if record_type == "MX":
