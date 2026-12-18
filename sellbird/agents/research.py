@@ -36,7 +36,7 @@ def _fresh(value, now: datetime) -> bool:
     return -300 <= age <= MAX_EVIDENCE_AGE_DAYS * 86400
 
 
-def _public_http_url(value) -> bool:
+def _valid_evidence_url(value) -> bool:
     try:
         parsed = urlsplit(str(value or "").strip())
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
@@ -206,7 +206,7 @@ class ResearchAgent:
             "unknowns": unknowns,
             "next_steps": next_steps,
             "evidence_policy": (
-                f"Verified facts require confidence >= 0.70, a valid HTTP(S) source URL, "
+                f"Verified facts require confidence >= 0.70, a syntactically valid HTTP(S) source URL (localhost and non-public IP literals are rejected), "
                 f"and an observation within {MAX_EVIDENCE_AGE_DAYS} days. Audit findings are "
                 "signals, not proven business facts. This brief uses existing local evidence only; "
                 "it does not browse or call an AI provider."
