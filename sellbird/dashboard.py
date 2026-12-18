@@ -5183,3 +5183,8 @@ app.include_router(agency_assets_router)
 # Evidence-led lead discovery, company research, website audits and deterministic qualification.
 from sellbird.agency_acquisition import router as agency_acquisition_router
 app.include_router(agency_acquisition_router)
+
+
+# Private prospect demo-site drafts and sandboxed local previews; no publication.
+from sellbird.agency_prospect_demos import router as agency_prospect_demos_router
+app.include_router(agency_prospect_demos_router)
