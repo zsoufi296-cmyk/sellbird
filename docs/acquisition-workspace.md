@@ -85,7 +85,7 @@ Agency discovery costs are stored as integer micro-units and grouped by currency
 ## Current limitations and next engineering steps
 
 - Broad multi-source company intelligence beyond existing Sellbird discovery/profile stages is not yet automated.
-- The deterministic decision engine is explainable and records reasons. Only observations with confidence >= 0.70 contribute to research-depth and verified-pain scoring; low-confidence observations remain visible but do not inflate the score. An AI reasoning layer is not yet connected and cannot override safety gates.
+- The deterministic decision engine is explainable and records reasons. Only observations with confidence >= 0.70 contribute to research-depth and verified-pain scoring; low-confidence observations remain visible but do not inflate the score. A company with no recorded website and no qualifying observations stays in human review rather than being automatically rejected. An AI reasoning layer is not yet connected and cannot override safety gates.
 - Scanner scope is one HTML page; multi-page scanning and Lighthouse-compatible reports remain future work.
 - Demo visual editing, approved image generation/assets and automated QA remain future work.
 - Email infrastructure readiness, reply classification and notification adapters are still outstanding. A manual Phase 8 sales pipeline exists separately; inbox ingestion and automatic stage updates are not connected.
