@@ -257,6 +257,10 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     assert "A clear consulting concept" in html
     assert "<script" not in html.lower()
     assert "default-src 'none'" in html
+    services_page = client.get(f"/api/agency/demos/{demo['id']}/preview?page=1")
+    assert services_page.status_code == 200
+    assert services_page.json()["page_name"] == "Services"
+    assert services_page.json()["page_count"] == 4
 
     version = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
         "project_data": {"pages": [{"name": "Home", "component": {
