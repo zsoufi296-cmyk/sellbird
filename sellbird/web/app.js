@@ -6858,7 +6858,7 @@ function renderAgencyAppointments(items){
  if(!items.length){el.innerHTML=emptyState(icon('calendar'),'No appointment plans','Create an internal appointment plan for a client project.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Appointment</th><th>Client</th><th>When (your device time)</th><th>Status</th></tr></thead><tbody>'+items.map(a=>'<tr><td><b>'+escHtml(a.title)+'</b><div class="muted">'+escHtml(a.description||'')+'</div></td><td>'+escHtml(a.client_name||'')+'</td><td>'+escHtml(new Date(a.start_at).toLocaleString())+' – '+escHtml(new Date(a.end_at).toLocaleString())+'</td><td><select class="form-input" onchange="updateAgencyAppointment('+jsq(a.id)+',this.value)">'+['planned','completed','cancelled'].map(v=>'<option value="'+v+'"'+(a.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select></td></tr>').join('')+'</tbody></table></div>';
 }
-async function addAgencyAppointment(){
+async async function addAgencyAppointment(){
  const client_id=document.getElementById('appointment-client').value,title=document.getElementById('appointment-title').value.trim();
  const startValue=document.getElementById('appointment-start').value,endValue=document.getElementById('appointment-end').value;
  if(!client_id||!title||!startValue||!endValue){showToast('Choose a client and enter a title, start and end time.','error');return;}
