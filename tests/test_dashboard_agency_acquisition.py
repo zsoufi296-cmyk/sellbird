@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
+import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
 from sellbird.state import StateManager
@@ -18,6 +19,7 @@ def acquisition_env(tmp_path, monkeypatch):
     database = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
+    monkeypatch.setattr(prospect_demos, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
 
     async def seed():
@@ -226,3 +228,58 @@ def test_cohort_rejects_unknown_fields_and_unsafe_operators(client):
     })
     assert response.status_code == 400
     assert "unsupported cohort" in response.json()["error"]
+
+
+def test_prospect_demo_generation_preview_and_version_history(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+    monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", lambda brief, model: {
+        "headline": "A clear consulting concept",
+        "subheadline": "A draft concept for business teams.",
+        "about": "A generic draft description that needs review.",
+        "services": ["Strategy workshop", "Implementation planning"],
+        "cta": "Request information",
+        "contact_heading": "Discuss your goals",
+    })
+    generated = client.post(f"/api/agency/leads/{company_id}/demos/generate", json={
+        "model": "qwen2.5:3b",
+        "audience": "Small business owners",
+        "services": ["Consulting"],
+    })
+    assert generated.status_code == 200
+    demo = generated.json()["demo"]
+    assert demo["status"] == "draft"
+    assert demo["current_version"] == 1
+
+    preview = client.get(f"/api/agency/demos/{demo['id']}/preview")
+    assert preview.status_code == 200
+    html = preview.json()["html"]
+    assert "UNOFFICIAL CONCEPT DEMO" in html
+    assert "A clear consulting concept" in html
+    assert "<script" not in html.lower()
+    assert "default-src 'none'" in html
+
+    version = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": [{"name": "Home", "component": {
+            "tagName": "main", "components": [{"tagName": "script", "components": [
+                {"type": "textnode", "content": "alert(1)"}
+            ]}]
+        }}]},
+        "change_note": "Adversarial tag should not render",
+    })
+    assert version.status_code == 200
+    assert version.json()["version"]["version"] == 2
+    safe_preview = client.get(f"/api/agency/demos/{demo['id']}/preview?version=2").json()["html"]
+    assert "<script" not in safe_preview.lower()
+    assert "alert(1)" not in safe_preview
+
+
+def test_prospect_demo_reports_local_model_unavailable(client, acquisition_env, monkeypatch):
+    def unavailable(brief, model):
+        raise prospect_demos.site_generator.LocalModelUnavailable("Ollama unavailable for test.")
+
+    monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", unavailable)
+    response = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/demos/generate", json={}
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "local_model_unavailable"
