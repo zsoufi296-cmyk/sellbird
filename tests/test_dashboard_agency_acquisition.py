@@ -821,7 +821,7 @@ def test_booked_meeting_advances_company_crm_automatically(client, acquisition_e
     assert current.json()["item"]["stage"] == "meeting"
 
 
-def test_classified_accepted_offer_advances_company_crm_to_proposal(client, acquisition_env):
+def test_classified_accepted_offer_advances_company_crm_to_negotiation(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
         "first_name":"Avery","last_name":"Example","title":"Owner",
