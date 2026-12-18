@@ -7179,9 +7179,11 @@ async function selectAgencyAcquisitionCompany(companyId) {
      (demoItems.length ? demoItems.map(d => '<div class="card"><b>' + escHtml(d.name) + '</b><p class="muted">Version ' +
        Number(d.current_version) + ' · ' + escHtml(d.status) + ' · Local model: ' + escHtml(d.model) + '</p>' +
        '<button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
-       jsq(d.id) + ',' + Number(d.current_version) + ')">Preview sandbox</button></div>').join('') :
+       jsq(d.id) + ',' + Number(d.current_version) + ')">Preview sandbox</button>' +
+       '<button class="btn btn-secondary btn-sm" type="button" onclick="loadAgencyProspectDemoVersions(' +
+       jsq(d.id) + ')">Version history</button></div>').join('') :
        '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
-     '<div id="agency-acq-demo-preview"></div>';
+     '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div>';
 }
 
 async function addAgencyAcquisitionObservation() {
@@ -7407,4 +7409,22 @@ async function previewAgencyProspectDemo(demoId, version, pageIndex = 0) {
   frame.style.borderRadius = '12px';
   frame.srcdoc = data.html;
   panel.appendChild(frame);
+}
+
+async function loadAgencyProspectDemoVersions(demoId) {
+  const panel = document.getElementById('agency-acq-demo-history');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const data = await api('/api/agency/demos/' + encodeURIComponent(demoId) + '/versions');
+  if (!data || data.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(data?.error || 'Version history unavailable.') + '</p>';
+    return;
+  }
+  const items = data.items || [];
+  panel.innerHTML = '<h3>Saved demo versions</h3>' +
+    (items.length ? items.map(item => '<div class="card"><b>Version ' + Number(item.version) +
+      '</b><p class="muted">' + escHtml(item.change_note || '') + ' · ' +
+      escHtml(item.created_at || '') + '</p><button class="btn btn-secondary btn-sm" type="button" onclick="previewAgencyProspectDemo(' +
+      jsq(demoId) + ',' + Number(item.version) + ')">Preview this version</button></div>').join('') :
+      '<p class="muted">No saved versions.</p>');
 }
