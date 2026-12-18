@@ -1257,7 +1257,8 @@ async def scan_company_website(company_id: str):
             )
         await db.commit()
         return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
-                "robots_checked":True,**report,"skipped_pages":skipped_pages,
+                "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
+                "skipped_pages":skipped_pages,
                 "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
     finally:
         await db.close()
