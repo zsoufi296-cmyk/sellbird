@@ -135,6 +135,7 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
       <meta name="description" content="A fictional studio">
       <meta name="viewport" content="width=device-width, initial-scale=1"></head>
       <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/contact">Contact us</a></body></html>"""
+    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url: (True, "https://existing.example/robots.txt"))
     monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
         "https://existing.example/", html, 200, len(html.encode("utf-8"))
     ))
@@ -142,6 +143,7 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
     assert response.status_code == 200
     result = response.json()
     assert result["status"] == "scanned"
+    assert result["robots_checked"] is True
     assert result["metrics"]["mobile_viewport"] is True
     assert result["metrics"]["images_missing_alt"] == 1
     audits = client.get(f"/api/agency/leads/{company_id}/audits").json()["items"]
