@@ -2738,27 +2738,57 @@ async function saveAgencyWebsiteEditor() {
   loadAgencyWebsites();
 }
 
-function exportAgencyWebsiteHtml() {
+async function exportAgencyWebsiteSite() {
   if (!agencyWebsiteEditor) return;
+  if (typeof window.JSZip === 'undefined') {
+    showToast('Site export assets are missing. Follow sellbird/web/README.md to install the local editor tools.', 'error');
+    return;
+  }
   const name = document.getElementById('website-editor-title')?.textContent || 'customer-website';
   const safeName = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer-website';
-  const html = agencyWebsiteEditor.getHtml();
+  const zip = new window.JSZip();
+  const pages = agencyWebsiteEditor.Pages.getAll();
+  const originalPage = agencyWebsiteEditor.Pages.getSelected();
+  const usedNames = new Set();
   const css = agencyWebsiteEditor.getCss();
-  const documentHtml = '<!doctype html>\n<html lang="en">\n<head>\n' +
-    '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
-    '<meta name="description" content="Website">\n<title>' + escHtml(name) + '</title>\n' +
-    '<style>\n' + css + '\n</style>\n</head>\n<body>\n' + html +
-    '\n</body>\n</html>\n';
-  const blob = new Blob([documentHtml], {type: 'text/html;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = safeName + '.html';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
-  showToast('HTML export created. It has not been published.', 'success');
+  const pageIndex = [];
+  pages.forEach((page, index) => {
+    agencyWebsiteEditor.Pages.select(page);
+    const pageName = page.get('name') || 'Page ' + (index + 1);
+    let fileBase = pageName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page-' + (index + 1);
+    if (usedNames.has(fileBase)) fileBase += '-' + (index + 1);
+    usedNames.add(fileBase);
+    const fileName = index === 0 ? 'index.html' : fileBase + '.html';
+    const pageHtml = agencyWebsiteEditor.getHtml();
+    const documentHtml = '<!doctype html>\n<html lang="en">\n<head>\n' +
+      '<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+      '<meta name="description" content="Website">\n<title>' + escHtml(pageName) + '</title>\n' +
+      '<style>\n' + css + '\n</style>\n</head>\n<body>\n' + pageHtml +
+      '\n</body>\n</html>\n';
+    zip.file(fileName, documentHtml);
+    pageIndex.push(pageName + ' -> ' + fileName);
+  });
+  if (originalPage) agencyWebsiteEditor.Pages.select(originalPage);
+  zip.file('README.txt', 'Website: ' + name + '\nPages:\n' + pageIndex.join('\n') +
+    '\n\nThis is a static export. Review links, images, forms and mobile layout before hosting.\n');
+  const button = document.getElementById('website-editor-export');
+  if (button) button.disabled = true;
+  try {
+    const blob = await zip.generateAsync({type: 'blob', compression: 'DEFLATE', compressionOptions: {level: 6}});
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = safeName + '-website.zip';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast('Multi-page website export created. It has not been published.', 'success');
+  } catch (error) {
+    showToast('Could not create website ZIP: ' + (error?.message || 'unknown error'), 'error');
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function setAgencyWebsiteDevice(device) {
