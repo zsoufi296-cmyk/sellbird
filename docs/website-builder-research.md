@@ -150,9 +150,9 @@ A complete delivery lifecycle is:
 
 - [x] Website and immutable website-version records linked to projects.
 - [x] Local draft APIs and dashboard register for website records/history.
-- [ ] Add the pinned GrapesJS core editor locally (no runtime CDN dependency).
-- [ ] Persist and reload the complete GrapesJS project JSON; never use HTML/CSS
-      export as the sole editable source.
+- [x] Add a pinned GrapesJS dependency and local asset-vendoring script (no runtime CDN dependency).
+- [x] Add the embedded editor shell, draft loading, version saving, responsive device widths and standalone HTML export.
+- [x] Persist and reload GrapesJS project JSON through immutable website versions; never use HTML/CSS export as the sole editable source.
 - [ ] Add page management, reusable industry templates, responsive preview,
       safe asset management and restore-as-new-version.
 - [ ] Add static build/export and automated preflight validation.
@@ -165,7 +165,10 @@ A complete delivery lifecycle is:
 
 The current branch has the website metadata/version tables, model validation,
 protected local draft endpoints and a dashboard list/create/history screen.
-It does not yet contain a visual editor, generated customer website output,
-asset upload, customer review portal, custom-domain routing, hosting adapter or
-production publishing. A draft record is not a live customer website. No
-customer site has been published.
+The branch now contains the GrapesJS editor integration code, but the pinned
+browser bundles must first be installed locally with the commands in
+sellbird/web/README.md. The editor code has not yet been exercised in a browser.
+Standalone HTML export is available from the editor; asset upload, customer
+review portal, custom-domain routing, hosting adapter and production publishing
+remain unimplemented. A draft record or local export is not a live customer
+website. No customer site has been published.
