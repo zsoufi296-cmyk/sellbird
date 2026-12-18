@@ -7151,7 +7151,9 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
     '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
+    '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
+    '<div id="agency-acq-email-readiness"></div>' +
     '<h3>People and contacts (' + contactItems.length + ')</h3>' +
     (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Phone</th><th>LinkedIn</th><th>Source</th></tr></thead><tbody>' +
       contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
@@ -7224,6 +7226,31 @@ async function selectAgencyAcquisitionCompany(companyId) {
        '<p class="muted">No prospect demo generated yet. Local Ollama must be running to create one.</p>') +
      '<div id="agency-acq-demo-history"></div><div id="agency-acq-demo-preview"></div>';
 }
+
+async function checkAgencyEmailReadiness() {
+  if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-email-readiness');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/email-readiness');
+  if (!result || result.error) {
+    panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'DNS check unavailable.') + '</p>';
+    return;
+  }
+  const checks = result.checks || {};
+  const labels = {mx:'MX records',spf:'SPF',dmarc:'DMARC',dkim:'DKIM'};
+  panel.innerHTML = '<div class="card"><b>Email domain readiness · ' + escHtml(result.domain) + '</b>' +
+    '<p class="muted">Status: ' + escHtml(result.status) + '</p>' +
+    Object.keys(labels).map(key => {
+      const item = checks[key] || {};
+      const details = (item.records || item.selectors || []).join(', ');
+      return '<p><b>' + labels[key] + ':</b> ' + escHtml(item.status || 'unknown') +
+        (item.policy ? ' · policy: ' + escHtml(item.policy) : '') +
+        (details ? ' · ' + escHtml(details) : '') + '</p>';
+    }).join('') +
+    '<p class="muted">' + escHtml(result.note || '') + '</p></div>';
+}
+
 
 async function addAgencyAcquisitionContact() {
   if (!selectedAcquisitionCompanyId) return;
