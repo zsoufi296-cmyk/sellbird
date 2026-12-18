@@ -415,6 +415,55 @@
   <div id="companies-list"></div>
 </div>
 
+<!-- AI Business System: acquisition workspace -->
+<div id="agencyacq" class="section">
+  <div class="section-head">
+    <div><h1 tabindex="-1">AI Business System · Acquisition</h1>
+      <p>Discover and qualify companies with evidence. Imports and analysis stay local; this workspace never contacts prospects.</p></div>
+  </div>
+  <section class="sec">
+    <h2>Global Leads · Import companies</h2>
+    <p class="muted">Paste a JSON array of company records. Required: name. Optional: website, domain, industry, location, description, source_url and phone.</p>
+    <div class="form-group">
+      <label class="form-label" for="agency-acq-import-json">Company records (JSON)</label>
+      <textarea class="form-input" id="agency-acq-import-json" rows="5" spellcheck="false" placeholder='[{"name":"Example Realty","website":"https://example.com","industry":"Real Estate","location":"Dubai, UAE"}]'></textarea>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="agency-acq-source">Source label</label>
+        <input class="form-input" id="agency-acq-source" maxlength="80" value="manual_import"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-query">Search query / cohort note</label>
+        <input class="form-input" id="agency-acq-query" maxlength="500" placeholder="Real estate agencies in Dubai"></div>
+    </div>
+    <button class="btn btn-primary" type="button" onclick="importAgencyAcquisitionLeads()">Import into Global Leads</button>
+    <div id="agency-acq-import-result" aria-live="polite"></div>
+  </section>
+  <section class="sec">
+    <h2>Discovery & cost overview</h2>
+    <div id="agency-acq-summary"><span class="skel"></span></div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="agency-acq-cost-operation">Operation</label><input class="form-input" id="agency-acq-cost-operation" maxlength="100" placeholder="company_lookup"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-cost-amount">Cost amount</label><input class="form-input" id="agency-acq-cost-amount" type="number" min="0" step="0.000001" value="0"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-cost-currency">Currency</label><select class="form-input" id="agency-acq-cost-currency"><option>USD</option><option>EUR</option><option>GBP</option></select></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-cost-provider">Provider</label><input class="form-input" id="agency-acq-cost-provider" maxlength="80" value="manual"></div>
+    </div>
+    <button class="btn btn-secondary" type="button" onclick="recordAgencyAcquisitionCost()">Record cost</button>
+  </section>
+  <section class="sec">
+    <h2>Global Leads</h2>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="agency-acq-filter-q">Company name</label><input class="form-input" id="agency-acq-filter-q" placeholder="Search companies"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-filter-industry">Industry</label><input class="form-input" id="agency-acq-filter-industry" placeholder="Real Estate"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-filter-location">Country / location</label><input class="form-input" id="agency-acq-filter-location" placeholder="UAE"></div>
+      <div class="form-group" style="align-self:end"><button class="btn btn-secondary" type="button" onclick="loadAgencyAcquisitionLeads()">Search</button></div>
+    </div>
+    <div id="agency-acq-leads-list"><span class="skel"></span></div>
+  </section>
+  <section class="sec">
+    <h2>Company Intelligence & Decision</h2>
+    <div id="agency-acq-company-detail"><p class="muted">Choose a company from Global Leads to review its evidence and evaluate it.</p></div>
+  </section>
+</div>
+
 <!-- Agency client workspace -->
 <div id="agencyclients" class="section">
   <div class="section-head">
@@ -1041,6 +1090,7 @@
   <button type="button" class="navitem" data-place="inbound" onclick="goTab('inbound')" aria-label="Inbound"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h4.5l1 2h5l1-2H20"/></svg><span class="lbl" aria-hidden="true">Inbound</span><span class="nav-count" id="nav-inbound"></span></button>
   <button type="button" aria-label="People" class="navitem" data-place="people" onclick="goTab('people')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.8c1.7.8 2.7 2.6 3 5.2"/></svg><span class="lbl" aria-hidden="true">People</span></button>
   <button type="button" aria-label="Calendar" class="navitem" data-place="calendar" onclick="goTab('calendar')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 10h16M8 3.5v4M16 3.5v4"/></svg><span class="lbl" aria-hidden="true">Calendar</span></button>
+  <button type="button" aria-label="AI Business System Acquisition" class="navitem" data-place="agencyacq" onclick="goTab('agencyacq')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5M8 17h3"/></svg><span class="lbl" aria-hidden="true">Acquisition</span></button>
   <button type="button" aria-label="Numbers" class="navitem" data-place="numbers" onclick="goTab('numbers')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span class="lbl" aria-hidden="true">Numbers</span></button>
   <button type="button" aria-label="Set up" class="navitem" data-place="setup" onclick="goTab('setup')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM14 4h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 13h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM14 13h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z"/></svg><span class="lbl" aria-hidden="true">Set up</span><span class="nav-count" id="nav-setup"></span></button>
 </nav>
