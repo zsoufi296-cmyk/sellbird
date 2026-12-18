@@ -814,11 +814,16 @@ async def evaluate_lead(company_id: str):
                 "rule":"stale_evidence","points":0,
                 "evidence":f"{stale_observation_count} observations excluded because they are older than {OBSERVATION_MAX_AGE_DAYS} days or have no valid timestamp",
             })
-        if audit and audit["score"] is not None:
+        if audit and audit["score"] is not None and _observation_is_fresh(audit["created_at"]):
             gap = 100 - int(audit["score"])
             points = min(30, max(0, round(gap * 0.3)))
             score += points
             reasons.append({"rule":"website_audit_gap","points":points,"evidence":f"Latest audit score {audit['score']}/100"})
+        elif audit:
+            reasons.append({
+                "rule":"stale_website_audit","points":0,
+                "evidence":f"Latest website audit excluded because it is older than {OBSERVATION_MAX_AGE_DAYS} days or has no valid timestamp",
+            })
         pain_codes = {"BOOKING_MISSING","NO_BOOKING","SLOW_SITE","POOR_MOBILE","WEAK_CONVERSION","NO_CONTACT_FORM"}
         high = []
         for observation in fresh_observations:
