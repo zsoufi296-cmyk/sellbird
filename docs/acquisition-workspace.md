@@ -47,6 +47,7 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /pipeline\`
 - \`GET /leads/{company_id}/pipeline\`
 - \`PUT /leads/{company_id}/pipeline\` — authenticated manual stage and next-action updates with validated transitions, UTC-normalized action times, and append-only stage history. Stages are `new_lead`, `contacted`, `interested`, `qualified`, `meeting`, `proposal`, `negotiation`, `won`, and `lost`; saving a stage never sends a message or creates a meeting.
+- `POST /leads/{company_id}/pipeline/sync-from-contacts` — manually advance the company stage from existing Sellbird contact statuses (contacted, replies/interest, meetings). It never moves a stage backwards, reopens `won`/`lost`, sends a message or creates a meeting.
 
 ## Global Leads import and source discovery
 
@@ -88,6 +89,6 @@ Agency discovery costs are stored as integer micro-units and grouped by currency
 - The deterministic decision engine is explainable and records reasons. Only observations with confidence >= 0.70 contribute to research-depth and verified-pain scoring; low-confidence observations remain visible but do not inflate the score. A company with no recorded website and no qualifying observations stays in human review rather than being automatically rejected. An AI reasoning layer is not yet connected and cannot override safety gates.
 - Scanner scope is one HTML page; multi-page scanning and Lighthouse-compatible reports remain future work.
 - Demo visual editing, approved image generation/assets and automated QA remain future work.
-- Email infrastructure readiness, reply classification and notification adapters are still outstanding. A manual Phase 8 sales pipeline exists separately; inbox ingestion and automatic stage updates are not connected.
+- Email infrastructure readiness, reply classification and notification adapters are still outstanding. The Phase 8 sales pipeline can be manually synchronized from existing contact reply/meeting states; real-time inbox-driven sync and reply-intent classification inside the company workspace are still outstanding.
 - No mailbox is accessed, no email is read or sent, no WhatsApp message is sent, no calendar is booked, no site is published and no paid provider is called by this acquisition workspace.
 - Python tests have been authored but are not considered passing until executed in CI or a local runtime. Browser end-to-end tests remain outstanding.
