@@ -492,6 +492,10 @@ async def evaluate_lead(company_id: str):
             (company_id,)
         )).fetchall()
         all_observations = [dict(item) for item in observations] + [dict(item) for item in core_observations]
+        credible_observations = [
+            item for item in all_observations
+            if item.get("confidence") is not None and float(item["confidence"]) >= 0.7
+        ]
         audit = await (await db.execute(
             "SELECT score,findings_json FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
             (company_id,)
@@ -505,9 +509,18 @@ async def evaluate_lead(company_id: str):
             score += 10; reasons.append({"rule":"industry_known","points":10,"evidence":company["industry"]})
         if company["location"]:
             score += 5; reasons.append({"rule":"location_known","points":5,"evidence":company["location"]})
-        if all_observations:
-            score += min(20, len(all_observations) * 4)
-            reasons.append({"rule":"research_depth","points":min(20,len(all_observations)*4),"evidence":f"{len(all_observations)} observations across agency and Sellbird research"})
+        if credible_observations:
+            research_points = min(20, len(credible_observations) * 4)
+            score += research_points
+            reasons.append({
+                "rule":"research_depth","points":research_points,
+                "evidence":f"{len(credible_observations)} observations with confidence >= 0.70",
+            })
+        elif all_observations:
+            reasons.append({
+                "rule":"research_depth","points":0,
+                "evidence":f"{len(all_observations)} observations recorded, none met the 0.70 confidence threshold",
+            })
         if audit and audit["score"] is not None:
             gap = 100 - int(audit["score"])
             points = min(30, max(0, round(gap * 0.3)))
