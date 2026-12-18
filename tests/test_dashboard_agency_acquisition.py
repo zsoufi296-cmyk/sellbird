@@ -289,7 +289,7 @@ def test_acquisition_endpoints_require_dashboard_auth(acquisition_env):
     assert response.status_code in {401, 403}
 
 
-def test_single_page_scanner_persists_audit_and_observations(client, acquisition_env, monkeypatch):
+def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_env, monkeypatch):
     company_id = acquisition_env["company_id"]
     html = """<!doctype html><html><head><title>Existing Studio</title>
       <meta name="description" content="A fictional studio">
@@ -297,7 +297,7 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
       <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/contact">Contact us</a></body></html>"""
     monkeypatch.setattr(acquisition, "_fetch_robots", lambda url: (True, "https://existing.example/robots.txt"))
     monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
-        "https://existing.example/", html, 200, len(html.encode("utf-8"))
+        url, html, 200, len(html.encode("utf-8"))
     ))
     response = client.post(f"/api/agency/leads/{company_id}/scan", json={})
     assert response.status_code == 200
@@ -306,10 +306,33 @@ def test_single_page_scanner_persists_audit_and_observations(client, acquisition
     assert result["robots_checked"] is True
     assert result["metrics"]["mobile_viewport"] is True
     assert result["metrics"]["images_missing_alt"] == 1
+    assert result["metrics"]["site_page_count"] == 2
+    assert len(result["pages"]) == 2
+    assert result["http_status"] == 200
+    assert {page["url"] for page in result["pages"]} == {
+        "https://existing.example/", "https://existing.example/contact"
+    }
     audits = client.get(f"/api/agency/leads/{company_id}/audits").json()["items"]
     assert audits[0]["status"] == "scanned"
     observations = client.get(f"/api/agency/leads/{company_id}/observations").json()["items"]
     assert any(item["fact_type"] == "booking_link_not_detected" for item in observations)
+
+
+def test_scanner_link_extraction_keeps_only_same_origin_html_navigation():
+    html = """<a href="/services?utm_source=x">Services</a>
+      <a href="/contact#form">Contact</a>
+      <a href="https://other.example/about">External</a>
+      <a href="http://existing.example/insecure">Downgrade</a>
+      <a href="/brochure.pdf">PDF</a>
+      <a href="/app.js">Script</a>
+      <a href="mailto:hello@example.com">Email</a>
+      <a href="#top">Top</a>
+      <a href="/services">Duplicate</a>"""
+    links = acquisition._extract_internal_page_links("https://existing.example/",html)
+    assert links == [
+        "https://existing.example/services",
+        "https://existing.example/contact",
+    ]
 
 
 def test_scanner_rejects_scheme_mismatched_standard_ports():
