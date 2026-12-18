@@ -237,7 +237,7 @@ async def get_prospect_demo_version(demo_id: str, version: int):
 
 
 @router.get("/demos/{demo_id}/preview")
-async def preview_prospect_demo(demo_id: str, version: int = 0):
+async def preview_prospect_demo(demo_id: str, version: int = 0, page: int = 0):
     db = await _db()
     try:
         demo = await (await db.execute(
@@ -253,11 +253,17 @@ async def preview_prospect_demo(demo_id: str, version: int = 0):
         if not row:
             return JSONResponse({"error":"demo version not found"},404)
         project_data = json.loads(row["project_data_json"])
+        pages = project_data.get("pages") if isinstance(project_data,dict) else []
+        if not isinstance(pages,list) or page < 0 or page >= len(pages):
+            return JSONResponse({"error":"requested demo page does not exist"},400)
+        selected_page = pages[page]
         try:
-            rendered = _render_preview(demo["name"],project_data)
+            rendered = _render_preview(demo["name"],{"pages":[selected_page]})
         except ValueError as exc:
             return JSONResponse({"error":str(exc)},400)
         return {"demo_id":demo_id,"version":version,"html":rendered,
+                "page_index":page,"page_name":_clean(selected_page.get("name"),100),
+                "page_count":len(pages),
                 "note":"Sandboxed preview only. This is not a published website."}
     finally:
         await db.close()
