@@ -1054,23 +1054,38 @@ def _extract_internal_page_links(page_url: str, html: str, limit: int = 40):
     return links
 
 
+async def _scan_call_with_deadline(function, *args, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("website scan exceeded its overall time budget")
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(function,*args),timeout=remaining)
+    except asyncio.TimeoutError as exc:
+        raise TimeoutError("website scan exceeded its overall time budget") from exc
+
+
 async def _scan_public_site(raw_url: str):
     """Scan up to five same-origin HTML pages under one operator-initiated budget."""
     started = time.monotonic()
+    deadline = started + SCAN_TOTAL_BUDGET_SECONDS
     queue, queued = [raw_url], {_scan_page_key(raw_url)}
     pages, skipped, evidence = [], [], []
     while queue and len(pages) < SCAN_MAX_PAGES:
-        if time.monotonic() - started >= SCAN_TOTAL_BUDGET_SECONDS:
+        if time.monotonic() >= deadline:
             skipped.append({"url":queue[0],"reason":"overall scan time budget reached"})
             break
         page_url = queue.pop(0)
         try:
-            robots_allowed, robots_url = await asyncio.to_thread(_fetch_robots,page_url)
+            robots_allowed, robots_url = await _scan_call_with_deadline(
+                _fetch_robots,page_url,deadline=deadline
+            )
             if not robots_allowed:
                 raise ValueError("robots.txt disallows this page; scan blocked")
             evidence.append({"url":robots_url,"description":"robots.txt checked before scanning this page.","captured_at":_now()})
             page_started = time.monotonic()
-            final_url, html, status_code, byte_count = await asyncio.to_thread(_fetch_public_html,page_url)
+            final_url, html, status_code, byte_count = await _scan_call_with_deadline(
+                _fetch_public_html,page_url,deadline=deadline
+            )
             elapsed_ms = int((time.monotonic()-page_started)*1000)
             report = _analyse_html(final_url,html,elapsed_ms,byte_count)
             report["url"] = final_url
