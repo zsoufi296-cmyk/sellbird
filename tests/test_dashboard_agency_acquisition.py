@@ -810,6 +810,31 @@ def test_classified_objection_and_no_intent_advance_or_close_company_crm(client,
     assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "lost"
 
 
+def test_manual_sync_reconciles_historical_accepted_offer_and_negotiation(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    contact = client.post(f"/api/agency/leads/{company_id}/contacts", json={
+        "first_name":"Riley","last_name":"Example","title":"Founder",
+        "email":"riley@example.com","source_url":"https://existing.example/team",
+    })
+    contact_id = contact.json()["contact_id"]
+
+    async def record_history():
+        state = StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        await state.update_prospect_status(contact_id,"replied")
+        conversation = Conversation(id="",prospect_id=contact_id,intent="accepted_offer",stage="closing")
+        await state.add_conversation(conversation)
+    asyncio.run(record_history())
+
+    # CRM is created only after the historical reply has already happened.
+    assert client.get(f"/api/agency/leads/{company_id}/pipeline").json()["item"]["stage"] == "new_lead"
+    synced = client.post(f"/api/agency/leads/{company_id}/pipeline/sync-from-contacts")
+    assert synced.status_code == 200
+    assert synced.json()["synced"] is True
+    assert synced.json()["stage"] == "negotiation"
+    assert synced.json()["stage_path"] == ["interested","proposal","negotiation"]
+
+
 def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
     company_id = acquisition_env["company_id"]
     client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "new_lead"})
