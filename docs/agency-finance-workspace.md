@@ -20,3 +20,6 @@ All endpoints use the dashboard's existing authentication middleware and the loc
 
 ## Validation status
 A test module covers invoice creation, multi-line totals, status transitions, summary grouping and invalid input. Tests are authored but have not yet been executed in this environment.
+
+## Printable drafts
+The dashboard includes a local print view for proposal and invoice drafts. The browser's print dialog can save a copy as PDF. The printed document is visibly marked "INTERNAL DRAFT · NOT SENT"; this is not a tax-compliance invoice, e-signature, delivery receipt or proof of payment.
