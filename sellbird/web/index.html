@@ -423,7 +423,14 @@
   </div>
   <section class="sec">
     <h2>Global Leads · Import companies</h2>
-    <p class="muted">Paste a JSON array of company records. Required: name. Optional: website, domain, industry, location, description, source_url and phone.</p>
+    <p class="muted">Import up to 100 companies from a CSV file or paste a JSON array. Required column: name (or company/company_name). Optional columns: website, domain, industry, location, description, source_url and phone.</p>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="agency-acq-import-csv">Import CSV file</label>
+        <input class="form-input" id="agency-acq-import-csv" type="file" accept=".csv,text/csv">
+        <p class="muted">Maximum 1 MB. CSV is parsed locally in your browser before import.</p>
+        <button class="btn btn-secondary" type="button" onclick="importAgencyAcquisitionCsv()">Import CSV into Global Leads</button>
+      </div>
+    </div>
     <div class="form-group">
       <label class="form-label" for="agency-acq-import-json">Company records (JSON)</label>
       <textarea class="form-input" id="agency-acq-import-json" rows="5" spellcheck="false" placeholder='[{"name":"Example Realty","website":"https://example.com","industry":"Real Estate","location":"Dubai, UAE"}]'></textarea>
