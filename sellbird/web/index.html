@@ -538,12 +538,16 @@
       <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
       <div class="form-group"><label class="form-label" for="proposal-project">Project (optional)</label><select class="form-input" id="proposal-project"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
-      <div class="form-group"><label class="form-label" for="proposal-service">Service (optional)</label><select class="form-input" id="proposal-service"><option value="">Custom line item</option></select></div>
     </div>
-    <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="proposal-description">Line item description</label><input class="form-input" id="proposal-description" maxlength="500" placeholder="Website design and development"></div>
-      <div class="form-group"><label class="form-label" for="proposal-quantity">Quantity</label><input class="form-input" id="proposal-quantity" type="number" min="0.01" step="0.01" value="1"></div>
-      <div class="form-group"><label class="form-label" for="proposal-unit-price">Unit price (USD)</label><input class="form-input" id="proposal-unit-price" type="number" min="0" step="0.01" placeholder="1500"></div>
+    <div id="proposal-lines">
+      <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
+        <div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Website design and development"></div>
+        <div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>
+        <div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>
+      </div>
+    </div>
+    <div class="row-actions">
+      <button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyProposalLine()">Add proposal line</button>
       <div class="form-group"><label class="form-label" for="proposal-valid">Valid until</label><input class="form-input" id="proposal-valid" type="date"></div>
     </div>
     <div class="form-group"><label class="form-label" for="proposal-notes">Internal notes</label><input class="form-input" id="proposal-notes" maxlength="5000" placeholder="Internal assumptions and scope notes"></div>
@@ -559,10 +563,15 @@
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (optional)</label><select class="form-input" id="invoice-project"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-title">Invoice title</label><input class="form-input" id="invoice-title" maxlength="180" placeholder="Website delivery"></div>
     </div>
-    <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-description">Line description</label><input class="form-input" id="invoice-description" maxlength="500" placeholder="Design and development"></div>
-      <div class="form-group"><label class="form-label" for="invoice-quantity">Quantity</label><input class="form-input" id="invoice-quantity" type="number" min="0.01" step="0.01" value="1"></div>
-      <div class="form-group"><label class="form-label" for="invoice-unit-price">Unit price (USD)</label><input class="form-input" id="invoice-unit-price" type="number" min="0" step="0.01" placeholder="1500"></div>
+    <div id="invoice-lines">
+      <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
+        <div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Design and development"></div>
+        <div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>
+        <div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>
+      </div>
+    </div>
+    <div class="row-actions">
+      <button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyInvoiceLine()">Add invoice line</button>
       <div class="form-group"><label class="form-label" for="invoice-tax">Tax amount (USD)</label><input class="form-input" id="invoice-tax" type="number" min="0" step="0.01" value="0"></div>
       <div class="form-group"><label class="form-label" for="invoice-due">Due date</label><input class="form-input" id="invoice-due" type="date"></div>
     </div>
