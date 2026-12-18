@@ -19,6 +19,7 @@ from pathlib import Path
 import aiosqlite
 
 from sellbird.models.company import Company
+from sellbird.models.client import Client
 from sellbird.models.prospect import Prospect
 from sellbird.models.campaign import Campaign, EmailStep  # noqa: F401 (EmailStep re-exported)
 from sellbird.models.conversation import Conversation, Message  # noqa: F401
@@ -679,6 +680,22 @@ MIGRATIONS: list[str] = [
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, approved_at TIMESTAMP, posted_at TIMESTAMP);
     CREATE INDEX IF NOT EXISTS idx_social_posts_status ON social_posts(status, created_at);
     """,
+    # ── v24: agency clients ──
+    # A client is an agency relationship linked to an existing company.
+    # Keep prospect/company identity canonical; one company has one client
+    # record, whose lifecycle can move independently of outreach stages.
+    """
+    CREATE TABLE IF NOT EXISTS agency_clients (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL UNIQUE REFERENCES companies(id),
+      status TEXT NOT NULL DEFAULT 'lead',
+      notes TEXT DEFAULT '',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_clients_status
+      ON agency_clients(status, updated_at);
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -917,6 +934,80 @@ class StateManager:
                 "SELECT 1 FROM companies WHERE domain = ?", (_norm(domain),)
             ) as cursor:
                 return bool(await cursor.fetchone())
+
+    # ── Agency clients ──
+
+    async def add_client(self, client: Client) -> str:
+        """Create one agency-client relationship for an existing company.
+
+        The company remains the canonical business record; this table stores
+        only the agency lifecycle and internal notes.
+        """
+        if not client.id:
+            client.id = _new_id()
+        async with self._connect() as db:
+            await db.execute(
+                """INSERT INTO agency_clients
+                   (id, company_id, status, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (client.id, client.company_id, client.status, client.notes,
+                 client.created_at.isoformat(), client.updated_at.isoformat()),
+            )
+            await db.commit()
+        return client.id
+
+    async def get_client(self, client_id: str) -> dict | None:
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                """SELECT c.id, c.company_id, c.status, c.notes,
+                          c.created_at, c.updated_at, co.name AS company_name,
+                          co.domain AS company_domain
+                   FROM agency_clients c JOIN companies co ON co.id = c.company_id
+                   WHERE c.id = ?""", (client_id,)
+            ) as cursor:
+                row = await cursor.fetchone()
+                return dict(row) if row else None
+
+    async def list_clients(self, status: str | None = None, limit: int = 100) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        query = """SELECT c.id, c.company_id, c.status, c.notes,
+                          c.created_at, c.updated_at, co.name AS company_name,
+                          co.domain AS company_domain
+                   FROM agency_clients c JOIN companies co ON co.id = c.company_id"""
+        params: tuple = ()
+        if status:
+            query += " WHERE c.status = ?"
+            params = (status,)
+        query += " ORDER BY c.updated_at DESC, c.id LIMIT ?"
+        params += (limit,)
+        async with self._connect() as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(query, params) as cursor:
+                return [dict(row) for row in await cursor.fetchall()]
+
+    async def update_client(self, client_id: str, *, status: str | None = None,
+                            notes: str | None = None) -> dict | None:
+        """Update only supplied client fields; return the refreshed record."""
+        sets, params = [], []
+        if status is not None:
+            # Client validates lifecycle vocabulary before it reaches storage.
+            status = Client.clean_status(status)
+            sets.append("status = ?")
+            params.append(status)
+        if notes is not None:
+            sets.append("notes = ?")
+            params.append(str(notes).strip()[:4000])
+        if sets:
+            sets.append("updated_at = ?")
+            params.append(_utcnow().isoformat())
+            params.append(client_id)
+            async with self._connect() as db:
+                await db.execute(
+                    f"UPDATE agency_clients SET {', '.join(sets)} WHERE id = ?", tuple(params)
+                )
+                await db.commit()
+        return await self.get_client(client_id)
 
     # ── Prospects (Contacts) ──
 
