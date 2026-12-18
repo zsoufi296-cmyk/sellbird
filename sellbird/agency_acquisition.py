@@ -250,7 +250,16 @@ async def list_observations(company_id: str):
             "SELECT * FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 500",
             (company_id,)
         )).fetchall()
-        return {"items": [dict(row) for row in rows]}
+        core_rows = await (await db.execute(
+            """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
+                      evidence_url,confidence,observed_at
+               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
+            (company_id,)
+        )).fetchall()
+        items = [{**dict(row), "origin":"agency"} for row in rows]
+        items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
+        items.sort(key=lambda item: str(item.get("observed_at") or ""), reverse=True)
+        return {"items": items}
     finally:
         await db.close()
 
@@ -387,6 +396,12 @@ async def evaluate_lead(company_id: str):
             "SELECT fact_type,value_text,value_num,confidence FROM agency_company_observations WHERE company_id=?",
             (company_id,)
         )).fetchall()
+        core_observations = await (await db.execute(
+            """SELECT signal_code AS fact_type,value_text,value_num,confidence
+               FROM observations WHERE company_id=? AND prospect_id=''""",
+            (company_id,)
+        )).fetchall()
+        all_observations = [dict(item) for item in observations] + [dict(item) for item in core_observations]
         audit = await (await db.execute(
             "SELECT score,findings_json FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
             (company_id,)
@@ -400,21 +415,31 @@ async def evaluate_lead(company_id: str):
             score += 10; reasons.append({"rule":"industry_known","points":10,"evidence":company["industry"]})
         if company["location"]:
             score += 5; reasons.append({"rule":"location_known","points":5,"evidence":company["location"]})
-        if observations:
-            score += min(20, len(observations) * 4)
-            reasons.append({"rule":"research_depth","points":min(20,len(observations)*4),"evidence":f"{len(observations)} observations"})
+        if all_observations:
+            score += min(20, len(all_observations) * 4)
+            reasons.append({"rule":"research_depth","points":min(20,len(all_observations)*4),"evidence":f"{len(all_observations)} observations across agency and Sellbird research"})
         if audit and audit["score"] is not None:
             gap = 100 - int(audit["score"])
             points = min(30, max(0, round(gap * 0.3)))
             score += points
             reasons.append({"rule":"website_audit_gap","points":points,"evidence":f"Latest audit score {audit['score']}/100"})
-        high = [o for o in observations if o["fact_type"].lower() in {"booking_missing","no_booking","slow_site","poor_mobile","weak_conversion"} and float(o["confidence"]) >= 0.7]
+        pain_codes = {"BOOKING_MISSING","NO_BOOKING","SLOW_SITE","POOR_MOBILE","WEAK_CONVERSION","NO_CONTACT_FORM"}
+        high = []
+        for observation in all_observations:
+            code = str(observation["fact_type"]).upper()
+            value_text = str(observation.get("value_text") or "").strip().lower()
+            value_num = observation.get("value_num")
+            positive = value_num is not None and float(value_num) > 0
+            if value_num is None:
+                positive = value_text not in {"", "0", "false", "no", "none", "not found"}
+            if code in pain_codes and positive and float(observation["confidence"]) >= 0.7:
+                high.append(observation)
         if high:
             score += min(20, len(high)*10)
             reasons.append({"rule":"verified_pain_signals","points":min(20,len(high)*10),"evidence":f"{len(high)} high-confidence pain signals"})
         score = max(0,min(100,score))
         decision = "accept" if score >= 60 else "review" if score >= 30 else "reject"
-        if not company["website"] and not observations:
+        if not company["website"] and not all_observations:
             decision = "review"
         decision_id = _id()
         await db.execute(
@@ -983,6 +1008,11 @@ async def create_lead_personalization(company_id: str):
             "FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 30",
             (company_id,)
         )).fetchall()
+        core_observations = await (await db.execute(
+            """SELECT signal_code AS fact_type,value_text,evidence_url,confidence,observed_at
+               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
+            (company_id,)
+        )).fetchall()
         audit = await (await db.execute(
             "SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits "
             "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
@@ -991,7 +1021,7 @@ async def create_lead_personalization(company_id: str):
             "SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions "
             "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
         )).fetchone()
-        facts = [dict(item) for item in observations]
+        facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
         signal_types = {item["fact_type"].lower() for item in facts}
         recommendations = []
         if {"booking_missing","no_booking"} & signal_types:
