@@ -408,6 +408,29 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     assert "alert(1)" not in safe_preview
 
 
+def test_demo_preview_renderer_bounds_deep_trees_and_escapes_untrusted_text():
+    node = {"tagName": "div", "components": [
+        {"type": "textnode", "content": "<script>alert(1)</script>"}
+    ]}
+    for _ in range(100):
+        node = {"tagName": "section", "components": [node]}
+    rendered = prospect_demos._safe_node(node)
+    assert rendered.count("<section") <= 20
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
+    assert "<script" not in rendered.lower()
+
+
+def test_demo_preview_renderer_drops_external_and_script_links():
+    rendered = prospect_demos._safe_node({"tagName": "div", "components": [
+        {"tagName": "script", "components": [{"type": "textnode", "content": "alert(1)"}]},
+        {"tagName": "a", "attributes": {"href": "javascript:alert(1)"},
+         "components": [{"type": "textnode", "content": "Click"}]},
+    ]})
+    assert "<script" not in rendered.lower()
+    assert "javascript:" not in rendered.lower()
+    assert "Click" in rendered
+
+
 def test_prospect_demo_reports_local_model_unavailable(client, acquisition_env, monkeypatch):
     def unavailable(brief, model):
         raise prospect_demos.site_generator.LocalModelUnavailable("Ollama unavailable for test.")
