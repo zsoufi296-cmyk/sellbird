@@ -345,6 +345,14 @@ def test_import_uses_provider_external_id_for_companies_without_websites(client)
     assert leads["items"][0]["external_id"] == "osm:node/123456"
     assert leads["items"][0]["company_size"] == "1-10"
     assert leads["items"][0]["phone"] == "+213000000000"
+    sources = client.get(f"/api/agency/leads/{leads['items'][0]['id']}/sources")
+    assert sources.status_code == 200
+    assert len(sources.json()["items"]) == 2
+    assert {item["source"] for item in sources.json()["items"]} == {
+        "open_data", "open_data_refresh"
+    }
+    assert any(item["source_url"] == "https://directory.example/business/123456"
+               for item in sources.json()["items"])
 
 
 def test_import_rejects_conflicting_domain_and_external_id_atomically(client):
