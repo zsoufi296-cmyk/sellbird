@@ -13,7 +13,8 @@ project, task and website workspace.
 
 ## Proposals
 - Draft quotations linked to an agency client and optionally a project.
-- Line items support quantity, unit price, calculated totals and optional service references.
+- Line items support quantity, integer minor-unit prices and server-calculated totals using decimal arithmetic.
+- A linked project must belong to the same client; invalid quantities, fractional minor-unit prices and excessive totals are rejected.
 - Draft / approved / rejected / expired are internal workflow states. Approval does not send the proposal.
 
 ## Client onboarding
@@ -31,8 +32,7 @@ project, task and website workspace.
 
 All routes use the dashboard's existing authentication middleware. They store data in
 the existing SQLite database and do not send messages, publish websites, collect
-payments, or book appointments. UI screens and automated test coverage remain follow-up
-work; these endpoints have not yet been runtime-tested in this environment.
+payments, or book appointments. Dashboard screens and API tests are present, but these endpoints have not yet been runtime-tested in this environment.
 
 ## Dashboard screens
 
@@ -44,8 +44,8 @@ The Projects workspace now includes screens for:
 - Creating multi-line invoice drafts and viewing currency-separated finance totals.
 - Planning internal client appointments with overlap checks.
 
-The dashboard currently uses USD for service, proposal and invoice entry forms. The API stores integer minor currency units; proposal and invoice forms support multiple line items. Printable/PDF proposal rendering, client-facing approval, payment processing, AI-generated proposal content, and customer notifications are not implemented. Internal invoice drafts and currency-separated finance summaries are documented in `docs/agency-finance-workspace.md`.
+The dashboard currently uses USD for service, proposal and invoice entry forms. The API stores integer minor currency units; proposal and invoice forms support multiple line items. Printable proposal/invoice views can be saved as PDF through the browser print dialog. Formal PDF generation, client-facing approval, payment processing, AI-generated proposal content, and customer notifications are not implemented. Internal invoice drafts and currency-separated finance summaries are documented in `docs/agency-finance-workspace.md`.
 
 ## Validation
 
-A dedicated API test module covers creation, listing and status updates for milestones, services, proposals and onboarding, plus invalid-reference and invalid-input cases. Tests are authored but require a CI or local run before they can be considered passing.
+A dedicated API test module covers creation, listing and status updates for milestones, services, proposals and onboarding, plus invalid-reference, cross-client project ownership and invalid money-input cases. Tests are authored but require a CI or local run before they can be considered passing.
