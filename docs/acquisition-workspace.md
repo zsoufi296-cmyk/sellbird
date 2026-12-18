@@ -73,7 +73,7 @@ Personalization prepares an evidence-linked research brief, service-fit recommen
 
 ## Prospect demo websites
 
-The generator reuses the local Ollama website-copy generator. It stores immutable JSON versions and can preview each generated page in a sandboxed iframe. Preview HTML is rendered through a strict tag/attribute allow-list, unsupported tags and their descendants are dropped, and a restrictive Content Security Policy plus an unofficial-concept banner is included.
+The generator reuses the local Ollama website-copy generator. It stores immutable JSON versions and can preview each generated page in a sandboxed iframe. Preview HTML is rendered through a strict tag/attribute allow-list, unsupported tags and their descendants are dropped, and a restrictive Content Security Policy plus an unofficial-concept banner is included. Preview rendering uses an HTML tag/attribute allowlist and caps the component tree at 5,000 nodes and 40 nesting levels.
 
 Demos are private drafts, not official company websites. No protected brand assets are scraped, no images are generated, no external assets or scripts are loaded, and no hosting or publication is available. The generator requires Ollama running locally (default model \`qwen2.5:3b\`); no hosted model provider is called. Visual editing, approved image assets and broader QA remain future work.
 
