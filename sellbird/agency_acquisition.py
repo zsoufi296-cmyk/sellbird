@@ -1366,7 +1366,7 @@ async def _scan_call_with_deadline(function, *args, deadline):
     try:
         return await asyncio.wait_for(asyncio.to_thread(function,*args),timeout=remaining)
     except asyncio.TimeoutError as exc:
-        if time.monotonic() >= deadline:
+        if time.monotonic() >= overall_deadline:
             raise TimeoutError("website scan exceeded its overall time budget") from exc
         raise
 
