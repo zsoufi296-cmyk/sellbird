@@ -1010,7 +1010,7 @@ async def create_lead_personalization(company_id: str):
             (company_id,)
         )).fetchall()
         core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,evidence_url,confidence,observed_at
+            """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
                FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
             (company_id,)
         )).fetchall()
@@ -1041,7 +1041,7 @@ async def create_lead_personalization(company_id: str):
         evidence = []
         for fact in facts:
             evidence.append({
-                "type":fact["fact_type"],"value":fact["value_text"],
+                "type":fact["fact_type"],"value":fact["value_text"] if fact.get("value_text") else fact.get("value_num"),
                 "url":fact["evidence_url"],"confidence":fact["confidence"],
                 "observed_at":fact["observed_at"],
             })
