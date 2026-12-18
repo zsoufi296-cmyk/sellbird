@@ -267,6 +267,81 @@ async def create_global_lead_contact(company_id: str, request: Request):
             "note":"Contact linked to Sellbird; nothing was sent."}
 
 
+async def _dns_records(name: str, record_type: str):
+    """Return DNS answers, [] for a valid no-answer, or None when DNS is unavailable."""
+    import dns.asyncresolver
+    import dns.exception
+    import dns.resolver
+    try:
+        answers = await dns.asyncresolver.resolve(name,record_type,lifetime=2.5)
+        if record_type == "MX":
+            return sorted({str(item.exchange).rstrip(".") for item in answers})
+        records = []
+        for item in answers:
+            parts = getattr(item,"strings",None)
+            value = b"".join(parts).decode("utf-8",errors="replace") if parts is not None else str(item).strip('"')
+            records.append(value)
+        return records
+    except (dns.resolver.NoAnswer,dns.resolver.NXDOMAIN):
+        return []
+    except (dns.resolver.NoNameservers,dns.exception.Timeout,OSError):
+        return None
+
+
+@router.get("/leads/{company_id}/email-readiness")
+async def inspect_company_email_readiness(company_id: str):
+    """Inspect public DNS mail-authentication records only; never sends email."""
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,domain,website FROM companies WHERE id=?", (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        try:
+            domain = _domain(company["domain"] or company["website"])
+        except ValueError as exc:
+            return JSONResponse({"error":f"company domain is invalid: {exc}"},400)
+    finally:
+        await db.close()
+
+    selectors = ("default","google","selector1","selector2","s1","s2","k1","mail")
+    lookups = [
+        _dns_records(domain,"MX"),
+        _dns_records(domain,"TXT"),
+        _dns_records(f"_dmarc.{domain}","TXT"),
+        *[_dns_records(f"{selector}._domainkey.{domain}","TXT") for selector in selectors],
+    ]
+    results = await asyncio.gather(*lookups)
+    mx_records, root_txt, dmarc_txt = results[:3]
+    dkim_found = [selector for selector,result in zip(selectors,results[3:]) if result]
+    spf_records = [item for item in (root_txt or []) if item.lower().startswith("v=spf1")]
+    dmarc_records = [item for item in (dmarc_txt or []) if item.lower().startswith("v=dmarc1")]
+    spf = "unavailable" if root_txt is None else "missing" if not spf_records else "multiple" if len(spf_records)>1 else "present"
+    dmarc = "unavailable" if dmarc_txt is None else "missing" if not dmarc_records else "multiple" if len(dmarc_records)>1 else "present"
+    dmarc_policy = ""
+    if len(dmarc_records)==1:
+        match = re.search(r"(?:^|;)\\s*p\\s*=\\s*(none|quarantine|reject)",dmarc_records[0],re.I)
+        dmarc_policy = match.group(1).lower() if match else "invalid_or_missing"
+    spf_policy = ""
+    if len(spf_records)==1:
+        spf_policy = "hardfail" if re.search(r"(?:^|\\s)-all(?:\\s|$)",spf_records[0],re.I) else "softfail" if re.search(r"(?:^|\\s)~all(?:\\s|$)",spf_records[0],re.I) else "permissive_or_unknown"
+    checks = {
+        "mx":{"status":"unavailable" if mx_records is None else "present" if mx_records else "missing","records":mx_records or []},
+        "spf":{"status":spf,"records":spf_records,"policy":spf_policy},
+        "dmarc":{"status":dmarc,"records":dmarc_records,"policy":dmarc_policy},
+        "dkim":{"status":"unavailable" if all(item is None for item in results[3:]) else "selector_found" if dkim_found else "not_detected_among_common_selectors","selectors":dkim_found},
+    }
+    dns_unavailable = mx_records is None or root_txt is None or dmarc_txt is None
+    ready = bool(mx_records) and spf=="present" and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
+    return {
+        "company_id":company_id,"domain":domain,
+        "status":"dns_ready" if ready else "needs_review" if not dns_unavailable else "partial",
+        "checks":checks,
+        "note":"DNS-only inspection of MX, SPF, DMARC and common DKIM selectors. A missing common selector does not prove DKIM is absent. No mailbox was connected and no email was sent.",
+    }
+
+
 @router.post("/leads/import")
 async def import_global_leads(request: Request):
     payload = await request.json()
