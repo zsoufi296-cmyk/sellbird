@@ -962,6 +962,73 @@ async def test_instantly(request: Request):
         return {"success": False, "message": f"Connection failed: {str(e)}"}
 
 
+# ── Agency clients ──
+
+
+@app.get("/api/agency/clients")
+async def get_agency_clients(status: str | None = None, limit: int = 100):
+    """List agency clients. This is a read-only CRM view; it sends nothing."""
+    from sellbird.models.client import Client
+    if status is not None:
+        try:
+            status = Client.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_clients(status=status, limit=limit)
+
+
+@app.post("/api/agency/clients")
+async def create_agency_client(request: Request):
+    """Add an existing company to the agency client workspace. No outreach."""
+    from sellbird.models.client import Client
+    body = await _json_body(request)
+    company_id = str(body.get("company_id") or "").strip()
+    if not company_id:
+        return _refuse("company_id is required.", 400)
+    try:
+        client = Client(company_id=company_id,
+                        status=body.get("status", "lead"),
+                        notes=str(body.get("notes") or "").strip()[:4000])
+    except Exception as exc:
+        return _refuse(f"Invalid client: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        client_id = await state.add_client(client)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_client(client_id)
+    await state.log_action("agency_client_created", _who(request),
+                           {"client_id": client_id, "company_id": company_id})
+    return JSONResponse({"success": True, "client": record}, status_code=201)
+
+
+@app.patch("/api/agency/clients/{client_id}")
+async def update_agency_client(client_id: str, request: Request):
+    """Update client lifecycle or internal notes. No external action is taken."""
+    from sellbird.models.client import Client
+    body = await _json_body(request)
+    if not any(key in body for key in ("status", "notes")):
+        return _refuse("Give a status or notes field to update.", 400)
+    status = body.get("status")
+    if status is not None:
+        try:
+            status = Client.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    notes = None if "notes" not in body else str(body.get("notes") or "").strip()[:4000]
+    state = _state()
+    await state.init_db()
+    record = await state.update_client(client_id, status=status, notes=notes)
+    if record is None:
+        return _refuse("No such agency client.", 404)
+    await state.log_action("agency_client_updated", _who(request),
+                           {"client_id": client_id, "fields": sorted(body.keys())})
+    return {"success": True, "client": record}
+
+
 # ── Companies ──
 
 
