@@ -275,7 +275,7 @@ async def _dns_records(name: str, record_type: str):
     try:
         answers = await dns.asyncresolver.resolve(name,record_type,lifetime=2.5)
         if record_type == "MX":
-            return sorted({str(item.exchange).rstrip(".") for item in answers})
+            return sorted({str(item.exchange).rstrip(".") or "." for item in answers})
         records = []
         for item in answers:
             parts = getattr(item,"strings",None)
@@ -326,14 +326,15 @@ async def inspect_company_email_readiness(company_id: str):
     spf_policy = ""
     if len(spf_records)==1:
         spf_policy = "hardfail" if re.search(r"(?:^|\s)-all(?:\s|$)",spf_records[0],re.I) else "softfail" if re.search(r"(?:^|\s)~all(?:\s|$)",spf_records[0],re.I) else "permissive_or_unknown"
+    mx_status = "unavailable" if mx_records is None else "missing" if not mx_records else "null_mx" if "." in mx_records else "present"
     checks = {
-        "mx":{"status":"unavailable" if mx_records is None else "present" if mx_records else "missing","records":mx_records or []},
+        "mx":{"status":mx_status,"records":mx_records or []},
         "spf":{"status":spf,"records":spf_records,"policy":spf_policy},
         "dmarc":{"status":dmarc,"records":dmarc_records,"policy":dmarc_policy},
         "dkim":{"status":"unavailable" if all(item is None for item in results[3:]) else "selector_found" if dkim_found else "not_detected_among_common_selectors","selectors":dkim_found},
     }
     dns_unavailable = mx_records is None or root_txt is None or dmarc_txt is None or all(item is None for item in results[3:])
-    ready = bool(mx_records) and spf=="present" and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
+    ready = mx_status=="present" and spf=="present" and dmarc=="present" and dmarc_policy in {"quarantine","reject"} and bool(dkim_found)
     return {
         "company_id":company_id,"domain":domain,
         "status":"dns_ready" if ready else "needs_review" if not dns_unavailable else "partial",
