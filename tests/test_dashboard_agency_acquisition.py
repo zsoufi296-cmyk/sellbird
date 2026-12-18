@@ -169,7 +169,7 @@ def test_global_leads_csv_export_filters_and_neutralizes_formula_cells(client, a
     imported = client.post("/api/agency/leads/import",json={
         "source":"csv_export_test",
         "leads":[{
-            "name":"=HYPERLINK(\"https://evil.example\",\"click\")",
+            "name":"  =HYPERLINK(\"https://evil.example\",\"click\")",
             "domain":"formula.example","website":"https://formula.example",
             "industry":"Real Estate","location":"Dubai, UAE",
             "description":"Public company profile",
@@ -181,7 +181,7 @@ def test_global_leads_csv_export_filters_and_neutralizes_formula_cells(client, a
     assert "text/csv" in response.headers["content-type"]
     rows = list(csv.DictReader(io.StringIO(response.text)))
     exported = next(row for row in rows if row["domain"] == "formula.example")
-    assert exported["name"].startswith("'=HYPERLINK(")
+    assert exported["name"].startswith("'  =HYPERLINK(")
     assert exported["industry"] == "Real Estate"
     assert "email" not in exported
     assert response.headers["x-export-truncated"] == "false"
