@@ -202,11 +202,14 @@ async def create_global_lead_contact(company_id: str, request: Request):
     title = _clean(payload.get("title"),120)
     email = _clean(payload.get("email"),254).lower()
     source = _clean(payload.get("source"),80) or "manual_research"
+    seniority = _clean(payload.get("seniority"),32) or "individual"
     try:
         if not first_name or not last_name or not title:
             raise ValueError("first_name, last_name and title are required")
-        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",email):
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",email):
             raise ValueError("a valid email address is required")
+        if seniority not in {"c_suite","vp","director","manager","individual"}:
+            raise ValueError("seniority must be c_suite, vp, director, manager or individual")
         source_url = _http_url(payload.get("source_url"),required=True)
         linkedin_url = _http_url(payload.get("linkedin_url")) if _clean(payload.get("linkedin_url"),500) else ""
         if linkedin_url and (urlsplit(linkedin_url).hostname or "").lower() not in {"linkedin.com","www.linkedin.com"}:
@@ -249,14 +252,16 @@ async def create_global_lead_contact(company_id: str, request: Request):
         company_id=company_id, first_name=first_name, last_name=last_name,
         title=title, email=email, email_status="guess", email_verified=False,
         phone=_clean(payload.get("phone"),80), linkedin_url=linkedin_url,
-        seniority=_clean(payload.get("seniority"),32) or "individual",
+        seniority=seniority,
         department=_clean(payload.get("department"),80), source=source,
         source_url=source_url, status="new", company=company["name"],
         industry=company["industry"] or "", company_size=company["company_size"] or "",
     )
     contact_id = await state.add_prospect(contact,lead_source="other")
+    saved_contact = await state.get_prospect(contact_id)
     return {"success":True,"created":contact_id == contact.id,"contact_id":contact_id,
-            "email_status":"guess","note":"Contact linked to Sellbird. Email remains unverified and nothing was sent."}
+            "email_status":saved_contact.email_status if saved_contact and saved_contact.email_status else "guess",
+            "note":"Contact linked to Sellbird. No message was sent."}
 
 
 @router.post("/leads/import")
