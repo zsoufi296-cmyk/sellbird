@@ -449,6 +449,22 @@
     <button class="btn btn-secondary" type="button" onclick="recordAgencyAcquisitionCost()">Record cost</button>
   </section>
   <section class="sec">
+    <h2>Saved Cohorts · Target segments</h2>
+    <p class="muted">Create repeatable company segments with allow-listed filters. Refresh saves a dated membership snapshot; it does not contact companies.</p>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="agency-acq-cohort-name">Cohort name</label><input class="form-input" id="agency-acq-cohort-name" maxlength="120" placeholder="UAE real estate agencies"></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="agency-acq-cohort-description">Description</label><input class="form-input" id="agency-acq-cohort-description" maxlength="1000" placeholder="Target segment for CRM and booking offer"></div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="agency-acq-cohort-rules">Rules (JSON, AND logic)</label>
+      <textarea class="form-input" id="agency-acq-cohort-rules" rows="3" spellcheck="false">[{"field":"industry","operator":"contains","value":"Real Estate"},{"field":"location","operator":"contains","value":"UAE"}]</textarea>
+      <p class="muted">Allowed fields: industry, location, source, company_size, domain, name, website. Operators: equals, contains, in, has_value.</p>
+    </div>
+    <button class="btn btn-primary" type="button" onclick="createAgencyAcquisitionCohort()">Save cohort</button>
+    <div id="agency-acq-cohorts-list" style="margin-top:12px"><span class="skel"></span></div>
+    <div id="agency-acq-cohort-members" style="margin-top:12px"></div>
+  </section>
+  <section class="sec">
     <h2>Global Leads</h2>
     <div class="form-row">
       <div class="form-group"><label class="form-label" for="agency-acq-filter-q">Company name</label><input class="form-input" id="agency-acq-filter-q" placeholder="Search companies"></div>
