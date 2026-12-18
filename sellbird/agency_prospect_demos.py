@@ -1,0 +1,297 @@
+"""Prospect-specific, unofficial demo websites generated with a local model only.
+
+These are private drafts for internal review. No demo is published, hosted, or
+represented as an official website of the prospect.
+"""
+import asyncio
+import html
+import json
+import uuid
+from datetime import datetime, timezone
+
+import aiosqlite
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from sellbird.paths import PROJECT_ROOT
+from sellbird import agency_site_generator as site_generator
+
+DB = PROJECT_ROOT / "data" / "sellbird.db"
+router = APIRouter(prefix="/api/agency", tags=["agency-prospect-demos"])
+MAX_PROJECT_BYTES = 2_000_000
+
+
+def _id():
+    return uuid.uuid4().hex
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+def _clean(value, limit=1000):
+    return " ".join(str(value or "").split())[:limit]
+
+
+async def _db():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(DB, timeout=15)
+    db.row_factory = aiosqlite.Row
+    await db.execute("PRAGMA foreign_keys=ON")
+    await db.executescript("""
+    CREATE TABLE IF NOT EXISTS agency_prospect_demos (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      model TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      current_version INTEGER NOT NULL DEFAULT 1,
+      brief_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_company
+      ON agency_prospect_demos(company_id, created_at DESC);
+    CREATE TABLE IF NOT EXISTS agency_prospect_demo_versions (
+      id TEXT PRIMARY KEY,
+      demo_id TEXT NOT NULL REFERENCES agency_prospect_demos(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL,
+      project_data_json TEXT NOT NULL,
+      change_note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(demo_id, version)
+    );
+    """)
+    return db
+
+
+def _safe_node(node):
+    """Render only allow-listed GrapesJS JSON nodes as inert HTML."""
+    if isinstance(node, list):
+        return "".join(_safe_node(item) for item in node[:5000])
+    if isinstance(node, str):
+        return html.escape(node)
+    if not isinstance(node, dict):
+        return ""
+    if node.get("type") == "textnode":
+        return html.escape(_clean(node.get("content"), 12000))
+    tag = str(node.get("tagName") or "div").lower()
+    allowed_tags = {
+        "main", "header", "footer", "section", "article", "div", "span",
+        "h1", "h2", "h3", "h4", "p", "a", "ul", "ol", "li", "strong",
+        "em", "blockquote", "nav",
+    }
+    if tag not in allowed_tags:
+        tag = "div"
+    attrs = []
+    raw_attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    for key in ("class", "id"):
+        value = _clean(raw_attrs.get(key), 180)
+        if value:
+            attrs.append(f' {key}="{html.escape(value, quote=True)}"')
+    href = _clean(raw_attrs.get("href"), 300)
+    if tag == "a" and href.startswith("#") and not href.startswith("#//"):
+        attrs.append(f' href="{html.escape(href, quote=True)}"')
+    children = node.get("components", [])
+    inner = _safe_node(children)
+    if tag in {"img", "input", "meta", "link"}:
+        return ""
+    return f"<{tag}{''.join(attrs)}>{inner}</{tag}>"
+
+
+def _render_preview(name, project_data):
+    pages = project_data.get("pages") if isinstance(project_data, dict) else []
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("demo version has no pages")
+    body = _safe_node(pages[0].get("component", {}))
+    title = html.escape(_clean(name, 180) or "Concept demo")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+<meta name="referrer" content="no-referrer">
+<title>{title}</title>
+<style>
+*{{box-sizing:border-box}}body{{margin:0;background:#f5f7fb;color:#182033;font:16px/1.6 system-ui,sans-serif}}
+.notice{{padding:10px 18px;background:#fff3cd;color:#624d03;text-align:center;font-size:13px;border-bottom:1px solid #ead9a0}}
+main{{max-width:1100px;margin:0 auto;padding:28px 22px}}header{{font-weight:700;margin-bottom:24px}}
+.hero{{padding:72px 28px;border-radius:22px;background:linear-gradient(135deg,#16213e,#315b82);color:#fff}}
+h1{{font-size:clamp(2rem,5vw,4rem);line-height:1.08;margin:0 0 18px}}h2{{font-size:2rem;margin:30px 0 18px}}
+p{{max-width:70ch}}a{{display:inline-block;color:inherit}}.hero a{{margin-top:18px;padding:12px 20px;border-radius:9px;background:#fff;color:#16213e;text-decoration:none;font-weight:700}}
+.service-card{{display:inline-block;vertical-align:top;width:min(31%,320px);min-height:90px;margin:1%;padding:18px;border:1px solid #dce3ed;border-radius:14px;background:white}}
+footer{{margin-top:40px;padding:28px;background:#e9eef6;border-radius:16px}}
+@media(max-width:700px){{main{{padding:16px}}.hero{{padding:42px 20px}}.service-card{{width:100%;margin:8px 0}}}}
+</style>
+</head>
+<body>
+<div class="notice">UNOFFICIAL CONCEPT DEMO · NOT AFFILIATED WITH OR APPROVED BY THE COMPANY · DRAFT CONTENT MUST BE VERIFIED</div>
+{body}
+</body></html>"""
+
+
+@router.post("/leads/{company_id}/demos/generate")
+async def generate_prospect_demo(company_id: str, request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "request body must be an object"}, 400)
+    db = await _db()
+    try:
+        company = await (await db.execute(
+            "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
+            (company_id,)
+        )).fetchone()
+        if not company:
+            return JSONResponse({"error": "company not found"}, 404)
+        services = payload.get("services", [])
+        if not isinstance(services, list) or len(services) > 8:
+            return JSONResponse({"error": "services must be a list of at most 8 items"}, 400)
+        services = [_clean(item, 180) for item in services if _clean(item, 180)]
+        brief = {
+            "business_name": _clean(company["name"], 180),
+            "industry": _clean(payload.get("industry") or company["industry"], 100),
+            "audience": _clean(payload.get("audience"), 500),
+            "description": _clean(payload.get("description") or company["description"], 1800),
+            "services": services,
+            "location": _clean(payload.get("location") or company["location"], 180),
+            "call_to_action": _clean(payload.get("call_to_action") or "Request information", 80),
+        }
+        model = _clean(payload.get("model") or "qwen2.5:3b", 100)
+    finally:
+        await db.close()
+
+    try:
+        copy = await asyncio.to_thread(site_generator.generate_site_copy, brief, model)
+        project_data = site_generator.build_project_data(brief, copy)
+        encoded = json.dumps(project_data, ensure_ascii=False)
+        if len(encoded.encode("utf-8")) > MAX_PROJECT_BYTES:
+            raise ValueError("generated demo exceeded the 2 MB project limit")
+    except site_generator.LocalModelUnavailable as exc:
+        return JSONResponse({"error": str(exc), "code": "local_model_unavailable"}, 503)
+    except (ValueError, TypeError) as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+
+    db = await _db()
+    try:
+        demo_id, version_id, stamp = _id(), _id(), _now()
+        name = f"{brief['business_name']} · Concept demo"
+        await db.execute(
+            """INSERT INTO agency_prospect_demos
+            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at)
+            VALUES(?,?,?,?, 'draft',1,?,?,?)""",
+            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp)
+        )
+        await db.execute(
+            """INSERT INTO agency_prospect_demo_versions
+            (id,demo_id,version,project_data_json,change_note,created_at)
+            VALUES(?,?,1,?,?,?)""",
+            (version_id,demo_id,encoded,"Generated locally from the reviewed prospect brief",stamp)
+        )
+        await db.commit()
+        return {
+            "success": True, "demo": {"id":demo_id,"company_id":company_id,"name":name,
+                "model":model,"status":"draft","current_version":1,"created_at":stamp},
+            "version": {"id":version_id,"version":1},
+            "note":"Private local concept draft only. No hosting, publication, contact or external AI call occurred."
+        }
+    finally:
+        await db.close()
+
+
+@router.get("/leads/{company_id}/demos")
+async def list_prospect_demos(company_id: str):
+    db = await _db()
+    try:
+        rows = await (await db.execute(
+            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at "
+            "FROM agency_prospect_demos WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
+            (company_id,)
+        )).fetchall()
+        return {"items":[dict(row) for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.get("/demos/{demo_id}/versions/{version}")
+async def get_prospect_demo_version(demo_id: str, version: int):
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            """SELECT v.id,v.demo_id,v.version,v.project_data_json,v.change_note,v.created_at,
+                      d.company_id,d.name,d.status
+               FROM agency_prospect_demo_versions v JOIN agency_prospect_demos d ON d.id=v.demo_id
+               WHERE v.demo_id=? AND v.version=?""",
+            (demo_id,version)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"demo version not found"},404)
+        item = dict(row)
+        item["project_data"] = json.loads(item.pop("project_data_json"))
+        return item
+    finally:
+        await db.close()
+
+
+@router.get("/demos/{demo_id}/preview")
+async def preview_prospect_demo(demo_id: str, version: int = 0):
+    db = await _db()
+    try:
+        demo = await (await db.execute(
+            "SELECT id,name,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
+        )).fetchone()
+        if not demo:
+            return JSONResponse({"error":"demo not found"},404)
+        version = int(version or demo["current_version"])
+        row = await (await db.execute(
+            "SELECT project_data_json FROM agency_prospect_demo_versions WHERE demo_id=? AND version=?",
+            (demo_id,version)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"demo version not found"},404)
+        project_data = json.loads(row["project_data_json"])
+        try:
+            rendered = _render_preview(demo["name"],project_data)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
+        return {"demo_id":demo_id,"version":version,"html":rendered,
+                "note":"Sandboxed preview only. This is not a published website."}
+    finally:
+        await db.close()
+
+
+@router.post("/demos/{demo_id}/versions")
+async def save_prospect_demo_version(demo_id: str, request: Request):
+    payload = await request.json()
+    project_data = payload.get("project_data") if isinstance(payload,dict) else None
+    if not isinstance(project_data,dict) or not isinstance(project_data.get("pages"),list):
+        return JSONResponse({"error":"project_data with a pages list is required"},400)
+    encoded = json.dumps(project_data,ensure_ascii=False)
+    if len(encoded.encode("utf-8")) > MAX_PROJECT_BYTES:
+        return JSONResponse({"error":"project data exceeds the 2 MB limit"},413)
+    db = await _db()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        demo = await (await db.execute(
+            "SELECT id,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
+        )).fetchone()
+        if not demo:
+            return JSONResponse({"error":"demo not found"},404)
+        version = int(demo["current_version"]) + 1
+        version_id, stamp = _id(), _now()
+        await db.execute(
+            "INSERT INTO agency_prospect_demo_versions(id,demo_id,version,project_data_json,change_note,created_at) VALUES(?,?,?,?,?,?)",
+            (version_id,demo_id,version,encoded,_clean(payload.get("change_note") or "Saved local demo revision",500),stamp)
+        )
+        await db.execute(
+            "UPDATE agency_prospect_demos SET current_version=?,updated_at=? WHERE id=?",
+            (version,stamp,demo_id)
+        )
+        await db.commit()
+        return {"success":True,"version":{"id":version_id,"version":version},
+                "note":"Saved a private local revision. Nothing was published."}
+    finally:
+        await db.close()
