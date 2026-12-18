@@ -37,7 +37,8 @@ All routes are under \`/api/agency\` and inherit dashboard authentication.
 - \`GET /leads/{company_id}/demos\`
 - \`GET /demos/{demo_id}/versions\`
 - \`GET /demos/{demo_id}/versions/{version}\`
-- \`GET /demos/{demo_id}/preview?version=1&page=0\`
+- \`GET /demos/{demo_id}/preview?version=1&page=0
+- `GET /demos/{demo_id}/qa?version=1` — local structural QA of the saved demo; it does not certify accessibility, performance or deployment.\`
 - \`POST /demos/{demo_id}/versions\` — save a private local JSON revision.
 - \`GET /cohorts\`
 - \`POST /cohorts\`
@@ -89,7 +90,7 @@ Agency discovery costs are stored as integer micro-units and grouped by currency
 - Broad multi-source company intelligence beyond existing Sellbird discovery/profile stages is not yet automated.
 - The deterministic decision engine is explainable and records reasons. Only observations with confidence >= 0.70 contribute to research-depth and verified-pain scoring; low-confidence observations remain visible but do not inflate the score. A company with no recorded website and no qualifying observations stays in human review rather than being automatically rejected. An AI reasoning layer is not yet connected and cannot override safety gates.
 - Scanner scope is one HTML page; multi-page scanning and Lighthouse-compatible reports remain future work.
-- Demo visual editing, approved image generation/assets and automated QA remain future work.
+- Demo visual editing and approved image generation/assets remain future work. Local structural QA checks saved pages and safe rendering; browser end-to-end, accessibility and performance QA remain outstanding.
 - Email infrastructure readiness, reply classification and notification adapters are still outstanding. The Phase 8 sales pipeline can be manually synchronized from existing contact reply/meeting states; real-time inbox-driven sync and reply-intent classification inside the company workspace are still outstanding.
 - No mailbox is accessed, no email is read or sent, no WhatsApp message is sent, no calendar is booked, no site is published and no paid provider is called by this acquisition workspace.
 - Python tests have been authored but are not considered passing until executed in CI or a local runtime. Browser end-to-end tests remain outstanding.
