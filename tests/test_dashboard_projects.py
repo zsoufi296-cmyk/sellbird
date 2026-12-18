@@ -98,6 +98,10 @@ def test_project_api_rejects_invalid_input(client):
         "client_id": "missing", "name": "",
     }).status_code == 400
     assert client.get("/api/agency/projects?status=autopilot").status_code == 400
+    assert client.post("/api/agency/projects", json={
+        "client_id": "valid-client-placeholder", "name": "Bad date",
+        "due_date": "next Tuesday",
+    }).status_code == 400
     assert client.patch("/api/agency/projects/missing", json={
         "status": "active",
     }).status_code == 404
@@ -107,3 +111,5 @@ def test_project_model_rejects_unknown_status():
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         Project(client_id="client-1", name="Test", status="autopilot")
+    with pytest.raises(ValidationError):
+        Project(client_id="client-1", name="Test", due_date="next Tuesday")
