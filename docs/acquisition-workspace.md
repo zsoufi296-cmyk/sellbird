@@ -11,7 +11,9 @@ This workspace implements the first local-first acquisition workflow using Sellb
 5. Run a safe, operator-initiated single-page public website scan.
 6. Save audit findings, metrics and evidence; create an editable company-specific research brief and message/follow-up drafts.
 7. Evaluate the company with deterministic, versioned rules and inspect the reason codes.
-8. Record discovery costs and view totals grouped by currency.
+8. Prepare evidence-linked research briefs and editable message/follow-up drafts.
+9. Generate a prospect-specific unofficial demo website using local Ollama, store immutable versions and preview it in a sandboxed iframe.
+10. Record discovery costs and view totals grouped by currency.
 
 ## Authenticated API
 
@@ -28,6 +30,11 @@ All routes are under `/api/agency` and inherit the dashboard authentication midd
 - `GET /leads/{company_id}/decisions`
 - `POST /leads/{company_id}/personalize`
 - `GET /leads/{company_id}/personalizations`
+- `POST /leads/{company_id}/demos/generate`
+- `GET /leads/{company_id}/demos`
+- `GET /demos/{demo_id}/versions/{version}`
+- `GET /demos/{demo_id}/preview`
+- `POST /demos/{demo_id}/versions`
 - `GET /cohorts`
 - `POST /cohorts`
 - `POST /cohorts/{cohort_id}/refresh`
@@ -63,6 +70,7 @@ Discovery costs are recorded as integer micro-units and grouped by currency; dif
 - Website scanning is a single-page technical audit, not a full multi-page crawler or Lighthouse replacement.
 - The AI reasoning layer is not yet connected to the deterministic rules.
 - Personalization produces editable evidence-linked briefs and message drafts only; it does not send them.
+- Prospect demo websites use the existing text-only local Ollama generator, immutable JSON versions and an allow-listed HTML renderer in a sandboxed iframe. They are private drafts with an explicit unofficial-demo banner; no assets are scraped, no images are generated, and nothing is hosted or published.
 - No mailbox is accessed, no email is sent or read, no WhatsApp message is sent, no site is published, and no paid service is called by this acquisition workspace.
 
 ## Next engineering steps
@@ -70,5 +78,5 @@ Discovery costs are recorded as integer micro-units and grouped by currency; dif
 1. Add signal definitions and configurable, versioned rules with test fixtures.
 2. Add multi-source company research ingestion with source attribution and freshness.
 3. Extend audits with safe page selection and optional Lighthouse-compatible local reports.
-4. Connect verified acquisition evidence to the existing demo-site generator.
+4. Extend the local demo generator with visual editing, image generation/approved assets, automated QA and a stronger responsive preview; keep publication disabled.
 5. Add notifications through an explicitly selected local/push channel, keeping external communication disabled.
