@@ -7,7 +7,8 @@ name: tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, work/calendar-foundation]
+  workflow_dispatch:
 
 permissions:
   contents: read
