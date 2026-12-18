@@ -318,6 +318,16 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
     assert any(item["fact_type"] == "booking_link_not_detected" for item in observations)
 
 
+def test_scanner_enforces_overall_deadline_for_threaded_requests():
+    async def run():
+        with pytest.raises(TimeoutError, match="overall time budget"):
+            await acquisition._scan_call_with_deadline(
+                lambda: acquisition.time.sleep(0.05),
+                deadline=acquisition.time.monotonic() + 0.001,
+            )
+    asyncio.run(run())
+
+
 def test_scanner_link_extraction_keeps_only_same_origin_html_navigation():
     html = """<a href="/services?utm_source=x">Services</a>
       <a href="/contact#form">Contact</a>
