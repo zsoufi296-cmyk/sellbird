@@ -893,6 +893,8 @@
         <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Desktop')">Desktop</button>
         <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Tablet')">Tablet</button>
         <button class="btn btn-secondary btn-sm" type="button" onclick="setAgencyWebsiteDevice('Mobile')">Mobile</button>
+        <select id="website-editor-page-select" class="form-input website-editor-page-select" aria-label="Select website page" onchange="selectAgencyWebsitePage(this.value)"><option value="">Home</option></select>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyWebsitePage()">Add page</button>
         <button class="btn btn-secondary btn-sm" type="button" onclick="exportAgencyWebsiteHtml()">Export HTML</button>
         <button class="btn btn-primary btn-sm" id="website-editor-save" type="button" onclick="saveAgencyWebsiteEditor()">Save version</button>
         <button class="btn btn-ghost btn-sm" type="button" onclick="closeAgencyWebsiteEditor()" aria-label="Close website editor">Close</button>
