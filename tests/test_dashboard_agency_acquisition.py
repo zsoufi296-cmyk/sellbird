@@ -1429,3 +1429,46 @@ def test_robots_parser_blocks_disallowed_path(monkeypatch):
     )
     with pytest.raises(ValueError, match="robots.txt disallows"):
         acquisition._fetch_robots("https://example.com/private/secret")
+
+def test_research_agent_rejects_private_source_urls_and_future_evidence():
+    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    brief = ResearchAgent.build_brief(
+        {"name":"Example Ltd"},
+        [
+            {"fact_type":"services","value_text":"Managed IT","confidence":0.99,
+             "source_url":"http://127.0.0.1/internal","observed_at":"2026-12-18T10:00:00Z"},
+            {"fact_type":"technology","value_text":"CRM platform","confidence":0.99,
+             "source_url":"https://example.com/stack","observed_at":"2027-01-01T00:00:00Z"},
+        ],
+        None, now=now,
+    )
+    assert brief["verified_facts"] == []
+    reasons = {item["fact_type"]:item["review_reason"] for item in brief["unverified_observations"]}
+    assert reasons["services"] == "missing_or_invalid_source_url"
+    assert reasons["technology"] == "stale_or_missing_timestamp"
+
+
+def test_research_agent_does_not_turn_stale_audit_into_opportunity_hypothesis():
+    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    brief = ResearchAgent.build_brief(
+        {"name":"Example Ltd"}, [],
+        {"created_at":"2025-01-01T00:00:00Z",
+         "findings_json":'[{"severity":"error","detail":"Missing contact form","page_url":"https://example.com"}]'},
+        now=now,
+    )
+    assert brief["audit_status"] == "stale"
+    assert brief["website_findings"] == []
+    assert brief["opportunity_hypotheses"] == []
+
+
+def test_research_agent_marks_malformed_confidence_and_source_as_unverified():
+    now = __import__("datetime").datetime(2026,12,19,tzinfo=__import__("datetime").timezone.utc)
+    brief = ResearchAgent.build_brief(
+        {"name":"Example Ltd"},
+        [{"fact_type":"services","value_text":"Managed IT","confidence":float("nan"),
+          "source_url":"https://example.com/services","observed_at":"2026-12-18T10:00:00Z"}],
+        None, now=now,
+    )
+    assert brief["verified_facts"] == []
+    assert brief["unverified_observations"][0]["review_reason"] == "confidence_below_0.70"
+
