@@ -2549,10 +2549,11 @@ async function loadAgencyWebsites() {
   }
   list.innerHTML = '<div class="table-card"><table><thead><tr><th>Website</th><th>Client / project</th><th>Status</th><th>Saved version</th><th>History</th></tr></thead><tbody>' +
     websites.map(w => '<tr><td><b>' + escHtml(w.name) + '</b><div class="muted">' +
-      escHtml(w.slug || 'No slug') + '</div></td><td>' + escHtml(w.company_name) +
+      escHtml(w.slug || 'No domain connected') + '</div></td><td>' + escHtml(w.company_name) +
       '<div class="muted">' + escHtml(w.project_name) + '</div></td><td>' + badge(w.status) +
-      '</td><td>v' + escHtml(w.current_version || 1) + '</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="showAgencyWebsiteVersions(' +
-      jsq(w.id) + ')">View versions</button></td></tr>').join('') + '</tbody></table></div>';
+      '</td><td>v' + escHtml(w.current_version || 1) + '</td><td><div class="row-actions"><button class="btn btn-primary btn-sm" type="button" onclick="openAgencyWebsiteEditor(' +
+      jsq(w.id) + ', ' + jsq(w.name) + ')">Edit website</button> <button class="btn btn-secondary btn-sm" type="button" onclick="showAgencyWebsiteVersions(' +
+      jsq(w.id) + ')">Versions</button></div></td></tr>').join('') + '</tbody></table></div>';
 }
 
 async function addAgencyWebsite() {
@@ -2576,6 +2577,130 @@ async function addAgencyWebsite() {
   document.getElementById('website-slug').value = '';
   showToast('Website draft created. No site was published.', 'success');
   loadAgencyWebsites();
+}
+
+let agencyWebsiteEditor = null;
+let agencyWebsiteEditorId = '';
+let agencyWebsiteEditorVersion = 0;
+
+function starterWebsiteProject() {
+  return {
+    pages: [{
+      name: 'Home',
+      component: {
+        type: 'wrapper',
+        components: [{
+          tagName: 'main',
+          components: [
+            {tagName: 'section', attributes: {class: 'hero'}, components: [
+              {tagName: 'h1', type: 'text', components: [{type: 'textnode', content: 'Your business, presented beautifully'}]},
+              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Add a short introduction to your business and the value you provide.'}]},
+              {tagName: 'a', attributes: {href: '#contact'}, components: [{type: 'textnode', content: 'Get in touch'}]}
+            ]},
+            {tagName: 'section', attributes: {id: 'services'}, components: [
+              {tagName: 'h2', type: 'text', components: [{type: 'textnode', content: 'Our services'}]},
+              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Describe the services your team offers.'}]}
+            ]},
+            {tagName: 'footer', attributes: {id: 'contact'}, components: [
+              {tagName: 'h2', type: 'text', components: [{type: 'textnode', content: 'Contact us'}]},
+              {tagName: 'p', type: 'text', components: [{type: 'textnode', content: 'Add your business contact details here.'}]}
+            ]}
+          ]
+        }]
+      }
+    }]
+  };
+}
+
+function closeAgencyWebsiteEditor() {
+  const dialog = document.getElementById('website-editor-dialog');
+  if (agencyWebsiteEditor) {
+    agencyWebsiteEditor.destroy();
+    agencyWebsiteEditor = null;
+  }
+  agencyWebsiteEditorId = '';
+  agencyWebsiteEditorVersion = 0;
+  if (dialog && dialog.open) dialog.close();
+}
+
+async function openAgencyWebsiteEditor(websiteId, websiteName) {
+  const dialog = document.getElementById('website-editor-dialog');
+  const host = document.getElementById('website-editor-canvas');
+  const title = document.getElementById('website-editor-title');
+  const status = document.getElementById('website-editor-status');
+  if (!dialog || !host) return;
+  if (typeof window.grapesjs === 'undefined') {
+    showToast('Website editor assets are not installed yet. Follow sellbird/web/README.md to install the pinned local editor.', 'error');
+    return;
+  }
+  closeAgencyWebsiteEditor();
+  agencyWebsiteEditorId = websiteId;
+  title.textContent = websiteName || 'Website editor';
+  status.textContent = 'Loading saved draft…';
+  dialog.showModal();
+  const versions = await api('/api/agency/websites/' + encodeURIComponent(websiteId) + '/versions');
+  let projectData = starterWebsiteProject();
+  if (Array.isArray(versions) && versions.length) {
+    const latest = await api('/api/agency/websites/' + encodeURIComponent(websiteId) +
+      '/versions/' + encodeURIComponent(versions[0].version));
+    if (latest && latest.project_data) {
+      projectData = latest.project_data;
+      agencyWebsiteEditorVersion = Number(latest.version) || 0;
+    }
+  }
+  if (!dialog.open || agencyWebsiteEditorId !== websiteId) return;
+  host.innerHTML = '';
+  agencyWebsiteEditor = window.grapesjs.init({
+    container: host,
+    height: '100%',
+    width: 'auto',
+    fromElement: false,
+    storageManager: false,
+    selectorManager: { componentFirst: true },
+    deviceManager: { devices: [
+      {name: 'Desktop', width: ''},
+      {name: 'Tablet', width: '768px', widthMedia: '992px'},
+      {name: 'Mobile', width: '375px', widthMedia: '480px'}
+    ]},
+    projectData: projectData && Array.isArray(projectData.pages) && projectData.pages.length
+      ? projectData : starterWebsiteProject(),
+    canvas: { styles: [] },
+    panels: { defaults: [
+      {id: 'commands', buttons: [
+        {id: 'undo', command: 'core:undo', label: 'Undo'},
+        {id: 'redo', command: 'core:redo', label: 'Redo'}
+      ]}
+    ]}
+  });
+  status.textContent = 'Draft editor · latest saved version v' + (agencyWebsiteEditorVersion || 1);
+}
+
+async function saveAgencyWebsiteEditor() {
+  if (!agencyWebsiteEditor || !agencyWebsiteEditorId) return;
+  const button = document.getElementById('website-editor-save');
+  const status = document.getElementById('website-editor-status');
+  button.disabled = true;
+  status.textContent = 'Saving a new version…';
+  const projectData = agencyWebsiteEditor.getProjectData();
+  const result = await api('/api/agency/websites/' + encodeURIComponent(agencyWebsiteEditorId) + '/versions', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({project_data: projectData, change_note: 'Saved from visual website editor'}),
+  });
+  button.disabled = false;
+  if (!result || !result.success) {
+    status.textContent = 'Save failed';
+    showToast(failMsg(result, 'Could not save website version.'), 'error');
+    return;
+  }
+  agencyWebsiteEditorVersion = result.version.version;
+  status.textContent = 'Saved as version v' + agencyWebsiteEditorVersion + ' · not published';
+  showToast('Website draft saved as version v' + agencyWebsiteEditorVersion + '.', 'success');
+  loadAgencyWebsites();
+}
+
+function setAgencyWebsiteDevice(device) {
+  if (agencyWebsiteEditor) agencyWebsiteEditor.setDevice(device);
 }
 
 async function showAgencyWebsiteVersions(websiteId) {
