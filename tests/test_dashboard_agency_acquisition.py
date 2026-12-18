@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
 import sellbird.agency_prospect_demos as prospect_demos
+import sellbird.agency_sales_pipeline as sales_pipeline
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
 from sellbird.state import StateManager
@@ -20,6 +21,7 @@ def acquisition_env(tmp_path, monkeypatch):
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
     monkeypatch.setattr(prospect_demos, "DB", database)
+    monkeypatch.setattr(sales_pipeline, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
 
     async def seed():
@@ -207,6 +209,32 @@ def test_personalization_creates_local_drafts_from_recorded_evidence(client, acq
     saved = client.get(f"/api/agency/leads/{company_id}/personalizations").json()["items"]
     assert len(saved) == 1
     assert saved[0]["company_id"] == company_id
+
+
+def test_sales_pipeline_records_valid_transitions_and_history(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    first = client.put(f"/api/agency/leads/{company_id}/pipeline", json={
+        "stage": "new_lead", "reason": "Imported for manual review",
+    })
+    assert first.status_code == 200
+    second = client.put(f"/api/agency/leads/{company_id}/pipeline", json={
+        "stage": "contacted", "reason": "Operator recorded contact",
+        "next_action": "Review reply manually",
+    })
+    assert second.status_code == 200
+    assert second.json()["note"].startswith("CRM stage saved manually")
+    current = client.get(f"/api/agency/leads/{company_id}/pipeline").json()
+    assert current["item"]["stage"] == "contacted"
+    assert [event["to_stage"] for event in current["history"]] == ["contacted", "new_lead"]
+
+
+def test_sales_pipeline_rejects_invalid_stage_transition(client, acquisition_env):
+    company_id = acquisition_env["company_id"]
+    client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "new_lead"})
+    client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "contacted"})
+    response = client.put(f"/api/agency/leads/{company_id}/pipeline", json={"stage": "won"})
+    assert response.status_code == 409
+    assert "invalid stage transition" in response.json()["error"]
 
 
 def test_personalization_does_not_turn_low_confidence_signals_into_sales_claims(client, acquisition_env):
