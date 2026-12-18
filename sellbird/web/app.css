@@ -2100,3 +2100,5 @@ th.num .sortbtn { flex-direction: row-reverse; }
   .website-editor-actions { justify-content: flex-start; width: 100%; }
   .website-editor-actions .btn { padding: 7px 9px; }
 }
+
+.website-editor-page-select { width: 130px; min-width: 100px; padding: 7px 9px; font-size: 12px; }
