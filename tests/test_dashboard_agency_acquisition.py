@@ -573,7 +573,7 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
       <meta name="description" content="A fictional studio">
       <meta name="viewport" content="width=device-width, initial-scale=1"></head>
       <body><h1>Welcome</h1><img src="/hero.jpg"><a href="/">Home</a><a href="/contact">Contact us</a></body></html>"""
-    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url: (True, "https://existing.example/robots.txt"))
+    monkeypatch.setattr(acquisition, "_fetch_robots", lambda url, deadline=None: (True, "https://existing.example/robots.txt"))
     monkeypatch.setattr(acquisition, "_fetch_public_html", lambda url: (
         url, html, 200, len(html.encode("utf-8"))
     ))
@@ -598,9 +598,9 @@ def test_multi_page_scanner_persists_audit_and_observations(client, acquisition_
 
 def test_multi_page_scanner_caps_same_origin_crawl_at_five_pages(monkeypatch):
     calls = []
-    def fake_robots(url):
+    def fake_robots(url, deadline=None):
         return True, "https://existing.example/robots.txt"
-    def fake_fetch(url):
+    def fake_fetch(url, deadline=None):
         calls.append(url)
         if url == "https://existing.example/":
             links = "".join(f'<a href="/page-{index}">Page</a>' for index in range(1,9))
@@ -640,7 +640,7 @@ def test_scanner_enforces_overall_deadline_for_threaded_requests():
         with pytest.raises(TimeoutError, match="overall time budget"):
             await acquisition._scan_call_with_deadline(
                 lambda: acquisition.time.sleep(0.05),
-                deadline=acquisition.time.monotonic() + 0.001,
+                overall_deadline=acquisition.time.monotonic() + 0.001,
             )
     asyncio.run(run())
 
@@ -1336,10 +1336,10 @@ def test_robots_txt_disallow_is_respected_without_fetching_target(client, acquis
     company_id = acquisition_env["company_id"]
     called = {"html": False}
 
-    def disallow(url):
+    def disallow(url, deadline=None):
         raise ValueError("robots.txt disallows this page; scan blocked")
 
-    def should_not_fetch(url):
+    def should_not_fetch(url, deadline=None):
         called["html"] = True
         raise AssertionError("HTML fetch must not run after robots disallow")
 
