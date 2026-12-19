@@ -1330,23 +1330,23 @@ def cmd_backup(args):
 
     if args.backup_action == "create":
         result = create_backup(PROJECT_ROOT, args.out)
-        print(f"\\n  Backup created: {result['path']}")
+        print(f"\n  Backup created: {result['path']}")
         print(f"  Files: {result['files']} · Size: {result['bytes']} bytes")
-        print("  This archive contains private configuration and may contain API keys; keep it private.\\n")
+        print("  This archive contains private configuration and may contain API keys; keep it private.\n")
     elif args.backup_action == "verify":
         result = verify_backup(args.archive)
-        print(f"\\n  Backup is valid: {args.archive}")
+        print(f"\n  Backup is valid: {args.archive}")
         print(f"  Files: {result['files']} · Size: {result['bytes']} bytes")
-        print(f"  Created: {result['created_at']}\\n")
+        print(f"  Created: {result['created_at']}\n")
     elif args.backup_action == "restore":
         if not args.yes:
-            print("\\n  Restore was not started. Review the archive, then repeat with --yes.\\n")
+            print("\n  Restore was not started. Review the archive, then repeat with --yes.\n")
             sys.exit(2)
         result = restore_backup(PROJECT_ROOT, args.archive)
-        print(f"\\n  Restored {result['restored']} files ({result['bytes']} bytes).")
+        print(f"\n  Restored {result['restored']} files ({result['bytes']} bytes).")
         if result["safety_backup"]:
             print(f"  Previous state saved to: {result['safety_backup']}")
-        print("  Dashboard and agent access tokens were not restored; they will be regenerated.\\n")
+        print("  Dashboard and agent access tokens were not restored; they will be regenerated.\n")
 
 
 def main():
