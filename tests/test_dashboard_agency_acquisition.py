@@ -1594,3 +1594,16 @@ def test_demo_preview_renderer_keeps_only_validated_mailto_and_tel_links():
     assert 'href="mailto:hello@acme.example"' in rendered
     assert 'href="tel:+15550101234"' in rendered
     assert "javascript:" not in rendered
+
+
+def test_import_batch_does_not_erase_an_existing_provider_identity():
+    """A partial later row must not make a provider ID available for reuse."""
+    payload = {"source": "identity_test", "leads": [
+        {"name": "Identity Studio", "domain": "identity.example", "external_id": "directory:one"},
+        {"name": "Identity Studio Updated", "domain": "identity.example"},
+        {"name": "Different Identity", "domain": "identity.example", "external_id": "directory:two"},
+    ]}
+    response = client.post("/api/agency/leads/import", json=payload)
+    assert response.status_code == 400
+    assert "different external_id" in response.json()["error"]
+    assert client.get("/api/agency/leads?q=Identity").json()["items"] == []
