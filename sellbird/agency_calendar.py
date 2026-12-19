@@ -120,14 +120,17 @@ async def create_appointment(request: Request):
             "SELECT id FROM agency_clients WHERE id=?", (client_id,)
         )).fetchone()
         if not client:
+            await db.rollback()
             return JSONResponse({"error": "client not found"}, 404)
         if project_id:
             project = await (await db.execute(
                 "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
             )).fetchone()
             if not project:
+                await db.rollback()
                 return JSONResponse({"error": "project not found"}, 404)
             if project["client_id"] != client_id:
+                await db.rollback()
                 return JSONResponse({"error": "project does not belong to this client"}, 400)
         conflict = await (await db.execute(
             """SELECT id,title,start_at,end_at FROM agency_appointments
@@ -135,6 +138,7 @@ async def create_appointment(request: Request):
             (end, start)
         )).fetchone()
         if conflict:
+            await db.rollback()
             return JSONResponse({
                 "error": "time conflict with an existing planned appointment",
                 "conflict": dict(conflict)
@@ -172,6 +176,7 @@ async def update_appointment(appointment_id: str, request: Request):
             "SELECT id,start_at,end_at FROM agency_appointments WHERE id=?", (appointment_id,)
         )).fetchone()
         if not row:
+            await db.rollback()
             return JSONResponse({"error": "appointment not found"}, 404)
         if status == "planned":
             conflict = await (await db.execute(
