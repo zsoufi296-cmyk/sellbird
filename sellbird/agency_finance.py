@@ -144,7 +144,8 @@ async def list_invoices(client_id: str = "", project_id: str = "", status: str =
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = await (await db.execute(
             "SELECT i.*, c.name AS client_name FROM agency_invoices i "
-            "JOIN agency_clients c ON c.id=i.client_id" + where +
+            "JOIN agency_clients ac ON ac.id=i.client_id "
+            "JOIN companies c ON c.id=ac.company_id" + where +
             " ORDER BY i.created_at DESC", tuple(params)
         )).fetchall()
         return {"items": [dict(row) for row in rows]}
