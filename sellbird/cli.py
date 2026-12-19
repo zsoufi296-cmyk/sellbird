@@ -1323,6 +1323,32 @@ def cmd_recommended(args):
     print()
 
 
+def cmd_backup(args):
+    """Create, verify, or explicitly restore a private local backup."""
+    from sellbird.backup import create_backup, restore_backup, verify_backup
+    from sellbird.paths import PROJECT_ROOT
+
+    if args.backup_action == "create":
+        result = create_backup(PROJECT_ROOT, args.out)
+        print(f"\\n  Backup created: {result['path']}")
+        print(f"  Files: {result['files']} · Size: {result['bytes']} bytes")
+        print("  This archive contains private configuration and may contain API keys; keep it private.\\n")
+    elif args.backup_action == "verify":
+        result = verify_backup(args.archive)
+        print(f"\\n  Backup is valid: {args.archive}")
+        print(f"  Files: {result['files']} · Size: {result['bytes']} bytes")
+        print(f"  Created: {result['created_at']}\\n")
+    elif args.backup_action == "restore":
+        if not args.yes:
+            print("\\n  Restore was not started. Review the archive, then repeat with --yes.\\n")
+            sys.exit(2)
+        result = restore_backup(PROJECT_ROOT, args.archive)
+        print(f"\\n  Restored {result['restored']} files ({result['bytes']} bytes).")
+        if result["safety_backup"]:
+            print(f"  Previous state saved to: {result['safety_backup']}")
+        print("  Dashboard and agent access tokens were not restored; they will be regenerated.\\n")
+
+
 def main():
     from sellbird.textio import utf8_stdio
     utf8_stdio()
@@ -1386,6 +1412,20 @@ def main():
              "and login; Claude: CLI isolation flags; no model call)",
     )
     sub.set_defaults(func=cmd_status)
+
+    # sellbird backup create|verify|restore
+    sub = subparsers.add_parser("backup", help="Create, verify or restore a private local backup")
+    backup_actions = sub.add_subparsers(dest="backup_action", required=True)
+    create = backup_actions.add_parser("create", help="Create a verified local ZIP backup")
+    create.add_argument("--out", default=None, help="Optional output path (default: data/backups)")
+    create.set_defaults(func=cmd_backup)
+    verify = backup_actions.add_parser("verify", help="Verify archive contents and checksums")
+    verify.add_argument("archive", help="Backup ZIP file")
+    verify.set_defaults(func=cmd_backup)
+    restore = backup_actions.add_parser("restore", help="Restore a verified backup (creates a safety backup first)")
+    restore.add_argument("archive", help="Backup ZIP file")
+    restore.add_argument("--yes", action="store_true", help="Confirm overwriting files in the Sellbird home folder")
+    restore.set_defaults(func=cmd_backup)
 
     # sellbird export
     sub = subparsers.add_parser(
