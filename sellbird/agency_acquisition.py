@@ -680,10 +680,11 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
         contact_row = await (await db.execute(
             "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
         )).fetchone()
+        # Versions stay unique per company for the existing UNIQUE(company_id, version)
+        # constraint; each version still carries its exact work_run_id for retrieval.
         version_row = await (await db.execute(
-            """SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs
-               WHERE company_id=? AND work_run_id=?""",
-            (company_id, run["id"] if run else "")
+            "SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs WHERE company_id=?",
+            (company_id,)
         )).fetchone()
         version = int(version_row[0])
         brief = ResearchAgent.build_brief(
