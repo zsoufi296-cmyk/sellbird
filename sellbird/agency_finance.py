@@ -170,6 +170,8 @@ async def create_invoice(request: Request):
             raise ValueError("invoice total is too large")
         issue_date = _date(payload.get("issue_date"))
         due_date = _date(payload.get("due_date"))
+        if issue_date and due_date and due_date < issue_date:
+            raise ValueError("due_date cannot be earlier than issue_date")
     except (ValueError, TypeError) as exc:
         return JSONResponse({"error": str(exc)}, 400)
 
@@ -241,10 +243,16 @@ async def update_invoice(invoice_id: str, request: Request):
         status = _clean(payload.get("status", old["status"]), 20)
         if status not in {"draft", "approved", "paid", "void"}:
             return JSONResponse({"error": "invalid invoice status"}, 400)
-        if old["status"] == "void" and status != "void":
-            return JSONResponse({"error": "void invoices cannot be reopened"}, 400)
-        if old["status"] == "paid" and status not in {"paid", "void"}:
-            return JSONResponse({"error": "paid invoices cannot return to an unpaid state"}, 400)
+        allowed_transitions = {
+            "draft": {"draft", "approved", "void"},
+            "approved": {"approved", "paid", "void"},
+            "paid": {"paid", "void"},
+            "void": {"void"},
+        }
+        if status not in allowed_transitions[old["status"]]:
+            return JSONResponse({
+                "error": f"invoice cannot transition from {old['status']} to {status}"
+            }, 400)
         notes = _clean(payload.get("notes", old["notes"]), 5000)
         await db.execute(
             "UPDATE agency_invoices SET status=?,notes=?,updated_at=? WHERE id=?",
