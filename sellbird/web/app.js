@@ -555,6 +555,7 @@ const SCREENS = {
   conversations: {place: 'outbound', pill: 'Replies', count: 'nav-conversations'},
   campaigns:     {place: 'outbound', pill: 'Campaigns'},
   discover:      {place: 'outbound', pill: 'Find businesses'},
+  agencyacq:     {place: 'outbound', pill: 'Global Leads'},
   signals:       {place: 'outbound', pill: 'Signals', count: 'nav-signals'},
   social:        {place: 'outbound', pill: 'Social', count: 'nav-social'},
   leads:         {place: 'inbound', pill: 'Leads', count: 'nav-leads'},
