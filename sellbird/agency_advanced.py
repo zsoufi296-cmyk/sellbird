@@ -512,7 +512,12 @@ async def create_run_artifact(run_id:str,r:Request):
   body=content.get("body")
   if not _EMAIL_RE.fullmatch(recipient) or not subject or not isinstance(body,str) or not body.strip():
    return JSONResponse({"error":"message drafts require a valid recipient_email, subject and body"},400)
-  content={**content,"recipient_email":recipient,"subject":subject,"body":body[:30000],"status":"draft"}
+  attachment_ids=content.get("attachment_ids",[])
+  if not isinstance(attachment_ids,list) or len(attachment_ids)>20 or any(not isinstance(x,str) or not x.strip() for x in attachment_ids):
+   return JSONResponse({"error":"attachment_ids must be a list of at most 20 artifact IDs"},400)
+  if len(set(attachment_ids))!=len(attachment_ids):
+   return JSONResponse({"error":"duplicate message attachment IDs are not allowed"},400)
+  content={**content,"recipient_email":recipient,"subject":subject,"body":body[:30000],"attachment_ids":attachment_ids,"status":"draft"}
   content_json=json.dumps(content,ensure_ascii=False,separators=(",",":"))
  d=await dbopen()
  try:
@@ -520,6 +525,20 @@ async def create_run_artifact(run_id:str,r:Request):
   if not run:return JSONResponse({"error":"work run not found"},404)
   if run["status"] not in {"created","running"}:
    return JSONResponse({"error":"artifacts cannot be added to a closed work run"},409)
+  if artifact_type=="message":
+   if content.get("recipient_prospect_id"):
+    prospect=await (await d.execute("""SELECT p.email FROM prospects p
+     JOIN agency_clients c ON c.company_id=p.company_id
+     WHERE p.id=? AND c.id=?""",(clean(content.get("recipient_prospect_id"),64),run["client_id"]))).fetchone()
+    if not prospect or str(prospect["email"] or "").strip().lower()!=content["recipient_email"].lower():
+     return JSONResponse({"error":"message recipient prospect does not belong to this client or its email does not match"},400)
+   for attachment_id in content.get("attachment_ids",[]):
+    attachment=await (await d.execute("""SELECT id FROM agency_run_artifacts
+     WHERE id=? AND run_id=? AND client_id=? AND project_id=?
+      AND client_service_id=? AND artifact_type='attachment'""",
+     (attachment_id,run_id,run["client_id"],run["project_id"],run["client_service_id"]))).fetchone()
+    if not attachment:
+     return JSONResponse({"error":"every message attachment must be an attachment artifact from this exact run"},400)
   valid,reason=await _validate_run_record(d,run,artifact_type,record_id)
   if not valid:return JSONResponse({"error":reason},400)
   key=clean(x.get("artifact_key"),120) or ident()
