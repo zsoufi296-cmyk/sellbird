@@ -13,12 +13,12 @@ def test_inline_dashboard_handlers_exist():
     handlers = set()
     for attribute in ("onclick", "onchange", "oninput", "onsubmit"):
         handlers.update(re.findall(
-            rf"\\b{attribute}=[\\\"']\\s*([A-Za-z_$][\\w$]*)\\s*\\(",
+            rf"\b{attribute}=[\\"']\s*([A-Za-z_$][\w$]*)\s*\(",
             html,
             flags=re.IGNORECASE,
         ))
     functions = set(re.findall(
-        r"(?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(",
+        r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
         javascript,
     ))
     missing = sorted(name for name in handlers if name not in functions and name != "if")
@@ -29,4 +29,4 @@ def test_agency_client_and_project_screens_have_loaders():
     javascript = (ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
     for name in ("loadAgencyClients", "loadAgencyProjects", "addAgencyClient",
                  "addAgencyProject", "addAgencyTask"):
-        assert re.search(rf"(?:async\\s+)?function\\s+{name}\\s*\\(", javascript), name
+        assert re.search(rf"(?:async\s+)?function\s+{name}\s*\(", javascript), name
