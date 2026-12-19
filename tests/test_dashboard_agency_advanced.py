@@ -167,3 +167,93 @@ def test_contract_rejects_cross_client_projects_and_invalid_currency(client,adva
     })
     assert invalid.status_code==400
     assert client.get("/api/agency/contracts?client_id="+advanced_env["client_id"]).json()["items"]==[]
+
+
+def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_env):
+    a=client.post("/api/agency/services",json={
+        "name":"Research package","category":"Research","price_minor":10000,"currency":"USD"
+    })
+    assert a.status_code==200
+    service_id=a.json()["item"]["id"]
+
+    assignment_a=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "service_id":service_id,
+    })
+    assert assignment_a.status_code==200
+    assignment_a_id=assignment_a.json()["item"]["id"]
+
+    assignment_b=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["other_client_id"],
+        "project_id":advanced_env["other_project_id"],
+        "service_id":service_id,
+    })
+    assert assignment_b.status_code==200
+    assignment_b_id=assignment_b.json()["item"]["id"]
+
+    wrong_assignment=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "client_service_id":assignment_b_id,
+        "run_type":"research","title":"Cross-client attempt",
+    })
+    assert wrong_assignment.status_code==400
+
+    def create_run(title):
+        return client.post("/api/agency/work-runs",json={
+            "client_id":advanced_env["client_id"],
+            "project_id":advanced_env["project_id"],
+            "client_service_id":assignment_a_id,
+            "run_type":"research","title":title,
+            "query":"Company-specific research",
+        })
+
+    first=create_run("Research run one")
+    second=create_run("Research run two")
+    assert first.status_code==200 and second.status_code==200
+    first_id=first.json()["run"]["id"]
+    second_id=second.json()["run"]["id"]
+    assert first_id!=second_id
+    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
+    assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
+
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
+    report=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"research_report","artifact_key":"final-report",
+        "content":{"title":"Acme report","findings":["Verified item"],"company":"Client A"},
+    })
+    assert report.status_code==200
+    message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"intro-email",
+        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft."},
+    })
+    assert message.status_code==200
+    duplicate=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"intro-email",
+        "content":{"recipient_email":"client@example.com","subject":"Duplicate","body":"Draft"},
+    })
+    assert duplicate.status_code==409
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
+
+    first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
+    second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
+    assert {x["artifact_type"] for x in first_artifacts}=={"research_report","message"}
+    assert second_artifacts==[]
+    saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
+    assert saved_message["content"]["status"]=="draft"
+    assert "A client-specific draft" in saved_message["content"]["body"]
+    assert client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"other","content":{"late":"write"}
+    }).status_code==409
+
+
+@pytest.mark.parametrize("bad_date",[
+    "2027-04-02garbage","2027-04-020","20270202","2027-02-30",
+])
+def test_milestones_reject_noncanonical_dates(client,advanced_env,bad_date):
+    response=client.post("/api/agency/milestones",json={
+        "project_id":advanced_env["project_id"],"title":"Bad date","due_date":bad_date,
+    })
+    assert response.status_code==400
