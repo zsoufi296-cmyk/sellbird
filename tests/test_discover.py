@@ -157,6 +157,16 @@ def test_estimates_match_published_pricing():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("budget", [-1, float("nan"), float("inf"), "-Infinity", "not-a-number"])
+async def test_discovery_rejects_negative_or_non_finite_spend_caps(budget):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        await D.run_discovery(
+            None, None, "osm", [D.DiscoveryQuery(term="roofer")],
+            max_spend=budget,
+        )
+
+
+@pytest.mark.asyncio
 async def test_dry_run_estimates_without_calling_anything(state, config, register):
     fake = register(FakeProvider([[biz(domain="a.com")]], per_query_cost=0.5))
     q = [D.DiscoveryQuery(term="roofer", location="Denver")]
