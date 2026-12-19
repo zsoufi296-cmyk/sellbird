@@ -138,12 +138,20 @@ def test_contract_draft_review_manual_acceptance_and_immutability(client,advance
     })
     assert accepted.status_code==200
     assert "not an electronic signature" in accepted.json()["message"]
-    immutable=client.patch(f"/api/agency/contracts/{contract_id}",json={
-        "title":"Changed after acceptance"
-    })
-    assert immutable.status_code==400
-    listed=client.get("/api/agency/contracts?client_id="+advanced_env["client_id"])
-    assert listed.json()["items"][0]["status"]=="accepted"
+    accepted_record=client.get("/api/agency/contracts?client_id="+advanced_env["client_id"]).json()["items"][0]
+    original_acceptance=(accepted_record["accepted_by"],accepted_record["acceptance_note"],accepted_record["accepted_at"])
+    for mutation in (
+        {"title":"Changed after acceptance"},
+        {"accepted_by":"Different person"},
+        {"acceptance_note":"Rewritten evidence"},
+        {"status":"accepted"},
+        {},
+    ):
+        immutable=client.patch(f"/api/agency/contracts/{contract_id}",json=mutation)
+        assert immutable.status_code==400
+    unchanged=client.get("/api/agency/contracts?client_id="+advanced_env["client_id"]).json()["items"][0]
+    assert (unchanged["accepted_by"],unchanged["acceptance_note"],unchanged["accepted_at"])==original_acceptance
+    assert unchanged["status"]=="accepted"
 
 
 def test_contract_rejects_cross_client_projects_and_invalid_currency(client,advanced_env):
