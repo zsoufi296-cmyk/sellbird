@@ -97,8 +97,16 @@ def _safe_node(node, depth=0, budget=None):
         if value:
             attrs.append(f' {key}="{html.escape(value, quote=True)}"')
     href = _clean(raw_attrs.get("href"), 300)
-    if tag == "a" and href.startswith("#") and not href.startswith("#//"):
-        attrs.append(f' href="{html.escape(href, quote=True)}"')
+    if tag == "a":
+        safe_fragment = href.startswith("#") and not href.startswith("#//")
+        safe_email = href.startswith("mailto:") and bool(
+            site_generator.EMAIL_RE.fullmatch(href[7:])
+        )
+        safe_phone = href.startswith("tel:") and bool(
+            site_generator.PHONE_RE.fullmatch(href[4:])
+        )
+        if safe_fragment or safe_email or safe_phone:
+            attrs.append(f' href="{html.escape(href, quote=True)}"')
     children = node.get("components", [])
     inner = _safe_node(children, depth + 1, budget)
     if tag in {"img", "input", "meta", "link"}:
