@@ -164,6 +164,21 @@ async def create_invoice(request: Request):
     proposal_id = _clean(payload.get("proposal_id"), 64)
     title = _clean(payload.get("title"), 180)
     currency = _clean(payload.get("currency", "USD"), 3).upper()
+    run_id = _clean(payload.get("run_id"), 64)
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, client_id=client_id, project_id=project_id or "",
+                run_types={"research","website","automation","delivery","other"},
+            )
+        except LookupError as exc:
+            return JSONResponse({"error":str(exc)},404)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
+        if not project_id:
+            project_id = run_context["project_id"]
     try:
         if not client_id or not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise ValueError("client, title and a three-letter currency are required")
@@ -223,12 +238,28 @@ async def create_invoice(request: Request):
              _clean(payload.get("notes"), 5000), stamp, stamp)
         )
         await db.commit()
-        return {
+        response = {
             "id": invoice_id, "invoice_number": invoice_number, "status": "draft",
             "currency": currency, "subtotal_minor": subtotal,
             "tax_minor": tax_minor, "total_minor": subtotal + tax_minor,
             "message": "Saved as an internal draft. Nothing was sent and no payment was requested."
         }
+        if run_context:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "invoice", artifact_key=f"invoice-{invoice_id}",
+                    record_id=invoice_id,
+                    content={"invoice_id":invoice_id,"invoice_number":invoice_number,
+                             "title":title,"currency":currency,
+                             "total_minor":subtotal+tax_minor,"status":"draft"},
+                    client_id=client_id, project_id=project_id,
+                    run_types={"research","website","automation","delivery","other"},
+                )
+            except (LookupError,ValueError) as exc:
+                return JSONResponse({"error":str(exc),"invoice_id":invoice_id,"saved":True},409)
+            response.update({"run_id":run_id,"artifact_id":artifact_id})
+        return response
     finally:
         await db.close()
 
