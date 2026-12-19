@@ -1790,3 +1790,14 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert approved==1
     assert after==(True,"")
     assert tampered[0] is False
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute("UPDATE prospects SET email_verified=0,email_status='guess' WHERE id=?",(contact_id,))
+        connection.commit()
+    finally:
+        connection.close()
+    async def recheck_email_verification():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        item=await state.get_outbox_item(queued.json()["outbox_id"])
+        return await state.validate_agency_outbox_item(item)
+    assert asyncio.run(recheck_email_verification())[0] is False
