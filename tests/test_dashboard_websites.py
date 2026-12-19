@@ -188,6 +188,35 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
 
 
 
+
+def test_local_model_cannot_invent_or_replace_verified_services(monkeypatch):
+    class FakeResponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self, limit):
+            return json.dumps({
+                "message": {"content": json.dumps({
+                    "headline": "Headline", "subheadline": "Subheadline",
+                    "about": "About", "cta": "Contact",
+                    "contact_heading": "Contact us",
+                    "services": ["Invented investment product"],
+                })}
+            }).encode("utf-8")
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            return FakeResponse()
+
+    monkeypatch.setattr(site_generator, "build_opener", lambda handler: FakeOpener())
+    result = site_generator.generate_site_copy({
+        "business_name": "Acme", "industry": "Real estate",
+        "description": "A property agency.", "services": ["Buying", "Selling"],
+        "contact_email": "hello@acme.example",
+    })
+    assert result["services"] == ["Buying", "Selling"]
+
 def test_local_site_generator_rejects_invalid_contact_before_model_request():
     base = {
         "business_name": "Acme",
