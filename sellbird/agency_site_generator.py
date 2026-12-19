@@ -82,12 +82,16 @@ def generate_site_copy(brief, model="qwen2.5:3b"):
         "description": _plain(brief.get("description"), 1800),
         "services": [_plain(x, 180) for x in raw_services[:8] if _plain(x, 180)],
         "location": _plain(brief.get("location"), 180),
+        "contact_email": _plain(brief.get("contact_email"), 254),
+        "contact_phone": _plain(brief.get("contact_phone"), 32),
         "call_to_action": _plain(brief.get("call_to_action"), 80),
     }
     required_brief = ("business_name", "industry", "description")
     missing_brief = [field for field in required_brief if not safe_brief[field]]
     if not safe_brief["services"]:
         missing_brief.append("services")
+    if not safe_brief["contact_email"] and not safe_brief["contact_phone"]:
+        missing_brief.append("verified contact_email or contact_phone")
     if missing_brief:
         raise ValueError(
             "website brief is missing verified business information: "
@@ -152,10 +156,22 @@ def _section(tag, children, attrs=None):
 
 
 def build_project_data(brief, copy):
-    """Build a conservative multi-page GrapesJS project from validated text."""
-    business = _plain(brief.get("business_name"), 180) or "Our business"
+    """Build a multi-page GrapesJS project only from complete, reviewed inputs."""
+    if not isinstance(brief, dict) or not isinstance(copy, dict):
+        raise ValueError("a complete business brief and validated website copy are required")
+    business = _plain(brief.get("business_name"), 180)
+    if not business:
+        raise ValueError("business_name is required to build a website draft")
     location = _plain(brief.get("location"), 180)
-    services = copy.get("services") or ["Talk with our team about your needs."]
+    services = copy.get("services")
+    if not isinstance(services, list):
+        raise ValueError("verified services are required to build a website draft")
+    services = [_plain(item, 240) for item in services[:8] if _plain(item, 240)]
+    if not services:
+        raise ValueError("at least one verified service is required to build a website draft")
+    required_copy = ("headline", "subheadline", "about", "cta", "contact_heading")
+    if any(not _plain(copy.get(field), 1200) for field in required_copy):
+        raise ValueError("complete validated website copy is required to build a website draft")
     service_cards = [
         _section("article", [
             _section("h3", [_text(item)]),
@@ -175,7 +191,6 @@ def build_project_data(brief, copy):
         ], {"id": "services"}),
         _section("footer", [
             _section("h2", [_text(copy["contact_heading"])]),
-            _section("p", [_text("Contact our team to discuss your requirements.")]),
             *([_section("p", [_text(location)])] if location else []),
         ], {"id": "contact"}),
     ])
@@ -188,9 +203,26 @@ def build_project_data(brief, copy):
         _section("h1", [_text("About " + business)]),
         _section("p", [_text(copy["about"])]),
     ])
+    contact_links = []
+    contact_email = _plain(brief.get("contact_email"), 254)
+    contact_phone = _plain(brief.get("contact_phone"), 32)
+    if contact_email:
+        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", contact_email):
+            raise ValueError("contact_email must be a valid email address")
+        contact_links.append(_section("p", [
+            _section("a", [_text(contact_email)], {"href": "mailto:" + contact_email})
+        ]))
+    if contact_phone:
+        if not re.fullmatch(r"\\+?[0-9][0-9 ()\\-.]{5,24}", contact_phone) or sum(ch.isdigit() for ch in contact_phone) < 7:
+            raise ValueError("contact_phone must be a valid public phone number")
+        contact_links.append(_section("p", [
+            _section("a", [_text(contact_phone)], {"href": "tel:" + re.sub(r"[^+0-9]", "", contact_phone)})
+        ]))
+    if not contact_links:
+        raise ValueError("provide at least one verified public contact email or phone number")
     contact_page = _section("main", [
         _section("h1", [_text(copy["contact_heading"])]),
-        _section("p", [_text("Add and verify your public contact details before publishing.")]),
+        *contact_links,
         *([_section("p", [_text(location)])] if location else []),
     ])
     return {
