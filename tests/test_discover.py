@@ -160,9 +160,11 @@ def test_openstreetmap_provider_supports_the_initial_agency_industries():
     provider = D.OpenStreetMap()
     real_estate = provider._tags("real estate agency")
     financial = provider._tags("financial advisor")
+    advisory = provider._tags("Financial Advisory")
     assert "office=estate_agent" in real_estate
     assert "shop=estate_agent" in real_estate
     assert "office=financial_advisor" in financial
+    assert "office=financial_advisor" in advisory
 
 
 @pytest.mark.asyncio
