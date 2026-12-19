@@ -1713,7 +1713,7 @@ async def test_scavio_partial_search_preserves_prior_ranks_and_cost(state, confi
     await D.run_discovery(state, config, provider.key, [query], max_spend=1.0)
     previous = await state.get_company_by_domain("roofer10.example")
     phase[0] = "partial"
-    report = await D.run_discovery(state, config, provider.key, [query])
+    report = await D.run_discovery(state, config, provider.key, [query], max_spend=1.0)
     assert report.actual_cost == pytest.approx(0.01)
     assert report.found == 10 and report.errors
     assert bool(report.stopped) is (failure == 402)
