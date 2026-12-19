@@ -760,6 +760,17 @@ MIGRATIONS: list[str] = [
     CREATE INDEX IF NOT EXISTS idx_agency_tasks_project
       ON agency_tasks(project_id, status, due_date, updated_at);
     """,
+    # v28: agency message outbox ownership identifiers
+    """
+    ALTER TABLE outbox ADD COLUMN agency_client_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE outbox ADD COLUMN agency_project_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE outbox ADD COLUMN agency_client_service_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE outbox ADD COLUMN agency_run_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE outbox ADD COLUMN agency_message_artifact_id TEXT NOT NULL DEFAULT '';
+    CREATE INDEX IF NOT EXISTS idx_outbox_agency_run
+      ON outbox(agency_client_id, agency_run_id, status)
+      WHERE agency_run_id != '';
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -2546,6 +2557,11 @@ class StateManager:
         in_reply_to: str = "",
         approved_by: str = "",
         mailbox_id: str = "",
+        agency_client_id: str = "",
+        agency_project_id: str = "",
+        agency_client_service_id: str = "",
+        agency_run_id: str = "",
+        agency_message_artifact_id: str = "",
     ) -> str | None:
         """Queue one outgoing email. Returns its id, or None when the
         (campaign, prospect, step) slot already exists — the double-send guard.
@@ -2557,12 +2573,16 @@ class StateManager:
                 """INSERT OR IGNORE INTO outbox
                    (id, campaign_id, prospect_id, conversation_id, step, kind,
                     to_email, subject, body, status, send_at, provider,
-                    thread_ref, in_reply_to, mailbox_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    thread_ref, in_reply_to, mailbox_id, agency_client_id,
+                    agency_project_id, agency_client_service_id, agency_run_id,
+                    agency_message_artifact_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     item_id, campaign_id, prospect_id, conversation_id,
                     int(step), kind, _norm(to_email), subject, body,
                     status, send_at, provider, thread_ref, in_reply_to, mailbox_id or "",
+                    agency_client_id, agency_project_id, agency_client_service_id,
+                    agency_run_id, agency_message_artifact_id,
                 ),
             )
             if cursor.rowcount > 0 and approved_by:
