@@ -129,8 +129,11 @@ provider is free and requires no API key; it uses geocoding, modest request
 pacing, bounded result limits, provider-side error handling and source URLs.
 Its coverage is limited to mapped physical premises and supported OSM tags,
 so it is not a complete business directory and is weak for service-area
-businesses. The initial real-estate and financial-advisory ICPs map to
-`office=estate_agent`, `shop=estate_agent`, `office=property_management` and
+businesses. The tracked agency profile starts with selected launch cities
+in the UAE, Saudi Arabia, Qatar, the UK, Germany, France, the Netherlands, the
+US and Canada; these are search areas, not country-wide coverage. The initial
+real-estate and financial-advisory ICPs map to `office=estate_agent`,
+`shop=estate_agent`, `office=property_management` and
 `office=financial_advisor` tags; actual coverage still depends on local
 mapping quality. Paid SERP/listings providers are optional, and both the dashboard and CLI
 now default the discovery spend cap to USD 0.00; paid runs require an
