@@ -815,6 +815,17 @@ class Sender:
     async def _blocked(self, item: dict, prospect, allow_risky: bool) -> tuple[str, str] | None:
         """Why this email must not go out, as (status, error), or None."""
         await sync_sending_mode(self.config, self.state)   # "Turn off autopilot" counts at once
+        agency_fields = (
+            "agency_client_id", "agency_project_id", "agency_client_service_id",
+            "agency_run_id", "agency_message_artifact_id",
+        )
+        if any(item.get(field) for field in agency_fields):
+            validator = getattr(self.state, "validate_agency_outbox_item", None)
+            if validator is None:
+                return "failed", "agency ownership validator is unavailable"
+            valid, reason = await validator(item)
+            if not valid:
+                return "failed", "agency scope: " + reason[:260]
         if prospect is None:
             return "failed", "prospect missing"
         # A suppressed address or domain is never emailed, whatever the kind.
