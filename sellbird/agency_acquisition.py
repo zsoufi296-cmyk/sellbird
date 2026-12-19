@@ -2210,3 +2210,90 @@ async def list_lead_personalizations(company_id: str, work_run_id: str = ""):
                 "company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
+
+
+@router.post("/work-runs/{run_id}/messages/{artifact_id}/queue")
+async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
+    """Place one completed-run message artifact into the native outbox for human review."""
+    db = await _db()
+    try:
+        run = await (await db.execute(
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.status,
+                      ac.company_id
+               FROM agency_work_runs r JOIN agency_clients ac ON ac.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,)
+        )).fetchone()
+        if not run:
+            return JSONResponse({"error":"work run not found"},404)
+        if run["status"] != "completed":
+            return JSONResponse({"error":"a client message can only be queued after its work run is completed"},409)
+        artifact = await (await db.execute(
+            """SELECT content_json FROM agency_run_artifacts
+               WHERE id=? AND run_id=? AND client_id=? AND project_id=?
+                 AND client_service_id=? AND artifact_type='message'""",
+            (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"])
+        )).fetchone()
+        if not artifact:
+            return JSONResponse({"error":"message artifact does not belong to this exact client work run"},404)
+        try:
+            content = json.loads(artifact["content_json"])
+        except (TypeError,ValueError):
+            return JSONResponse({"error":"saved message artifact is unreadable"},500)
+        if not isinstance(content,dict):
+            return JSONResponse({"error":"saved message artifact is invalid"},500)
+        recipient = _clean(content.get("recipient_email"),254).lower()
+        subject = _clean(content.get("subject"),250)
+        body = content.get("body")
+        prospect_id = _clean(content.get("recipient_prospect_id"),64)
+        attachments = content.get("attachment_ids",[])
+        if not recipient or not subject or not isinstance(body,str) or not body.strip() or not prospect_id:
+            return JSONResponse({"error":"message must have a linked contact, recipient, subject and body"},400)
+        if attachments:
+            return JSONResponse({"error":"email attachment delivery is not implemented yet; remove attachments before queueing"},409)
+        prospect = await (await db.execute(
+            """SELECT id,email,email_verified,email_status FROM prospects
+               WHERE id=? AND company_id=?""",
+            (prospect_id,run["company_id"])
+        )).fetchone()
+        if not prospect:
+            return JSONResponse({"error":"message recipient is not a contact belonging to this client"},400)
+        if str(prospect["email"] or "").strip().lower() != recipient:
+            return JSONResponse({"error":"message recipient email does not match the linked contact"},400)
+        if not prospect["email_verified"]:
+            return JSONResponse({"error":"recipient email must be verified before it can enter the send queue"},409)
+        if str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}:
+            return JSONResponse({"error":"recipient email status must be verified before queueing"},409)
+        existing = await (await db.execute(
+            "SELECT id,status FROM outbox WHERE agency_message_artifact_id=?",
+            (artifact_id,)
+        )).fetchone()
+        if existing:
+            return JSONResponse({"error":"this message artifact has already been queued","outbox_id":existing["id"],"status":existing["status"]},409)
+        from sellbird.state import StateManager
+        state = StateManager(db_path=str(DB))
+        await state.init_db()
+        outbox_id = await state.add_outbox_item(
+            prospect_id=prospect_id,
+            to_email=recipient,
+            subject=subject,
+            body=body,
+            send_at=_now(),
+            status="pending_review",
+            kind="reply",
+            approved_by="",
+            agency_client_id=run["client_id"],
+            agency_project_id=run["project_id"],
+            agency_client_service_id=run["client_service_id"],
+            agency_run_id=run_id,
+            agency_message_artifact_id=artifact_id,
+        )
+        if not outbox_id:
+            return JSONResponse({"error":"message is already queued or could not be staged"},409)
+        return {
+            "success":True,"outbox_id":outbox_id,"status":"pending_review",
+            "message":"Queued for human approval only. Nothing was sent.",
+            "work_run_id":run_id,"message_artifact_id":artifact_id,
+        }
+    finally:
+        await db.close()
