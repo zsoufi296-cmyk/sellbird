@@ -222,7 +222,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
 
     uploaded=client.post("/api/agency/assets",data={
         "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
-    },files={"file":("brief.png",b"\\x89PNG\\r\\n\\x1a\\nfixture","image/png")})
+    },files={"file":("brief.png",b"\x89PNG\r\n\x1a\nfixture","image/png")})
     assert uploaded.status_code==200
     asset_id=uploaded.json()["asset"]["id"]
 
