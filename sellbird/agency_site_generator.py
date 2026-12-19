@@ -98,12 +98,10 @@ def generate_site_copy(brief, model="qwen2.5:3b"):
         missing_brief.append("services")
     if not safe_brief["contact_email"] and not safe_brief["contact_phone"]:
         missing_brief.append("verified contact_email or contact_phone")
-    if safe_brief["contact_email"] and not re.fullmatch(
-        r"[^@\s]+@[^@\s]+\.[^@\s]+", safe_brief["contact_email"]
-    ):
+    if safe_brief["contact_email"] and not EMAIL_RE.fullmatch(safe_brief["contact_email"]):
         raise ValueError("contact_email must be a valid email address")
     if safe_brief["contact_phone"] and (
-        not re.fullmatch(r"\+?[0-9][0-9 ()\-.]{5,24}", safe_brief["contact_phone"])
+        not PHONE_RE.fullmatch(safe_brief["contact_phone"])
         or sum(ch.isdigit() for ch in safe_brief["contact_phone"]) < 7
     ):
         raise ValueError("contact_phone must be a valid public phone number")
@@ -182,10 +180,10 @@ def build_project_data(brief, copy):
     contact_phone = _plain(brief.get("contact_phone"), 32)
     if not contact_email and not contact_phone:
         raise ValueError("provide at least one verified public contact email or phone number")
-    if contact_email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact_email):
+    if contact_email and not EMAIL_RE.fullmatch(contact_email):
         raise ValueError("contact_email must be a valid email address")
     if contact_phone and (
-        not re.fullmatch(r"\+?[0-9][0-9 ()\-.]{5,24}", contact_phone)
+        not PHONE_RE.fullmatch(contact_phone)
         or sum(ch.isdigit() for ch in contact_phone) < 7
     ):
         raise ValueError("contact_phone must be a valid public phone number")
