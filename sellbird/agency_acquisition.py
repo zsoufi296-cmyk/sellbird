@@ -447,6 +447,11 @@ async def import_global_leads(request: Request):
     db = await _db()
     run_id, added, updated = _id(), 0, 0
     stamp = _now()
+    # Keep identities created earlier in this same import batch visible even
+    # when a provider supplies changing names or a record has no website.
+    batch_by_domain = {}
+    batch_by_external_id = {}
+    batch_by_name_location = {}
     try:
         await db.execute("BEGIN IMMEDIATE")
         await db.execute(
@@ -473,16 +478,20 @@ async def import_global_leads(request: Request):
 
             by_domain = None
             if domain:
-                by_domain = await (await db.execute(
-                    "SELECT id,external_id FROM companies "
-                    "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
-                    (domain,)
-                )).fetchone()
+                by_domain = batch_by_domain.get(domain)
+                if by_domain is None:
+                    by_domain = await (await db.execute(
+                        "SELECT id,external_id FROM companies "
+                        "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
+                        (domain,)
+                    )).fetchone()
             by_external_id = None
             if external_id:
-                by_external_id = await (await db.execute(
-                    "SELECT id,domain FROM companies WHERE external_id=? LIMIT 1", (external_id,)
-                )).fetchone()
+                by_external_id = batch_by_external_id.get(external_id)
+                if by_external_id is None:
+                    by_external_id = await (await db.execute(
+                        "SELECT id,domain FROM companies WHERE external_id=? LIMIT 1", (external_id,)
+                    )).fetchone()
             if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
                 raise ValueError("domain and external_id identify different existing companies")
             if by_domain and external_id and by_domain["external_id"] and by_domain["external_id"] != external_id:
@@ -491,6 +500,8 @@ async def import_global_leads(request: Request):
                 raise ValueError("external_id is already linked to a different company domain")
 
             existing = by_domain or by_external_id
+            if not existing:
+                existing = batch_by_name_location.get((name.casefold(), location.casefold()))
             if not existing:
                 existing = await (await db.execute(
                     "SELECT id,external_id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
@@ -534,6 +545,12 @@ async def import_global_leads(request: Request):
                      record_source,source_url,phone,external_id,stamp,stamp)
                 )
                 added += 1
+            identity_row = {"id": company_id, "external_id": external_id, "domain": domain}
+            if domain:
+                batch_by_domain[domain] = identity_row
+            if external_id:
+                batch_by_external_id[external_id] = identity_row
+            batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
             await db.execute(
                 """INSERT OR IGNORE INTO agency_discovery_run_items
                 (id,run_id,company_id,source,source_url,external_id,query,imported_at)
