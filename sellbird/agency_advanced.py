@@ -185,6 +185,14 @@ async def proposals(client_id:str=""):
 @router.post("/proposals")
 async def add_proposal(r:Request):
  x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
+ p=clean(x.get("project_id"),64); run_id=clean(x.get("run_id"),64); run_context=None
+ if run_id:
+  try:
+   run_context=await get_work_run_context(run_id,client_id=c,project_id=p,
+    run_types={"research","website","automation","delivery","other"})
+  except LookupError as e:return JSONResponse({"error":str(e)},404)
+  except ValueError as e:return JSONResponse({"error":str(e)},400)
+  if not p:p=run_context["project_id"]
  if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
  try:
   total=0; normalized=[]
@@ -207,7 +215,6 @@ async def add_proposal(r:Request):
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
-  p=clean(x.get("project_id"),64)
   if p:
    project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
    if not project:return JSONResponse({"error":"project not found"},404)
@@ -223,7 +230,18 @@ async def add_proposal(r:Request):
     line["service_id"]=None
   i=ident(); t=now()
   await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t)); await d.commit()
-  return {"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
+  response={"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
+  if run_context:
+   try:
+    artifact_id=await append_run_artifact(
+     run_id,"proposal",artifact_key=f"proposal-{i}",record_id=i,
+     content={"proposal_id":i,"title":title,"currency":currency,"total_minor":total,"status":"draft"},
+     client_id=c,project_id=p,
+     run_types={"research","website","automation","delivery","other"})
+   except (LookupError,ValueError) as e:
+    return JSONResponse({"error":str(e),"proposal_id":i,"saved":True},409)
+   response.update({"run_id":run_id,"artifact_id":artifact_id})
+  return response
  finally:await d.close()
 @router.patch("/proposals/{i}")
 async def edit_proposal(i:str,r:Request):
@@ -312,6 +330,14 @@ async def create_contract(r:Request):
  c=clean(x.get("client_id"),64); p=clean(x.get("project_id"),64)
  proposal_id=clean(x.get("proposal_id"),64)
  title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
+ run_id=clean(x.get("run_id"),64); run_context=None
+ if run_id:
+  try:
+   run_context=await get_work_run_context(run_id,client_id=c,project_id=p,
+    run_types={"research","website","automation","delivery","other"})
+  except LookupError as e:return JSONResponse({"error":str(e)},404)
+  except ValueError as e:return JSONResponse({"error":str(e)},400)
+  if not p:p=run_context["project_id"]
  try: amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
  if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
@@ -337,7 +363,18 @@ async def create_contract(r:Request):
    (i,c,p or None,proposal_id or None,title,currency,amount,clean(x.get("terms"),20000),stamp,stamp))
   await d.commit()
   row=await (await d.execute("SELECT * FROM agency_contracts WHERE id=?",(i,))).fetchone()
-  return {"item":dict(row),"message":"Saved as an internal draft. No contract was sent or signed."}
+  response={"item":dict(row),"message":"Saved as an internal draft. No contract was sent or signed."}
+  if run_context:
+   try:
+    artifact_id=await append_run_artifact(
+     run_id,"contract",artifact_key=f"contract-{i}",record_id=i,
+     content={"contract_id":i,"title":title,"currency":currency,"amount_minor":amount,"status":"draft"},
+     client_id=c,project_id=p,
+     run_types={"research","website","automation","delivery","other"})
+   except (LookupError,ValueError) as e:
+    return JSONResponse({"error":str(e),"contract_id":i,"saved":True},409)
+   response.update({"run_id":run_id,"artifact_id":artifact_id})
+  return response
  finally: await d.close()
 
 @router.patch("/contracts/{contract_id}")
