@@ -32,6 +32,7 @@ def test_another_service_completes_the_step(client):
 
 
 def test_connecting_checks_the_key_then_saves_it(client, monkeypatch):
+    monkeypatch.setattr(ti, "sending_address", lambda config: "operator@example.com")
     seen = {}
 
     async def fake_health(self, address):
