@@ -180,7 +180,10 @@ async def get_company_pipeline(company_id: str):
             "SELECT * FROM agency_sales_stage_events WHERE company_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100",
             (company_id,)
         )).fetchall()
-        current = dict(row) if row else None
+        current = dict(row) if row else {
+            "company_id": company_id, "stage": "new_lead",
+            "next_action": "", "next_action_at": "", "notes": "", "updated_at": "",
+        }
         return {"item":current,"history":[dict(event) for event in events],"stages":list(STAGES)}
     finally:
         await db.close()
