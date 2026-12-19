@@ -156,6 +156,15 @@ def test_estimates_match_published_pricing():
     assert D.estimate_cost("scavio_search", q) == pytest.approx(3 * 0.01)
 
 
+def test_openstreetmap_provider_supports_the_initial_agency_industries():
+    provider = D.OpenStreetMap()
+    real_estate = provider._tags("real estate agency")
+    financial = provider._tags("financial advisor")
+    assert "office=estate_agent" in real_estate
+    assert "shop=estate_agent" in real_estate
+    assert "office=financial_advisor" in financial
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("budget", [-1, float("nan"), float("inf"), "-Infinity", "not-a-number", True, False])
 async def test_discovery_rejects_negative_or_non_finite_spend_caps(budget):
