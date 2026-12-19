@@ -101,3 +101,22 @@ def test_appointment_requires_timezone_and_valid_interval(client, calendar_env):
     assert client.patch("/api/agency/appointments/missing", json={
         "status": "completed"
     }).status_code == 404
+
+
+def test_completed_appointment_does_not_block_a_new_plan(client, calendar_env):
+    base = {
+        "client_id": calendar_env["client_id"],
+        "title": "Completed review",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    }
+    first = client.post("/api/agency/appointments", json=base)
+    assert first.status_code == 200
+    appointment_id = first.json()["id"]
+    assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
+        "status": "completed"
+    }).status_code == 200
+    second = client.post("/api/agency/appointments", json={
+        **base, "title": "Replacement plan"
+    })
+    assert second.status_code == 200
