@@ -964,6 +964,7 @@ async def save_website_audit(company_id: str, request: Request):
                 "captured_at": _clean(item.get("captured_at"), 64) or _now(),
             })
         website = _clean(payload.get("website"), 2048)
+        work_run_id = _clean(payload.get("work_run_id"),64)
         if website:
             _domain(website)
         else:
@@ -977,33 +978,44 @@ async def save_website_audit(company_id: str, request: Request):
         )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"audits cannot be added to a closed work run"},409)
         registered_site = company["website"] or company["domain"] or ""
         if registered_site and _domain(registered_site) != _domain(website):
             return JSONResponse({"error":"audit website does not match the company's recorded domain"},400)
         audit_id = _id()
+        stamp = _now()
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'recorded',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,'recorded',?,?,?,?,?,?)""",
             (audit_id,company_id,website,int(score) if score is not None else None,
              json.dumps(normalized_findings,ensure_ascii=False),
              _clean(payload.get("summary"),4000),
-             json.dumps(normalized_evidence,ensure_ascii=False),_now())
+             json.dumps(normalized_evidence,ensure_ascii=False),stamp,run["id"] if run else "")
         )
         await db.commit()
-        return {"id": audit_id, "success": True, "status": "recorded",
-                "note": "Audit evidence recorded; this endpoint does not crawl or fetch the website."}
+        return {"id":audit_id,"success":True,"status":"recorded",
+                "work_run_id":run["id"] if run else "",
+                "note":"Audit evidence recorded; this endpoint does not crawl or fetch the website."}
     finally:
         await db.close()
 
 
 @router.get("/leads/{company_id}/audits")
-async def list_website_audits(company_id: str):
+async def list_website_audits(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_website_audits
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 100""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
         items = []
         for row in rows:
@@ -1011,7 +1023,7 @@ async def list_website_audits(company_id: str):
             item["findings"] = json.loads(item.pop("findings_json"))
             item["evidence"] = json.loads(item.pop("evidence_json"))
             items.append(item)
-        return {"items": items}
+        return {"items":items,"company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
