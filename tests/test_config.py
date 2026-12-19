@@ -74,6 +74,6 @@ def test_repository_config_keeps_email_sending_disabled_until_explicit_opt_in():
     config = SellbirdConfig(**data)
     assert config.product.name == "AI Business System Services"
     assert config.icp.industries == ["Real Estate", "Financial Advisory"]
-    assert config.icp.geography[0] == "Dubai, UAE"
-    assert "New York City, USA" in config.icp.geography
+    assert config.icp.geography[0] == "Dubai, United Arab Emirates"
+    assert "New York City, United States" in config.icp.geography
     assert config.persona.email == ""
