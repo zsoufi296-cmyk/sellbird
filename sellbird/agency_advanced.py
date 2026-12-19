@@ -273,9 +273,11 @@ async def update_contract(contract_id:str,r:Request):
   if not old:return JSONResponse({"error":"contract not found"},404)
   status=clean(x.get("status",old["status"]),20)
   allowed={"draft":{"draft","review","void"},"review":{"review","draft","accepted","void"},"accepted":{"accepted"},"void":{"void"}}
+  if old["status"] == "accepted":
+   return JSONResponse({"error":"accepted contracts are immutable; acceptance is recorded once"},400)
   if status not in allowed.get(old["status"],set()):
    return JSONResponse({"error":f"contract cannot transition from {old['status']} to {status}"},400)
-  if old["status"] in {"accepted","void"} and any(k in x for k in ("title","terms","amount_minor","currency","proposal_id","project_id")):
+  if old["status"] == "void" and any(k in x for k in ("title","terms","amount_minor","currency","proposal_id","project_id","accepted_by","acceptance_note")):
    return JSONResponse({"error":"accepted or void contracts are immutable"},400)
   accepted_by=clean(x.get("accepted_by"),180) if status=="accepted" else old["accepted_by"]
   acceptance_note=clean(x.get("acceptance_note"),2000) if status=="accepted" else old["acceptance_note"]
