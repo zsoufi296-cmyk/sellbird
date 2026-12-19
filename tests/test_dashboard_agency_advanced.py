@@ -326,3 +326,81 @@ def test_milestones_reject_noncanonical_dates(client,advanced_env,bad_date):
         "project_id":advanced_env["project_id"],"title":"Bad date","due_date":bad_date,
     })
     assert response.status_code==400
+
+
+def test_proposals_and_contracts_are_attached_to_the_exact_work_run(client,advanced_env):
+    service=client.post("/api/agency/services",json={
+        "name":"Website delivery","category":"Delivery","currency":"USD","price_minor":120000,
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    assignment=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "service_id":service_id,
+    })
+    assert assignment.status_code==200
+    assignment_id=assignment.json()["item"]["id"]
+
+    run=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "client_service_id":assignment_id,
+        "run_type":"delivery","title":"Website commercial documents",
+    })
+    assert run.status_code==200
+    run_id=run.json()["run"]["id"]
+
+    proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "run_id":run_id,
+        "title":"Website delivery proposal",
+        "currency":"USD",
+        "items":[{"description":"Design and development","quantity":1,
+                  "unit_price_minor":120000,"service_id":service_id}],
+    })
+    assert proposal.status_code==200,proposal.text
+    assert proposal.json()["run_id"]==run_id
+    assert proposal.json()["artifact_id"]
+
+    contract=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "run_id":run_id,
+        "proposal_id":proposal.json()["id"],
+        "title":"Website delivery agreement",
+        "currency":"USD","amount_minor":120000,
+        "terms":"Scope and staged payment schedule.",
+    })
+    assert contract.status_code==200,contract.text
+    assert contract.json()["run_id"]==run_id
+    assert contract.json()["artifact_id"]
+
+    other_assignment=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["other_client_id"],
+        "project_id":advanced_env["other_project_id"],
+        "service_id":service_id,
+    })
+    assert other_assignment.status_code==200
+    other_run=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["other_client_id"],
+        "project_id":advanced_env["other_project_id"],
+        "client_service_id":other_assignment.json()["item"]["id"],
+        "run_type":"delivery","title":"Other client's delivery",
+    })
+    assert other_run.status_code==200
+    wrong_proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "run_id":other_run.json()["run"]["id"],
+        "title":"Cross-client quotation",
+        "items":[{"description":"Work","quantity":1,"unit_price_minor":100}],
+    })
+    assert wrong_proposal.status_code==400
+
+    artifacts=client.get(f"/api/agency/work-runs/{run_id}/artifacts").json()["items"]
+    assert {item["artifact_type"] for item in artifacts}=={"proposal","contract"}
+    assert all(item["client_id"]==advanced_env["client_id"] for item in artifacts)
+    assert client.get(f"/api/agency/work-runs/{other_run.json()['run']['id']}/artifacts").json()["items"]==[]
