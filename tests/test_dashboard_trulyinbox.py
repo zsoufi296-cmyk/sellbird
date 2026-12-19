@@ -50,6 +50,7 @@ def test_connecting_checks_the_key_then_saves_it(client, monkeypatch):
 
 
 def test_a_rejected_key_is_not_saved(client, monkeypatch):
+    monkeypatch.setattr(ti, "sending_address", lambda config: "operator@example.com")
     async def reject(self, address):
         raise ti.TrulyInboxError(ti.KEY_REJECTED)
     monkeypatch.setattr(ti.TrulyInbox, "mailbox_health", reject)
