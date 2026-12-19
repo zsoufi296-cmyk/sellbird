@@ -60,3 +60,13 @@ def test_offer_config_defaults():
     assert config.product.offer.goal == "book_call"
     assert config.product.offer.booking_method == "calendar_link"
     assert config.product.offer.meeting_duration == "15 minutes"
+
+
+def test_repository_config_keeps_email_sending_disabled_until_explicit_opt_in():
+    from pathlib import Path
+
+    config_path = Path(__file__).resolve().parents[1] / "sellbird.yaml"
+    with config_path.open(encoding="utf-8") as handle:
+        data = yaml.safe_load(handle)
+    assert data["channels"]["email"]["enabled"] is False
+    assert data["channels"]["email"]["require_approval"] is True
