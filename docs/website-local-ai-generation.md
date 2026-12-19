@@ -18,14 +18,14 @@
 - The generator hardcodes the Ollama endpoint to loopback and disables proxy use for that request. It does not call a hosted AI API.
 - No API key is needed. Model download is a separate user-initiated step.
 - The model receives only the brief fields entered in the form.
-- Model output is reduced to plain text fields and inserted as GrapesJS text components; it is not treated as executable HTML.
+- Model output is reduced to plain text fields and inserted as GrapesJS text components; it is not treated as executable HTML. Missing or empty required copy fields are rejected; the generator no longer fills them with generic placeholder marketing text.
 - Generated claims may be wrong. Verify services, credentials, prices, location and contact details before any future publication.
 - The feature creates a local editable draft only. It does not publish, deploy, buy a domain, send a message or contact a customer.
 
 ## API
 - POST /api/agency/websites/generate
-- Required: project_id, website name, business name, business description and at least one service.
-- Optional: audience, industry, location, call_to_action and local model name.
+- Required: project_id, website name, business name, industry, business description and at least one verified service.
+- Optional: audience, location, call_to_action and local model name.
 - Returns 503 when the local Ollama service is unavailable.
 
-Tests stub the local model call and validate draft persistence. No actual local model call or browser generation has been run in this environment.
+Tests stub the local model call and validate draft persistence, rejection of incomplete output, and rejection of briefs without verified service inputs. No actual local model call or browser generation has been run in this environment.
