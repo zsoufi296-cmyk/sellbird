@@ -43,8 +43,8 @@ icp:
   # Launch-city coverage for the free OSM provider. Each entry is a
   # geocoded search area, not a claim of complete country-wide coverage.
   geography:
-    - "Dubai, UAE"
-    - "Abu Dhabi, UAE"
+    - "Dubai, United Arab Emirates"
+    - "Abu Dhabi, United Arab Emirates"
     - "Riyadh, Saudi Arabia"
     - "Jeddah, Saudi Arabia"
     - "Doha, Qatar"
@@ -54,8 +54,8 @@ icp:
     - "Munich, Germany"
     - "Paris, France"
     - "Amsterdam, Netherlands"
-    - "New York City, USA"
-    - "Los Angeles, USA"
+    - "New York City, United States"
+    - "Los Angeles, United States"
     - "Toronto, Canada"
     - "Vancouver, Canada"
   hiring_signals: []
