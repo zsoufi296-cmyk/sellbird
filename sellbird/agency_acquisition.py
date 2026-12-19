@@ -577,8 +577,19 @@ async def import_global_leads(request: Request):
 
 
 @router.post("/leads/{company_id}/research")
-async def build_company_research_brief(company_id: str):
-    """Synthesize existing sourced observations and audits; no web or AI calls."""
+async def build_company_research_brief(company_id: str, run_id: str = ""):
+    """Synthesize sourced observations; optionally bind the brief to one client run."""
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, company_id=company_id, run_types={"research"}
+            )
+        except LookupError as exc:
+            return JSONResponse({"error":str(exc)},404)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         await db.execute("BEGIN IMMEDIATE")
@@ -629,7 +640,24 @@ async def build_company_research_brief(company_id: str):
             (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp)
         )
         await db.commit()
-        return {"brief_id":brief_id,"version":version,**brief}
+        response = {"brief_id":brief_id,"version":version,**brief}
+        if run_context:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "research_report",
+                    artifact_key=f"research-brief-{brief_id}",
+                    content={
+                        "title":f"Research brief — {company['name']}",
+                        "brief_id":brief_id,"version":version,"brief":brief,
+                        "review_status":"needs_operator_review",
+                    },
+                    company_id=company_id, run_types={"research"},
+                )
+            except (LookupError,ValueError) as exc:
+                return JSONResponse({"error":str(exc),"brief_id":brief_id,"saved":True},409)
+            response.update({"run_id":run_id,"artifact_id":artifact_id})
+        return response
     except Exception:
         await db.rollback()
         raise
@@ -923,8 +951,19 @@ def _observation_is_fresh(observed_at) -> bool:
 
 
 @router.post("/leads/{company_id}/evaluate")
-async def evaluate_lead(company_id: str):
-    """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
+async def evaluate_lead(company_id: str, run_id: str = ""):
+    """Deterministic, explainable v1 rules; optional run linkage is client-checked."""
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, company_id=company_id, run_types={"research"}
+            )
+        except LookupError as exc:
+            return JSONResponse({"error":str(exc)},404)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         company = await (await db.execute(
@@ -1033,11 +1072,25 @@ async def evaluate_lead(company_id: str):
             (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),LEAD_RULES_VERSION,_now())
         )
         await db.commit()
-        return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
-                "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
-                "fresh_observation_count":len(fresh_observations),
-                "stale_observation_count":stale_observation_count,
-                "note":"Decision is a recommendation for human review, not permission to contact the company."}
+        response = {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
+                    "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
+                    "fresh_observation_count":len(fresh_observations),
+                    "stale_observation_count":stale_observation_count,
+                    "note":"Decision is a recommendation for human review, not permission to contact the company."}
+        if run_context:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "other", artifact_key=f"lead-decision-{decision_id}",
+                    content={"kind":"lead_decision","decision_id":decision_id,
+                             "company_id":company_id,"decision":decision,"score":score,
+                             "reasons":reasons,"rules_version":LEAD_RULES_VERSION},
+                    company_id=company_id, run_types={"research"},
+                )
+            except (LookupError,ValueError) as exc:
+                return JSONResponse({"error":str(exc),"decision_id":decision_id,"saved":True},409)
+            response.update({"run_id":run_id,"artifact_id":artifact_id})
+        return response
     finally:
         await db.close()
 
@@ -1625,7 +1678,18 @@ def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
 
 
 @router.post("/leads/{company_id}/scan")
-async def scan_company_website(company_id: str):
+async def scan_company_website(company_id: str, run_id: str = ""):
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, company_id=company_id, run_types={"website","research"}
+            )
+        except LookupError as exc:
+            return JSONResponse({"error":str(exc)},404)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         company = await (await db.execute(
@@ -1677,10 +1741,26 @@ async def scan_company_website(company_id: str):
                  report["pages"][0]["url"],confidence,_now(),_now())
             )
         await db.commit()
-        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
-                "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
-                "skipped_pages":skipped_pages,
-                "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
+        response = {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+                    "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
+                    "skipped_pages":skipped_pages,
+                    "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
+        if run_context:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "other", artifact_key=f"website-audit-{audit_id}",
+                    content={"kind":"website_audit","audit_id":audit_id,
+                             "company_id":company_id,"website":report["pages"][0]["url"],
+                             "score":report["score"],"summary":report["summary"],
+                             "findings":report["findings"],"metrics":report["metrics"],
+                             "evidence":evidence,"skipped_pages":skipped_pages},
+                    company_id=company_id, run_types={"website","research"},
+                )
+            except (LookupError,ValueError) as exc:
+                return JSONResponse({"error":str(exc),"audit_id":audit_id,"saved":True},409)
+            response.update({"run_id":run_id,"artifact_id":artifact_id})
+        return response
     finally:
         await db.close()
 
@@ -1880,8 +1960,19 @@ async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
 # Human-review personalization draft endpoints follow the saved-cohort API above.
 
 @router.post("/leads/{company_id}/personalize")
-async def create_lead_personalization(company_id: str):
-    """Create editable local drafts from recorded evidence; never sends anything."""
+async def create_lead_personalization(company_id: str, run_id: str = ""):
+    """Create editable drafts; optional run linkage is restricted to that company."""
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, company_id=company_id, run_types={"research"}
+            )
+        except LookupError as exc:
+            return JSONResponse({"error":str(exc)},404)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         company = await (await db.execute(
@@ -1972,12 +2063,27 @@ async def create_lead_personalization(company_id: str):
              json.dumps(evidence,ensure_ascii=False),_now())
         )
         await db.commit()
-        return {
+        response = {
             "id":item_id,"company_id":company_id,"service_recommendation":service,
             "report_text":report,"message_draft":message,"follow_up_draft":followup,
             "evidence":evidence,"decision":dict(decision) if decision else None,
             "note":"Saved as editable drafts only. Nothing was sent and no prospect was contacted."
         }
+        if run_context:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "other", artifact_key=f"personalization-{item_id}",
+                    content={"kind":"personalization","personalization_id":item_id,
+                             "company_id":company_id,"service_recommendation":service,
+                             "report_text":report,"message_draft":message,
+                             "follow_up_draft":followup,"evidence":evidence},
+                    company_id=company_id, run_types={"research"},
+                )
+            except (LookupError,ValueError) as exc:
+                return JSONResponse({"error":str(exc),"personalization_id":item_id,"saved":True},409)
+            response.update({"run_id":run_id,"artifact_id":artifact_id})
+        return response
     finally:
         await db.close()
 
