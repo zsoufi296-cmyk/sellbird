@@ -7200,10 +7200,8 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
     '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
     '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build evidence research brief</button>' +
-    '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build evidence research brief</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
     '<div id="agency-acq-email-readiness"></div>' +
-    '<div id="agency-acq-research-brief"></div>' +
     '<div id="agency-acq-research-brief"></div>' +
     '<h3>People and contacts (' + contactItems.length + ')</h3>' +
     (contactItems.length ? '<div class="table-card"><table><thead><tr><th>Name</th><th>Title</th><th>Email</th><th>Email status</th><th>Phone</th><th>LinkedIn</th><th>Source</th></tr></thead><tbody>' +
@@ -7571,17 +7569,68 @@ async function createAgencyLeadPersonalization() {
 
 async function generateAgencyProspectDemo() {
   if (!selectedAcquisitionCompanyId) return;
+  const panel = document.getElementById('agency-acq-company-detail');
+  if (!panel) return;
+  const existing = document.getElementById('agency-prospect-demo-form');
+  if (existing) { existing.remove(); return; }
+  const form = document.createElement('section');
+  form.className = 'sec';
+  form.id = 'agency-prospect-demo-form';
+  form.innerHTML =
+    '<h3>Prepare a private concept website</h3>' +
+    '<p class="muted">Enter verified business facts and at least one public contact channel. No details are guessed, no message is sent, and the demo remains private.</p>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-industry">Industry</label><input class="form-input" id="prospect-demo-industry" maxlength="100" required></div>' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-audience">Target audience</label><input class="form-input" id="prospect-demo-audience" maxlength="500"></div>' +
+    '</div>' +
+    '<div class="form-group"><label class="form-label" for="prospect-demo-description">Verified business description</label><textarea class="form-input" id="prospect-demo-description" maxlength="1800" rows="3" required></textarea></div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-services">Verified services (comma-separated)</label><input class="form-input" id="prospect-demo-services" maxlength="1200" required></div>' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-location">Location (optional)</label><input class="form-input" id="prospect-demo-location" maxlength="180"></div>' +
+    '</div>' +
+    '<div class="form-row">' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-email">Verified public email</label><input class="form-input" id="prospect-demo-email" type="email" maxlength="254"></div>' +
+      '<div class="form-group"><label class="form-label" for="prospect-demo-phone">Verified public phone</label><input class="form-input" id="prospect-demo-phone" type="tel" maxlength="32"></div>' +
+    '</div>' +
+    '<button class="btn btn-primary" type="button" id="prospect-demo-submit" onclick="submitAgencyProspectDemo()">Generate private demo</button>';
+  panel.appendChild(form);
+  document.getElementById('prospect-demo-industry').focus();
+}
+
+async function submitAgencyProspectDemo() {
+  if (!selectedAcquisitionCompanyId) return;
+  const value = id => document.getElementById(id)?.value.trim() || '';
+  const services = value('prospect-demo-services').split(',').map(x => x.trim()).filter(Boolean).slice(0, 8);
+  const industry = value('prospect-demo-industry');
+  const description = value('prospect-demo-description');
+  const contactEmail = value('prospect-demo-email');
+  const contactPhone = value('prospect-demo-phone');
+  if (!industry || !description || !services.length || (!contactEmail && !contactPhone)) {
+    showToast('Complete the verified industry, description, services and at least one public contact channel.', 'error');
+    return;
+  }
+  const button = document.getElementById('prospect-demo-submit');
+  if (button) button.disabled = true;
   const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/demos/generate', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({model: 'qwen2.5:3b'}),
+    body: JSON.stringify({
+      model: 'qwen2.5:3b',
+      industry, description, services,
+      audience: value('prospect-demo-audience'),
+      location: value('prospect-demo-location'),
+      contact_email: contactEmail,
+      contact_phone: contactPhone,
+    }),
   });
+  if (button) button.disabled = false;
   if (!result || result.error) {
     showToast(result?.error || 'Local demo generation failed. Check Ollama.', 'error');
     return;
   }
-  showToast('Private concept demo generated locally. Not published.', 'success');
+  showToast('Private concept demo generated from the supplied verified details. Not published.', 'success');
   await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
 }
+
 
 async function previewAgencyProspectDemo(demoId, version, pageIndex = 0) {
   const panel = document.getElementById('agency-acq-demo-preview');
