@@ -43,7 +43,7 @@ BASE = {
                 "key_benefits": ["fast"], "objection_responses": {}},
     "icp": {"industries": ["software"], "company_size": "10-50", "titles": ["VP"],
             "geography": ["US"]},
-    "channels": {"email": {"provider": "smtp", "require_approval": True}},
+    "channels": {"email": {"enabled": True, "provider": "smtp", "require_approval": True}},
 }
 
 FAKE_CLAUDE = (
