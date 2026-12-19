@@ -115,9 +115,8 @@ You need:
 
 - **Python 3.11 or newer.** macOS ships 3.9, so run `brew install python@3.13` first if `python3 --version` says so.
 - **Claude Pro or Max** with the CLI signed in (`claude login`), or a **ChatGPT plan with the Codex CLI** ([Codex setup](docs/codex.md)).
-- **A mailbox to send from**, ideally Google Workspace on a separate sending domain. [Microsoft 365](docs/microsoft365.md) and SMTP work too.
-- **Warmup on that mailbox.** We recommend [TrulyInbox](https://trulyinbox.com/?via=sellbird): it warms a new mailbox before cold email and keeps it out of spam after, and Sellbird reads its inbox rate to tell you when you're ready.
-- **An address checker.** Without one, found addresses are guesses and are never sent. We recommend [Reoon](https://www.reoon.com/email-verifier/) for its free tier (600 checks a month), and [ZeroBounce](https://www.zerobounce.net/members/signup) as well if you write to Microsoft 365 or Google Workspace domains.
+- **For discovery and the local agency workspace:** no mailbox, paid API key or hosted AI subscription is required. The tracked configuration keeps outbound email disabled by default.
+- **Only if you later choose to enable outbound email:** configure a mailbox, sender-domain warmup and an address verifier first. Gmail, Microsoft 365 and SMTP are supported. Email remains approval-gated by default; enabling the channel is a separate, deliberate configuration change.
 
 Finding businesses and people is free: businesses come from OpenStreetMap, people from each company's own site. When that runs thin, we recommend [DataForSEO](https://app.dataforseo.com/register) for more businesses (about $0.37 per 1,000, $1 free to try) and [Hunter](https://hunter.io/users/sign_up) for the right person at each (25 searches a month free). `sellbird recommended` lists the one service we recommend for each job, and why.
 
@@ -137,7 +136,8 @@ Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code 
 # 1. Install. Use python3.13, not python3: on macOS bare python3 is 3.9.
 python3.13 -m venv .venv && source .venv/bin/activate && pip install -e .
 
-# 2. Add credentials. Every variable is documented inline.
+# 2. Optional: add credentials only for services you deliberately choose to connect.
+# Discovery and local website generation need no mailbox or paid API key.
 cp .env.example .env && $EDITOR .env
 
 # 3. Learn your product from your website (writes sellbird.local.yaml).
