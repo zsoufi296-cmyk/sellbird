@@ -264,7 +264,7 @@ def test_local_site_generator_validates_model_and_builds_text_only_pages():
             "business_name": "Acme", "services": ["Consulting"]
         }, "../not-a-model")
     project = site_generator.build_project_data(
-        {"business_name": "Acme", "location": "Dubai", "contact_email": "hello@acme.example"},
+        {"business_name": "Acme", "industry": "Consulting", "description": "A consulting business.", "location": "Dubai", "contact_email": "hello@acme.example"},
         {
             "headline": "Clear headline",
             "subheadline": "A clear introduction.",
@@ -290,7 +290,7 @@ def test_website_builder_rejects_invalid_or_missing_public_contact_channels():
         "cta": "Contact", "contact_heading": "Contact us",
     }
     with pytest.raises(ValueError, match="verified public contact"):
-        site_generator.build_project_data({"business_name": "Acme"}, copy)
+        site_generator.build_project_data({"business_name": "Acme", "industry": "Consulting", "description": "A consulting business."}, copy)
     with pytest.raises(ValueError, match="valid email"):
         site_generator.build_project_data({
             "business_name": "Acme", "contact_email": "not-an-email",
@@ -317,7 +317,7 @@ def test_website_generation_api_requires_verified_public_contact(client, website
 
 def test_local_site_generator_builds_a_valid_phone_contact_link():
     project = site_generator.build_project_data(
-        {"business_name": "Acme", "contact_phone": "+1 (555) 010-1234"},
+        {"business_name": "Acme", "industry": "Consulting", "description": "A consulting business.", "contact_phone": "+1 (555) 010-1234"},
         {
             "headline": "Headline", "subheadline": "Subheadline",
             "about": "About", "services": ["Consulting"],
