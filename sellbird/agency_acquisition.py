@@ -737,7 +737,7 @@ async def list_lead_sources(company_id: str):
         native_source = str(company["source"] or "")
         native_url = str(company["source_url"] or "")
         if native_source and not any(
-            item["source"] == native_source and item["source_url"] == native_url
+            item["source"] == native_source
             for item in items
         ):
             items.append({
