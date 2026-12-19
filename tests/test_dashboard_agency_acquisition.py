@@ -9,11 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
+import sellbird.agency_advanced as advanced
 import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
 from sellbird.agents.research import ResearchAgent
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
+from sellbird.models.client import Client
+from sellbird.models.project import Project
 from sellbird.models.conversation import Conversation
 from sellbird.state import StateManager
 
@@ -34,6 +37,7 @@ def acquisition_env(tmp_path, monkeypatch):
     database = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
+    monkeypatch.setattr(advanced, "DB", database)
     monkeypatch.setattr(prospect_demos, "DB", database)
     monkeypatch.setattr(sales_pipeline, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
@@ -1614,3 +1618,109 @@ def test_import_batch_does_not_erase_an_existing_provider_identity(client):
     assert response.status_code == 400
     assert "different external_id" in response.json()["error"]
     assert client.get("/api/agency/leads?q=Identity").json()["items"] == []
+
+
+def test_acquisition_outputs_are_linked_to_the_exact_client_run(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+
+    async def seed_clients():
+        state = StateManager(db_path=str(acquisition.DB))
+        await state.init_db()
+        client_a = await state.add_client(Client(company_id=company_id, status="active"))
+        project_a = await state.add_project(Project(client_id=client_a, name="Client A research"))
+        company_b = await state.add_company(Company(
+            name="Second Fictional Studio", domain="second-studio.example",
+            website="https://second-studio.example", industry="Consulting",
+        ))
+        client_b = await state.add_client(Client(company_id=company_b, status="active"))
+        project_b = await state.add_project(Project(client_id=client_b, name="Client B research"))
+        return client_a, project_a, company_b, client_b, project_b
+
+    client_a, project_a, company_b, client_b, project_b = asyncio.run(seed_clients())
+
+    service = client.post("/api/agency/services", json={
+        "name":"Research and audit","category":"Research","currency":"USD","price_minor":10000,
+    })
+    assert service.status_code == 200
+    service_id = service.json()["item"]["id"]
+
+    assignment_a = client.post("/api/agency/client-services", json={
+        "client_id":client_a,"project_id":project_a,"service_id":service_id,
+    })
+    assignment_b = client.post("/api/agency/client-services", json={
+        "client_id":client_b,"project_id":project_b,"service_id":service_id,
+    })
+    assert assignment_a.status_code == assignment_b.status_code == 200
+
+    def create_run(client_id, project_id, assignment_id, run_type, title):
+        response = client.post("/api/agency/work-runs", json={
+            "client_id":client_id,"project_id":project_id,
+            "client_service_id":assignment_id,"run_type":run_type,"title":title,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()["run"]["id"]
+
+    research_run = create_run(
+        client_a,project_a,assignment_a.json()["item"]["id"],"research","Client A research",
+    )
+    second_research_run = create_run(
+        client_a,project_a,assignment_a.json()["item"]["id"],"research","Client A second search",
+    )
+    other_client_run = create_run(
+        client_b,project_b,assignment_b.json()["item"]["id"],"research","Client B research",
+    )
+    website_run = create_run(
+        client_a,project_a,assignment_a.json()["item"]["id"],"website","Client A website audit",
+    )
+    assert len({research_run,second_research_run,other_client_run,website_run}) == 4
+
+    saved = client.post(f"/api/agency/leads/{company_id}/research?run_id={research_run}")
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["run_id"] == research_run
+    assert saved.json()["artifact_id"]
+
+    wrong_company = client.post(
+        f"/api/agency/leads/{company_b}/research?run_id={research_run}"
+    )
+    assert wrong_company.status_code == 400
+
+    evaluated = client.post(f"/api/agency/leads/{company_id}/evaluate?run_id={research_run}")
+    assert evaluated.status_code == 200, evaluated.text
+    assert evaluated.json()["artifact_id"]
+
+    personalized = client.post(f"/api/agency/leads/{company_id}/personalize?run_id={research_run}")
+    assert personalized.status_code == 200, personalized.text
+    assert personalized.json()["artifact_id"]
+
+    async def fake_public_scan(url):
+        return {
+            "evidence":[{"url":url,"description":"Synthetic public-page evidence","captured_at":"2026-12-20T10:00:00Z"}],
+            "skipped_pages":[],
+            "pages":[{"url":url,"http_status":200}],
+            "score":88,
+            "summary":"Synthetic bounded scan for the run-link test.",
+            "findings":[{"category":"conversion","severity":"low","title":"Synthetic finding","detail":"Test-only finding"}],
+            "metrics":{
+                "site_mobile_viewport_missing_pages":0,
+                "site_booking_link_detected":True,
+                "site_contact_path_detected":True,
+                "site_page_count":1,
+            },
+        }
+
+    monkeypatch.setattr(acquisition,"_scan_public_site",fake_public_scan)
+    scanned = client.post(f"/api/agency/leads/{company_id}/scan?run_id={website_run}")
+    assert scanned.status_code == 200, scanned.text
+    assert scanned.json()["run_id"] == website_run
+    assert scanned.json()["artifact_id"]
+
+    artifacts_a = client.get(f"/api/agency/work-runs/{research_run}/artifacts").json()["items"]
+    artifacts_a_second = client.get(f"/api/agency/work-runs/{second_research_run}/artifacts").json()["items"]
+    artifacts_b = client.get(f"/api/agency/work-runs/{other_client_run}/artifacts").json()["items"]
+    artifacts_website = client.get(f"/api/agency/work-runs/{website_run}/artifacts").json()["items"]
+    assert {item["content"]["kind"] if "kind" in item["content"] else item["artifact_type"]
+            for item in artifacts_a} >= {"research_report","lead_decision","personalization"}
+    assert artifacts_a_second == []
+    assert artifacts_b == []
+    assert len(artifacts_website) == 1
+    assert artifacts_website[0]["content"]["kind"] == "website_audit"
