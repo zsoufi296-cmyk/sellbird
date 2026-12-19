@@ -2538,11 +2538,18 @@ async function loadAgencyWebsites() {
   const list = document.getElementById('agency-websites-list');
   const projectSelect = document.getElementById('website-project');
   if (!list || !projectSelect) return;
-  const [websites, projects] = await Promise.all([
+  const [websites, projects, clients] = await Promise.all([
     api('/api/agency/websites?limit=500'),
     api('/api/agency/projects?limit=500'),
+    api('/api/agency/clients?limit=500'),
   ]);
-  if (!websites || !projects) { list.innerHTML = offlineState(); return; }
+  if (!Array.isArray(websites) || !Array.isArray(projects) || !Array.isArray(clients)) {
+    list.innerHTML = offlineState();
+    return;
+  }
+  const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
+  fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
+  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'All projects');
   projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
     projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
       '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
