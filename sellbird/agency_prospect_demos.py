@@ -66,19 +66,23 @@ async def _db():
 
 
 def _text_nodes_only(node, depth=0, budget=None):
-    """Preserve inert text when an otherwise valid tree exceeds render depth."""
-    if budget is None:
-        budget = [5000]
-    if depth > 100 or budget[0] <= 0:
-        return ""
-    budget[0] -= 1
-    if isinstance(node, list):
-        return "".join(_text_nodes_only(item, depth + 1, budget) for item in node[:5000])
-    if not isinstance(node, dict):
-        return ""
-    if node.get("type") == "textnode":
-        return html.escape(_clean(node.get("content"), 12000))
-    return _text_nodes_only(node.get("components", []), depth + 1, budget)
+    """Preserve inert text from deeply nested trees without recursive rendering."""
+    remaining = budget if isinstance(budget, list) else [5000]
+    output = []
+    stack = [node]
+    while stack and remaining[0] > 0:
+        current = stack.pop()
+        remaining[0] -= 1
+        if isinstance(current, list):
+            stack.extend(reversed(current[:5000]))
+        elif isinstance(current, dict):
+            if current.get("type") == "textnode":
+                output.append(html.escape(_clean(current.get("content"), 12000)))
+            else:
+                children = current.get("components", [])
+                if isinstance(children, (list, dict)):
+                    stack.append(children)
+    return "".join(output)
 
 
 def _safe_node(node, depth=0, budget=None):
