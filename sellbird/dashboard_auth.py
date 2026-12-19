@@ -27,7 +27,7 @@ every request passes, in order:
    the MCP server). The guard records which one matched as the request's
    principal (``request.state.principal``: ``"user"`` or ``"agent"``); routes
    that only the user may call check it (``dashboard.require_user``).
-5. Mutations with a body must be ``application/json``.
+5. Mutations with a body must be ``application/json``, except the user-authenticated client asset upload route, which accepts bounded ``multipart/form-data``.
 
 Each token is created once in its own file, ``data/dashboard-token`` or
 ``data/agent-token`` (owner-only, written to a private temporary file and
@@ -588,12 +588,22 @@ class DashboardGuard:
                                   extra=[(b"www-authenticate", b'Bearer realm="sellbird"')])
         scope.setdefault("state", {})["principal"] = principal
 
-        # 4. Mutations carry JSON or nothing.
+        # 4. Mutations carry JSON or nothing. The one multipart exception is
+        # the local client asset upload endpoint; it is user-only and validates
+        # the file signature, size and client/project ownership in its handler.
         if method in _UNSAFE_METHODS:
             length = headers.get("content-length", ["0"])[0].strip()
             has_body = bool(headers.get("transfer-encoding")) or length not in ("", "0")
-            if has_body and not _is_json(headers.get("content-type", [""])[0]):
+            content_type = headers.get("content-type", [""])[0]
+            media = content_type.split(";", 1)[0].strip().lower()
+            asset_upload = (
+                method == "POST"
+                and scope.get("path") == "/api/agency/assets"
+                and principal == "user"
+                and media == "multipart/form-data"
+            )
+            if has_body and not (_is_json(content_type) or asset_upload):
                 return await deny(415, "unsupported_media_type",
-                                  "Request bodies must be application/json.")
+                                  "Request bodies must be application/json; multipart is allowed only for user asset uploads.")
 
         return await self.app(scope, receive, send_secured)
