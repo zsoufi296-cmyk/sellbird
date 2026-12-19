@@ -1774,7 +1774,7 @@ def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
 
 
 @router.post("/leads/{company_id}/scan")
-async def scan_company_website(company_id: str):
+async def scan_company_website(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
         company = await (await db.execute(
@@ -1782,6 +1782,11 @@ async def scan_company_website(company_id: str):
         )).fetchone()
         if not company:
             return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"website scans cannot be started for a closed work run"},409)
         raw_url = _clean(company["website"] or company["domain"],2048)
         if not raw_url:
             return JSONResponse({"error":"company has no recorded website"},400)
@@ -1798,16 +1803,22 @@ async def scan_company_website(company_id: str):
 
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"work run was closed before the scan could be saved"},409)
         audit_id = _id()
         evidence = report.pop("evidence")
         skipped_pages = report.pop("skipped_pages")
+        stamp = _now()
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'scanned',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,'scanned',?,?,?,?,?,?)""",
             (audit_id,company_id,report["pages"][0]["url"],report["score"],
              json.dumps(report["findings"],ensure_ascii=False),report["summary"],
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),stamp,run["id"] if run else "")
         )
         metrics = report["metrics"]
         observations = [
@@ -1820,13 +1831,15 @@ async def scan_company_website(company_id: str):
         for fact_type,value,confidence in observations:
             await db.execute(
                 """INSERT INTO agency_company_observations
-                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,
+                 observed_at,created_at,work_run_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (_id(),company_id,fact_type,value,"safe_public_site_scanner",
-                 report["pages"][0]["url"],confidence,_now(),_now())
+                 report["pages"][0]["url"],confidence,stamp,stamp,run["id"] if run else "")
             )
         await db.commit()
-        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+        return {"audit_id":audit_id,"company_id":company_id,
+                "work_run_id":run["id"] if run else "","status":"scanned",
                 "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
                 "skipped_pages":skipped_pages,
                 "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
