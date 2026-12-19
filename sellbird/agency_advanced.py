@@ -103,7 +103,7 @@ async def edit_service(i:str,r:Request):
 async def proposals(client_id:str=""):
  d=await dbopen()
  try:
-  q="SELECT p.*,c.name AS client_name FROM agency_proposals p JOIN agency_clients c ON c.id=p.client_id"+(" WHERE p.client_id=?" if client_id else "")+" ORDER BY p.created_at DESC"
+  q="SELECT p.*,c.name AS client_name FROM agency_proposals p JOIN agency_clients ac ON ac.id=p.client_id JOIN companies c ON c.id=ac.company_id"+(" WHERE p.client_id=?" if client_id else "")+" ORDER BY p.created_at DESC"
   rows=await (await d.execute(q,(client_id,) if client_id else ())).fetchall(); return {"items":[dict(x) for x in rows]}
  finally:await d.close()
 @router.post("/proposals")
