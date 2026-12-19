@@ -199,3 +199,17 @@ async def test_disabled_email_channel_skips_all_reply_mailbox_access(state):
 
     assert await handler.run() is True
     handler.instantly.get_replies.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_disabled_email_channel_skips_campaign_deployment(state):
+    config = legacy_config()
+    config.channels.email.enabled = False
+    sender = Sender(None, state, config, EnvConfig())
+    sender.instantly.deploy_campaign = AsyncMock()
+    state.get_campaigns_by_status = AsyncMock()
+
+    await sender.run()
+
+    state.get_campaigns_by_status.assert_not_awaited()
+    sender.instantly.deploy_campaign.assert_not_awaited()
