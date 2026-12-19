@@ -40,16 +40,24 @@ icp:
     - "Partner"
     - "Head of Sales"
     - "Operations Director"
+  # Launch-city coverage for the free OSM provider. Each entry is a
+  # geocoded search area, not a claim of complete country-wide coverage.
   geography:
-    - "United Arab Emirates"
-    - "Saudi Arabia"
-    - "Qatar"
-    - "United Kingdom"
-    - "United States"
-    - "Canada"
-    - "Germany"
-    - "France"
-    - "Netherlands"
+    - "Dubai, UAE"
+    - "Abu Dhabi, UAE"
+    - "Riyadh, Saudi Arabia"
+    - "Jeddah, Saudi Arabia"
+    - "Doha, Qatar"
+    - "London, United Kingdom"
+    - "Manchester, United Kingdom"
+    - "Berlin, Germany"
+    - "Munich, Germany"
+    - "Paris, France"
+    - "Amsterdam, Netherlands"
+    - "New York City, USA"
+    - "Los Angeles, USA"
+    - "Toronto, Canada"
+    - "Vancouver, Canada"
   hiring_signals: []
 
 channels:
