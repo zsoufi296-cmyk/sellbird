@@ -163,6 +163,21 @@ def build_project_data(brief, copy):
     if not business:
         raise ValueError("business_name is required to build a website draft")
     location = _plain(brief.get("location"), 180)
+    contact_email = _plain(brief.get("contact_email"), 254)
+    contact_phone = _plain(brief.get("contact_phone"), 32)
+    if not contact_email and not contact_phone:
+        raise ValueError("provide at least one verified public contact email or phone number")
+    if contact_email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact_email):
+        raise ValueError("contact_email must be a valid email address")
+    if contact_phone and (
+        not re.fullmatch(r"\+?[0-9][0-9 ()\-.]{5,24}", contact_phone)
+        or sum(ch.isdigit() for ch in contact_phone) < 7
+    ):
+        raise ValueError("contact_phone must be a valid public phone number")
+    contact_href = (
+        "mailto:" + contact_email if contact_email
+        else "tel:" + re.sub(r"[^+0-9]", "", contact_phone)
+    )
     services = copy.get("services")
     if not isinstance(services, list):
         raise ValueError("verified services are required to build a website draft")
@@ -197,29 +212,21 @@ def build_project_data(brief, copy):
     services_page = _section("main", [
         _section("h1", [_text("Our services")]),
         *service_cards,
-        _section("a", [_text(copy["cta"])], {"href": "#contact"}),
+        _section("a", [_text(copy["cta"])], {"href": contact_href}),
     ])
     about_page = _section("main", [
         _section("h1", [_text("About " + business)]),
         _section("p", [_text(copy["about"])]),
     ])
     contact_links = []
-    contact_email = _plain(brief.get("contact_email"), 254)
-    contact_phone = _plain(brief.get("contact_phone"), 32)
     if contact_email:
-        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", contact_email):
-            raise ValueError("contact_email must be a valid email address")
         contact_links.append(_section("p", [
             _section("a", [_text(contact_email)], {"href": "mailto:" + contact_email})
         ]))
     if contact_phone:
-        if not re.fullmatch(r"\\+?[0-9][0-9 ()\\-.]{5,24}", contact_phone) or sum(ch.isdigit() for ch in contact_phone) < 7:
-            raise ValueError("contact_phone must be a valid public phone number")
         contact_links.append(_section("p", [
             _section("a", [_text(contact_phone)], {"href": "tel:" + re.sub(r"[^+0-9]", "", contact_phone)})
         ]))
-    if not contact_links:
-        raise ValueError("provide at least one verified public contact email or phone number")
     contact_page = _section("main", [
         _section("h1", [_text(copy["contact_heading"])]),
         *contact_links,
