@@ -120,7 +120,7 @@ def test_contract_draft_review_manual_acceptance_and_immutability(client,advance
     assert created.status_code==200
     contract_id=created.json()["item"]["id"]
     assert created.json()["item"]["status"]=="draft"
-    assert "not sent or signed" in created.json()["message"]
+    assert "No contract was sent or signed." in created.json()["message"]
 
     assert client.patch(f"/api/agency/contracts/{contract_id}",json={
         "status":"accepted","accepted_by":"Client representative",
