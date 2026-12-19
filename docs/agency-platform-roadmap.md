@@ -103,9 +103,12 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
   search and filtering.
 - **Company Intelligence:** observations with source name, evidence URL, confidence
   and observed timestamp.
-- **Website Audit:** an operator-triggered, single-public-HTML-page scanner with
-  public-IP pinning, private-network blocking, bounded redirects, timeout and
-  response-size limits; it records metrics, findings and evidence.
+- **Website Audit:** an operator-triggered, multi-page same-origin public HTML
+  scanner (up to five pages) with robots.txt checks for discovered pages and
+  redirect destinations, public-IP pinning, private-network blocking,
+  cross-host redirect and HTTPS-downgrade protection, standard-port enforcement,
+  bounded redirects, an overall time budget and response-size limits; it records
+  metrics, findings and evidence.
 - **Signals and Decision Engine:** deterministic, versioned rules with stored
   scores and reason codes. Decisions are recommendations only.
 - **Cost Control:** discovery run ledger and micro-unit cost events, grouped by
@@ -115,7 +118,9 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 
 The current scanner is a bounded structural multi-page audit, not a full
 Lighthouse/PageSpeed, browser-rendered accessibility or performance audit.
-Discovery is still manual import; no third-party search provider is connected.
+Discovery ingestion currently supports bounded operator-provided imports and
+manual entry; no live third-party search provider or unattended scheduled
+company discovery is connected.
 Saved cohorts with allow-listed AND filters and dated membership snapshots,
 plus evidence-linked personalization briefs and editable message/follow-up
 drafts, are now present. Configurable signal/rule authoring, multi-source
