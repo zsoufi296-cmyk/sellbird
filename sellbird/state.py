@@ -2818,7 +2818,7 @@ class StateManager:
                     if not attachment:
                         return False, "an attached file is not part of the same client work run"
                 prospect = await (await db.execute(
-                    """SELECT p.email FROM prospects p
+                    """SELECT p.email,p.email_verified,p.email_status FROM prospects p
                        JOIN agency_clients ac ON ac.company_id=p.company_id
                        WHERE p.id=? AND ac.id=?""",
                     (item.get("prospect_id"), values[0]),
@@ -2829,6 +2829,11 @@ class StateManager:
                     != str(item.get("to_email") or "").strip().lower()
                 ):
                     return False, "recipient contact does not belong to this client or email address does not match"
+                if (
+                    not prospect["email_verified"]
+                    or str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}
+                ):
+                    return False, "recipient email is no longer verified"
                 return True, ""
         except Exception as exc:
             logging.getLogger(__name__).warning(
