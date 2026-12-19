@@ -495,6 +495,12 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  if not row:return False,f"{artifact_type} record not found"
  if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
   return False,f"{artifact_type} does not belong to this run's client and project"
+ existing=await (await d.execute(
+  """SELECT run_id FROM agency_run_artifacts
+     WHERE artifact_type=? AND record_id=? ORDER BY created_at LIMIT 1""",
+  (artifact_type,record_id))).fetchone()
+ if existing and existing["run_id"]!=run["id"]:
+  return False,f"{artifact_type} record is already linked to a different work run"
  return True,""
 
 
