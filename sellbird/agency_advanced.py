@@ -410,7 +410,10 @@ async def assign_client_service(r:Request):
   old=await (await d.execute("""SELECT id,active FROM agency_client_services
     WHERE client_id=? AND project_id=? AND service_id=?""",(client_id,project_id,service_id))).fetchone()
   if old:
-   if not old["active"]:return JSONResponse({"error":"this service assignment is inactive; create a new service assignment instead"},409)
+   if not old["active"]:
+    await d.execute("UPDATE agency_client_services SET active=1,updated_at=? WHERE id=?",(now(),old["id"]))
+    await d.commit()
+    return {"item":{"id":old["id"],"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":False,"reactivated":True}
    return {"item":{"id":old["id"],"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":False}
   i=ident(); stamp=now()
   await d.execute("""INSERT INTO agency_client_services
