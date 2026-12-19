@@ -106,3 +106,52 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     assert client.post("/api/agency/proposals",json={"client_id":"missing","title":"No client","items":[{"description":"Line","unit_price_minor":100}]}).status_code==404
     assert client.post("/api/agency/onboarding",json={"client_id":"missing","title":"Orphan"}).status_code==404
     assert client.patch("/api/agency/milestones/missing",json={"status":"done"}).status_code==404
+
+
+def test_contract_draft_review_manual_acceptance_and_immutability(client,advanced_env):
+    created=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "title":"Website services agreement",
+        "currency":"USD",
+        "amount_minor":450000,
+        "terms":"Scope, delivery milestones and payment schedule.",
+    })
+    assert created.status_code==200
+    contract_id=created.json()["item"]["id"]
+    assert created.json()["item"]["status"]=="draft"
+    assert "not sent or signed" in created.json()["message"]
+
+    assert client.patch(f"/api/agency/contracts/{contract_id}",json={
+        "status":"accepted","accepted_by":"Client representative",
+        "acceptance_note":"Acceptance recorded by the operator after checking the signed copy."
+    }).status_code==400
+    review=client.patch(f"/api/agency/contracts/{contract_id}",json={"status":"review"})
+    assert review.status_code==200
+    accepted=client.patch(f"/api/agency/contracts/{contract_id}",json={
+        "status":"accepted","accepted_by":"Client representative",
+        "acceptance_note":"Signed copy checked and stored offline."
+    })
+    assert accepted.status_code==200
+    assert "not an electronic signature" in accepted.json()["message"]
+    immutable=client.patch(f"/api/agency/contracts/{contract_id}",json={
+        "title":"Changed after acceptance"
+    })
+    assert immutable.status_code==400
+    listed=client.get("/api/agency/contracts?client_id="+advanced_env["client_id"])
+    assert listed.json()["items"][0]["status"]=="accepted"
+
+
+def test_contract_rejects_cross_client_projects_and_invalid_currency(client,advanced_env):
+    wrong=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["other_project_id"],
+        "title":"Wrong project","amount_minor":100
+    })
+    assert wrong.status_code==400
+    invalid=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],"title":"Bad currency",
+        "currency":"€€€","amount_minor":100
+    })
+    assert invalid.status_code==400
+    assert client.get("/api/agency/contracts?client_id="+advanced_env["client_id"]).json()["items"]==[]
