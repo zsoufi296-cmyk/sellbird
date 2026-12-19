@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
 import sellbird.agency_advanced as advanced
+import sellbird.agency_assets as assets
 from sellbird.models.company import Company
 from sellbird.models.client import Client
 from sellbird.models.project import Project
@@ -17,6 +18,7 @@ def advanced_env(tmp_path,monkeypatch):
     database=tmp_path/"data"/"sellbird.db"
     monkeypatch.setattr(dash,"DB_PATH",database)
     monkeypatch.setattr(advanced,"DB",database)
+    monkeypatch.setattr(assets,"DB",database)
     dash.token_store.configure(tmp_path/"data"/"dashboard-token")
     async def seed():
         state=StateManager(db_path=str(database))
@@ -218,8 +220,24 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
+    uploaded=client.post("/api/agency/assets",data={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+    },files={"file":("brief.png",b"\\x89PNG\\r\\n\\x1a\\nfixture","image/png")})
+    assert uploaded.status_code==200
+    asset_id=uploaded.json()["asset"]["id"]
+
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
+    attachment=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"attachment","artifact_key":"brief-image","record_id":asset_id,
+    })
+    assert attachment.status_code==200
+    attachment_id=attachment.json()["id"]
+    foreign_attachment=client.post(f"/api/agency/work-runs/{second_id}/artifacts",json={
+        "artifact_type":"attachment","artifact_key":"foreign-attachment","record_id":asset_id,
+    })
+    assert foreign_attachment.status_code==400
+
     report=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"research_report","artifact_key":"final-report",
         "content":{"title":"Acme report","findings":["Verified item"],"company":"Client A"},
@@ -227,9 +245,14 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert report.status_code==200
     message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","artifact_key":"intro-email",
-        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft."},
+        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft.","attachment_ids":[attachment_id]},
     })
     assert message.status_code==200
+    wrong_attachment=client.post(f"/api/agency/work-runs/{second_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"wrong-attachment",
+        "content":{"recipient_email":"client@example.com","subject":"Wrong run","body":"Draft","attachment_ids":[attachment_id]},
+    })
+    assert wrong_attachment.status_code==400
     duplicate=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","artifact_key":"intro-email",
         "content":{"recipient_email":"client@example.com","subject":"Duplicate","body":"Draft"},
@@ -239,7 +262,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
-    assert {x["artifact_type"] for x in first_artifacts}=={"research_report","message"}
+    assert {x["artifact_type"] for x in first_artifacts}=={"attachment","research_report","message"}
     assert second_artifacts==[]
     saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
     assert saved_message["content"]["status"]=="draft"
