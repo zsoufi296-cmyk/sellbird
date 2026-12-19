@@ -669,11 +669,12 @@ class Handler:
         """
         logger.info("Handler: Checking for replies...")
 
-        # Load foundational skills for this agent
-        self.skills = self.brain.load_skills_for_agent("handler")
-
+        # A disabled email channel must not touch mailbox or agent dependencies.
         if not self.config.channels.email.enabled:
             return True
+
+        # Load foundational skills only when reply handling is enabled.
+        self.skills = self.brain.load_skills_for_agent("handler")
 
         if self.is_native:
             return await self._run_native()
