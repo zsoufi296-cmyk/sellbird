@@ -65,12 +65,30 @@ async def _db():
     return db
 
 
+def _text_nodes_only(node, depth=0, budget=None):
+    """Preserve inert text when an otherwise valid tree exceeds render depth."""
+    if budget is None:
+        budget = [5000]
+    if depth > 100 or budget[0] <= 0:
+        return ""
+    budget[0] -= 1
+    if isinstance(node, list):
+        return "".join(_text_nodes_only(item, depth + 1, budget) for item in node[:5000])
+    if not isinstance(node, dict):
+        return ""
+    if node.get("type") == "textnode":
+        return html.escape(_clean(node.get("content"), 12000))
+    return _text_nodes_only(node.get("components", []), depth + 1, budget)
+
+
 def _safe_node(node, depth=0, budget=None):
     """Render bounded, allow-listed GrapesJS JSON nodes as inert HTML."""
     if budget is None:
         budget = [5000]
-    if depth > 40 or budget[0] <= 0:
+    if budget[0] <= 0:
         return ""
+    if depth > 20:
+        return _text_nodes_only(node)
     budget[0] -= 1
     if isinstance(node, list):
         return "".join(_safe_node(item, depth + 1, budget) for item in node[:5000])
