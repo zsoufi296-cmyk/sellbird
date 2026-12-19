@@ -33,6 +33,10 @@ jobs:
         run: |
           npm install --prefix sellbird/web
           npm run --prefix sellbird/web vendor:grapesjs
+      - name: Check dashboard JavaScript syntax
+        run: node --check sellbird/web/app.js
+      - name: Compile Python modules
+        run: python -m compileall -q sellbird
       - name: Install
         run: python -m pip install -e ".[dev]" "setuptools>=68" wheel
       - name: Unit, integration, end-to-end and soak tests
