@@ -129,7 +129,7 @@ cd sellbird
 claude
 ```
 
-Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code into the setup guide: it checks where you are, installs what's missing, asks what it needs and trains Sellbird on your product.
+Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code into the setup guide: it checks the environment, installs what's missing, validates the agency profile and helps configure the local workflow. It must not enable email or connect a mailbox without your separate approval.
 
 ### Or do it yourself
 
@@ -144,8 +144,10 @@ npm run --prefix sellbird/web vendor:grapesjs
 # Discovery and local website generation need no mailbox or paid API key.
 cp .env.example .env && $EDITOR .env
 
-# 3. Learn your product from your website (writes sellbird.local.yaml).
-sellbird train https://your-company.com
+# 3. Review the agency profile and target markets in sellbird.yaml.
+# Replace the working sender identity before any future outbound setup.
+# Only run "sellbird train <real-business-website>" when you have a real site
+# whose public facts should become the source of truth.
 
 # 4. Confirm what makes a good prospect.
 sellbird signals --confirm free
