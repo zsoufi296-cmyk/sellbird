@@ -481,7 +481,7 @@ async def import_global_leads(request: Request):
                 by_domain = batch_by_domain.get(domain)
                 if by_domain is None:
                     by_domain = await (await db.execute(
-                        "SELECT id,external_id FROM companies "
+                        "SELECT id,domain,external_id FROM companies "
                         "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
                         (domain,)
                     )).fetchone()
@@ -490,7 +490,7 @@ async def import_global_leads(request: Request):
                 by_external_id = batch_by_external_id.get(external_id)
                 if by_external_id is None:
                     by_external_id = await (await db.execute(
-                        "SELECT id,domain FROM companies WHERE external_id=? LIMIT 1", (external_id,)
+                        "SELECT id,domain,external_id FROM companies WHERE external_id=? LIMIT 1", (external_id,)
                     )).fetchone()
             if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
                 raise ValueError("domain and external_id identify different existing companies")
@@ -504,7 +504,7 @@ async def import_global_leads(request: Request):
                 existing = batch_by_name_location.get((name.casefold(), location.casefold()))
             if not existing:
                 existing = await (await db.execute(
-                    "SELECT id,external_id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
+                    "SELECT id,domain,external_id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
                     "AND lower(trim(location))=lower(trim(?)) LIMIT 1", (name, location)
                 )).fetchone()
                 if existing and external_id and existing["external_id"] and existing["external_id"] != external_id:
@@ -545,7 +545,11 @@ async def import_global_leads(request: Request):
                      record_source,source_url,phone,external_id,stamp,stamp)
                 )
                 added += 1
-            identity_row = {"id": company_id, "external_id": external_id, "domain": domain}
+            identity_row = {
+                "id": company_id,
+                "external_id": external_id or (existing["external_id"] if existing else ""),
+                "domain": domain or (existing["domain"] if existing else ""),
+            }
             if domain:
                 batch_by_domain[domain] = identity_row
             if external_id:
