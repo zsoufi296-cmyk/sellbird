@@ -6516,13 +6516,13 @@ async function updateAgencyTask(id,fields){
 }
 
 async function loadAgencyOperations() {
-  const [companies,clients,projects,tasks,services,proposals,milestones,invoices,finance,appointments,report]=await Promise.all([
+  const [companies,clients,projects,tasks,services,proposals,milestones,invoices,contracts,finance,appointments,report]=await Promise.all([
     api('/api/companies'),api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
     api('/api/agency/tasks?limit=500'),api('/api/agency/services'),api('/api/agency/proposals'),
-    api('/api/agency/milestones'),api('/api/agency/invoices'),api('/api/agency/finance/summary'),
+    api('/api/agency/milestones'),api('/api/agency/invoices'),api('/api/agency/contracts'),api('/api/agency/finance/summary'),
     api('/api/agency/appointments'),api('/api/agency/reports/overview')
   ]);
-  if(!Array.isArray(companies)||!Array.isArray(clients)||!Array.isArray(projects)||!Array.isArray(tasks)||!services||!proposals||!milestones||!invoices||!finance||!appointments) return;
+  if(!Array.isArray(companies)||!Array.isArray(clients)||!Array.isArray(projects)||!Array.isArray(tasks)||!services||!proposals||!milestones||!invoices||!contracts||!finance||!appointments) return;
   _agencyOps={clients,projects,services:services.items||[]};
   renderAgencyClients(clients,companies);
   renderAgencyProjects(projects);
@@ -6536,6 +6536,8 @@ async function loadAgencyOperations() {
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-project',projects,p=>p.name+' — '+p.company_name,'No project');
+  fillSelect('contract-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('contract-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('asset-client',activeClients,c=>c.company_name,'Choose a client…');
@@ -6544,6 +6546,7 @@ async function loadAgencyOperations() {
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
   renderAgencyInvoices(invoices.items||[]);
+  renderAgencyContracts(contracts.items||[]);
   renderAgencyFinance(finance.currencies||[]);
   renderAgencyAppointments(appointments.items||[]);
   if(report&&report.totals) renderAgencyReports(report);
@@ -6691,6 +6694,33 @@ function renderAgencyInvoices(items){
  const el=document.getElementById('agency-invoices-list');if(!el)return;
  if(!_agencyInvoices.length){el.innerHTML=emptyState(icon('file-text'),'No invoices yet','Create an internal invoice draft for an agency client.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Invoice</th><th>Client</th><th>Total</th><th>Due</th><th>Status / export</th></tr></thead><tbody>'+_agencyInvoices.map(i=>'<tr><td><b>'+escHtml(i.invoice_number)+'</b><div class="muted">'+escHtml(i.title)+'</div></td><td>'+escHtml(i.client_name||'')+'</td><td>'+escHtml(moneyMinor(i.total_minor,i.currency))+'</td><td>'+escHtml(i.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyInvoice('+jsq(i.id)+',this.value)">'+['draft','approved','paid','void'].map(v=>'<option value="'+v+'"'+(i.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="btn btn-secondary btn-sm" type="button" onclick="printAgencyDocument(\'invoice\','+jsq(i.id)+')">Print / PDF</button></td></tr>').join('')+'</tbody></table></div>';
+}
+let _agencyContracts=[];
+function renderAgencyContracts(items){
+ _agencyContracts=Array.isArray(items)?items:[];
+ const el=document.getElementById('agency-contracts-list');if(!el)return;
+ if(!_agencyContracts.length){el.innerHTML=emptyState(icon('file-text'),'No contracts yet','Create an internal contract draft for a client.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Contract</th><th>Client</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+_agencyContracts.map(c=>'<tr><td><b>'+escHtml(c.title)+'</b><div class="muted">'+escHtml(c.id)+'</div></td><td>'+escHtml(c.client_id)+'</td><td>'+escHtml(moneyMinor(c.amount_minor,c.currency))+'</td><td>'+escHtml(c.status)+(c.accepted_by?'<div class="muted">Accepted by '+escHtml(c.accepted_by)+'</div>':'')+'</td><td>'+(c.status==='draft'||c.status==='review'?'<select class="form-input" onchange="updateAgencyContract('+jsq(c.id)+',this.value)"><option value="draft"'+(c.status==='draft'?' selected':'')+'>Draft</option><option value="review"'+(c.status==='review'?' selected':'')+'>Review</option><option value="void">Void</option></select> <button class="btn btn-secondary btn-sm" type="button" onclick="recordAgencyContractAcceptance('+jsq(c.id)+')">Record acceptance</button>':'—')+'</td></tr>').join('')+'</tbody></table></div>';
+}
+async function addAgencyContract(){
+ const client_id=document.getElementById('contract-client').value,title=document.getElementById('contract-title').value.trim(),amount=Number(document.getElementById('contract-amount').value);
+ if(!client_id||!title||!Number.isFinite(amount)||amount<0){showToast('Choose a client, enter a title and a valid amount.','error');return;}
+ const r=await api('/api/agency/contracts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('contract-project').value||null,title,currency:'USD',amount_minor:Math.round(amount*100),terms:document.getElementById('contract-terms').value})});
+ if(!r||!r.item){showToast(failMsg(r,'Could not save contract draft.'),'error');return;}
+ ['contract-title','contract-amount','contract-terms'].forEach(id=>document.getElementById(id).value='');
+ showToast('Contract draft saved locally. Nothing was sent or signed.','success');loadAgencyOperations();
+}
+async function updateAgencyContract(id,status){
+ const r=await api('/api/agency/contracts/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update contract.'),'error');
+ loadAgencyOperations();
+}
+async function recordAgencyContractAcceptance(id){
+ const accepted_by=window.prompt('Who confirmed acceptance?');if(!accepted_by||!accepted_by.trim())return;
+ const acceptance_note=window.prompt('Record the acceptance evidence (for example, where the signed copy is stored).');if(!acceptance_note||!acceptance_note.trim())return;
+ const r=await api('/api/agency/contracts/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'accepted',accepted_by:accepted_by.trim(),acceptance_note:acceptance_note.trim()})});
+ if(!r||!r.success){showToast(failMsg(r,'Could not record contract acceptance.'),'error');return;}
+ showToast('Manual acceptance record saved. This is not an electronic signature.','success');loadAgencyOperations();
 }
 function renderAgencyFinance(rows){
  const el=document.getElementById('agency-finance-summary');if(!el)return;
