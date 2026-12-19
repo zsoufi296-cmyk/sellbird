@@ -98,3 +98,52 @@ def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env
         "client_id": asset_env["client_id"],
     }, files={"file": ("large.pdf", b"%PDF-" + b"x" * (8 * 1024 * 1024 + 1), "application/pdf")})
     assert oversized.status_code == 413
+
+
+def test_uploaded_asset_is_attached_only_to_its_exact_work_run(client,asset_env):
+    service=client.post("/api/agency/services",json={
+        "name":"Brand asset handling","category":"Delivery","currency":"USD","price_minor":5000,
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    def assignment(client_id,project_id):
+        result=client.post("/api/agency/client-services",json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert result.status_code==200,result.text
+        return result.json()["item"]["id"]
+
+    assignment_a=assignment(asset_env["client_id"],asset_env["project_id"])
+    assignment_b=assignment(asset_env["other_client_id"],asset_env["other_project_id"])
+
+    def run(client_id,project_id,assignment_id,title):
+        result=client.post("/api/agency/work-runs",json={
+            "client_id":client_id,"project_id":project_id,"client_service_id":assignment_id,
+            "run_type":"delivery","title":title,
+        })
+        assert result.status_code==200,result.text
+        return result.json()["run"]["id"]
+
+    run_a=run(asset_env["client_id"],asset_env["project_id"],assignment_a,"Client A asset run")
+    run_b=run(asset_env["other_client_id"],asset_env["other_project_id"],assignment_b,"Client B asset run")
+
+    wrong=client.post("/api/agency/assets",data={
+        "client_id":asset_env["client_id"],"run_id":run_b,
+    },files={"file":("wrong-owner.png",PNG,"image/png")})
+    assert wrong.status_code==400
+
+    uploaded=client.post("/api/agency/assets",data={
+        "client_id":asset_env["client_id"],"run_id":run_a,
+    },files={"file":("client-a-brief.png",PNG,"image/png")})
+    assert uploaded.status_code==200,uploaded.text
+    asset=uploaded.json()["asset"]
+    assert asset["project_id"]==asset_env["project_id"]
+    assert asset["run_id"]==run_a
+    assert asset["artifact_id"]
+
+    artifact_list=client.get(f"/api/agency/work-runs/{run_a}/artifacts").json()["items"]
+    assert len(artifact_list)==1
+    assert artifact_list[0]["artifact_type"]=="attachment"
+    assert artifact_list[0]["record_id"]==asset["id"]
+    assert client.get(f"/api/agency/work-runs/{run_b}/artifacts").json()["items"]==[]
