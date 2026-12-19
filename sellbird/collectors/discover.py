@@ -1098,6 +1098,17 @@ class OpenStreetMap(DiscoveryProvider):
         "lawyer": ['office=lawyer'],
         "attorney": ['office=lawyer'],
         "contractor": ['craft=builder', 'office=construction_company'],
+        # Initial agency ICP: use documented OSM office/shop tags rather than
+        # a generic company catch-all that would pollute the lead list.
+        "real estate": ['office=estate_agent', 'shop=estate_agent'],
+        "estate agent": ['office=estate_agent', 'shop=estate_agent'],
+        "realtor": ['office=estate_agent', 'shop=estate_agent'],
+        "property management": ['office=property_management'],
+        "financial advisor": ['office=financial_advisor', 'office=financial'],
+        "financial adviser": ['office=financial_advisor', 'office=financial'],
+        "financial advisory": ['office=financial_advisor', 'office=financial'],
+        "wealth management": ['office=financial_advisor', 'office=financial'],
+        "financial planning": ['office=financial_advisor', 'office=financial'],
         "landscap": ['craft=gardener', 'shop=garden_centre'],
         # Spanish terms
         "ferreter": ['shop=hardware', 'shop=doityourself'],
