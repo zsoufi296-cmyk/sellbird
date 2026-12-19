@@ -183,3 +183,98 @@ async def edit_onboarding(i:str,r:Request):
   if not await exists(d,"agency_onboarding_items",i):return JSONResponse({"error":"item not found"},404)
   await d.execute("UPDATE agency_onboarding_items SET status=?,completed_at=?,updated_at=? WHERE id=?",(status,now() if status=="done" else "",now(),i)); await d.commit(); return {"success":True,"status":status}
  finally:await d.close()
+
+
+# Internal contract records. Acceptance is a manual business record, not an
+# electronic signature service and never sends a document to a client.
+async def _ensure_contracts(d):
+ await d.executescript("""
+ CREATE TABLE IF NOT EXISTS agency_contracts(
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,
+  project_id TEXT REFERENCES agency_projects(id),
+  proposal_id TEXT REFERENCES agency_proposals(id),
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  currency TEXT NOT NULL DEFAULT 'USD',
+  amount_minor INTEGER NOT NULL DEFAULT 0,
+  terms TEXT NOT NULL DEFAULT '',
+  accepted_by TEXT NOT NULL DEFAULT '',
+  acceptance_note TEXT NOT NULL DEFAULT '',
+  accepted_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS idx_agency_contract_client
+ ON agency_contracts(client_id,created_at DESC);
+ """)
+
+@router.get("/contracts")
+async def list_contracts(client_id:str=""):
+ d=await dbopen()
+ try:
+  await _ensure_contracts(d)
+  q="SELECT * FROM agency_contracts"+(" WHERE client_id=?" if client_id else "")+" ORDER BY created_at DESC"
+  rows=await (await d.execute(q,(client_id,) if client_id else ())).fetchall()
+  return {"items":[dict(row) for row in rows],
+          "note":"Internal contract records only; no legal e-signature or client delivery is performed."}
+ finally: await d.close()
+
+@router.post("/contracts")
+async def create_contract(r:Request):
+ x=await r.json()
+ c=clean(x.get("client_id"),64); p=clean(x.get("project_id"),64)
+ proposal_id=clean(x.get("proposal_id"),64)
+ title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
+ try: amount=minor_units(x.get("amount_minor",0))
+ except ValueError as e: return JSONResponse({"error":str(e)},400)
+ if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
+  return JSONResponse({"error":"client, title and three-letter currency are required"},400)
+ d=await dbopen()
+ try:
+  await _ensure_contracts(d)
+  if not await exists(d,"agency_clients",c): return JSONResponse({"error":"client not found"},404)
+  if p:
+   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
+   if not project:return JSONResponse({"error":"project not found"},404)
+   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
+  if proposal_id:
+   proposal=await (await d.execute("SELECT client_id,project_id,currency,total_minor FROM agency_proposals WHERE id=?",(proposal_id,))).fetchone()
+   if not proposal:return JSONResponse({"error":"proposal not found"},404)
+   if proposal["client_id"]!=c:return JSONResponse({"error":"proposal does not belong to this client"},400)
+   if p and proposal["project_id"] and proposal["project_id"]!=p:return JSONResponse({"error":"proposal belongs to a different project"},400)
+   if proposal["currency"]!=currency or proposal["total_minor"]!=amount:return JSONResponse({"error":"contract currency and amount must match its proposal"},400)
+  i=ident(); stamp=now()
+  await d.execute("""INSERT INTO agency_contracts
+   (id,client_id,project_id,proposal_id,title,status,currency,amount_minor,terms,created_at,updated_at)
+   VALUES(?,?,?,?,?,'draft',?,?,?,?,?)""",
+   (i,c,p or None,proposal_id or None,title,currency,amount,clean(x.get("terms"),20000),stamp,stamp))
+  await d.commit()
+  row=await (await d.execute("SELECT * FROM agency_contracts WHERE id=?",(i,))).fetchone()
+  return {"item":dict(row),"message":"Saved as an internal draft. No contract was sent or signed."}
+ finally: await d.close()
+
+@router.patch("/contracts/{contract_id}")
+async def update_contract(contract_id:str,r:Request):
+ x=await r.json(); d=await dbopen()
+ try:
+  await _ensure_contracts(d)
+  old=await (await d.execute("SELECT * FROM agency_contracts WHERE id=?",(contract_id,))).fetchone()
+  if not old:return JSONResponse({"error":"contract not found"},404)
+  status=clean(x.get("status",old["status"]),20)
+  allowed={"draft":{"draft","review","void"},"review":{"review","draft","accepted","void"},"accepted":{"accepted"},"void":{"void"}}
+  if status not in allowed.get(old["status"],set()):
+   return JSONResponse({"error":f"contract cannot transition from {old['status']} to {status}"},400)
+  if old["status"] in {"accepted","void"} and any(k in x for k in ("title","terms","amount_minor","currency","proposal_id","project_id")):
+   return JSONResponse({"error":"accepted or void contracts are immutable"},400)
+  accepted_by=clean(x.get("accepted_by"),180) if status=="accepted" else old["accepted_by"]
+  acceptance_note=clean(x.get("acceptance_note"),2000) if status=="accepted" else old["acceptance_note"]
+  if status=="accepted" and (not accepted_by or not acceptance_note):
+   return JSONResponse({"error":"record who accepted and the acceptance evidence note"},400)
+  await d.execute("""UPDATE agency_contracts SET status=?,accepted_by=?,acceptance_note=?,
+   accepted_at=?,updated_at=? WHERE id=?""",
+   (status,accepted_by,acceptance_note,now() if status=="accepted" else old["accepted_at"],now(),contract_id))
+  await d.commit()
+  return {"success":True,"status":status,
+   "message":"Acceptance was recorded manually; this is not an electronic signature and nothing was sent."}
+ finally: await d.close()
