@@ -285,7 +285,7 @@ def _instantly_with_a_draft_and_an_open_conversation(monkeypatch, state, calls, 
     from tests.test_send_window import BASE, _patch_heartbeat
     from sellbird.agents import handler as handler_mod, sender as sender_mod
     from sellbird.config import SellbirdConfig
-    cfg = SellbirdConfig(**BASE, channels={"email": {"provider": "instantly", "require_approval": False}})
+    cfg = SellbirdConfig(**BASE, channels={"email": {"provider": "instantly", "enabled": True, "require_approval": False}})
     main_mod = _patch_heartbeat(monkeypatch, cfg, state, calls, stop)
     monkeypatch.setattr(main_mod, "in_quiet_hours", lambda c: False)
     monkeypatch.setattr(sender_mod.Sender, "is_native", False)
