@@ -1442,7 +1442,7 @@ def main():
                      help="SERP depth (default: 30 — depth 100 costs 10x since Sept 2025)")
     sub.add_argument("--limit", type=int, default=100,
                      help="Max records per query (default: 100)")
-    sub.add_argument("--max-spend", type=float, default=1.0,
+    sub.add_argument("--max-spend", type=float, default=0.0,
                      help="Hard cap in dollars (default: 1.00)")
     sub.add_argument("--preset", default="", choices=["", "yc", "hiring", "accelerator", "funding"],
                      help="A built-in search instead of your ICP's industries "
