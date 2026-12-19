@@ -51,7 +51,10 @@ SELLBIRD_PACKAGE_TESTS=1 python -m pytest -q tests/test_packaging.py
 
 Do not treat the application as verified unless these commands complete
 successfully in the target environment. The GitHub Actions run must also be
-green before merging the pull request.
+green before merging the pull request. If the fork's Actions page asks for
+activation, enable workflows under GitHub repository Settings → Actions →
+General. The current repository run list is empty, so no green CI result is
+being claimed.
 
 ## 4. Confirm the agency profile
 
