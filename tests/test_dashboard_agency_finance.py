@@ -147,3 +147,71 @@ def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env,
     }
     response = client.post("/api/agency/invoices", json=payload)
     assert response.status_code == 400
+
+
+def test_invoice_is_bound_to_exact_client_run_and_rejects_foreign_run(client, finance_env):
+    from sellbird.models.company import Company
+    from sellbird.state import StateManager
+
+    async def seed_other_client():
+        state = StateManager(db_path=str(finance.DB))
+        other_company = await state.add_company(Company(
+            name="Other Finance Client", domain="other-finance.example"
+        ))
+        other_client_id = await state.add_client(Client(company_id=other_company, status="active"))
+        other_project_id = await state.add_project(Project(
+            client_id=other_client_id, name="Other client delivery"
+        ))
+        return other_client_id, other_project_id
+
+    other_client_id, other_project_id = asyncio.run(seed_other_client())
+    service = client.post("/api/agency/services", json={
+        "name":"Delivery service","category":"Delivery","currency":"USD","price_minor":50000,
+    })
+    assert service.status_code == 200
+    service_id = service.json()["item"]["id"]
+
+    def assign(client_id, project_id):
+        result = client.post("/api/agency/client-services", json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert result.status_code == 200, result.text
+        return result.json()["item"]["id"]
+
+    assignment_a = assign(finance_env["client_id"], finance_env["project_id"])
+    assignment_b = assign(other_client_id, other_project_id)
+
+    def create_run(client_id, project_id, assignment_id, title):
+        result = client.post("/api/agency/work-runs", json={
+            "client_id":client_id,"project_id":project_id,
+            "client_service_id":assignment_id,"run_type":"delivery","title":title,
+        })
+        assert result.status_code == 200, result.text
+        return result.json()["run"]["id"]
+
+    run_a = create_run(finance_env["client_id"],finance_env["project_id"],assignment_a,"Client A invoice run")
+    run_b = create_run(other_client_id,other_project_id,assignment_b,"Client B invoice run")
+
+    payload = {
+        "client_id":finance_env["client_id"],
+        "run_id":run_b,
+        "title":"Wrong client invoice",
+        "items":[{"description":"Delivery work","quantity":1,"unit_price_minor":10000}],
+    }
+    wrong = client.post("/api/agency/invoices",json=payload)
+    assert wrong.status_code == 400
+
+    correct = client.post("/api/agency/invoices",json={
+        "client_id":finance_env["client_id"],
+        "run_id":run_a,
+        "title":"Client A delivery",
+        "items":[{"description":"Delivery work","quantity":1,"unit_price_minor":10000}],
+    })
+    assert correct.status_code == 200, correct.text
+    assert correct.json()["run_id"] == run_a
+    assert correct.json()["artifact_id"]
+    record = client.get(f"/api/agency/work-runs/{run_a}/artifacts").json()["items"]
+    assert len(record) == 1
+    assert record[0]["artifact_type"] == "invoice"
+    assert record[0]["record_id"] == correct.json()["id"]
+    assert client.get(f"/api/agency/work-runs/{run_b}/artifacts").json()["items"] == []
