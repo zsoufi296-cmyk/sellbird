@@ -6848,8 +6848,8 @@ async function selectAgencyAcquisitionCompany(companyId) {
       contactItems.map(person => '<tr><td>' + escHtml((person.first_name || '') + ' ' + (person.last_name || '')) + '</td><td>' +
         escHtml(person.title || '—') + '</td><td>' + escHtml(person.email || '—') + '</td><td>' +
         escHtml(person.email_status || 'unverified') + '</td><td>' + escHtml(person.phone || '—') + '</td><td>' +
-        (person.linkedin_url ? '<a href="' + escHtml(person.linkedin_url) + '" target="_blank" rel="noopener noreferrer">Profile</a>' : '—') + '</td><td>' +
-        (person.source_url ? '<a href="' + escHtml(person.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : escHtml(person.source || '—')) +
+        (safeHref(person.linkedin_url) ? '<a href="' + safeHref(person.linkedin_url) + '" target="_blank" rel="noopener noreferrer">Profile</a>' : '—') + '</td><td>' +
+        (safeHref(person.source_url) ? '<a href="' + safeHref(person.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : escHtml(person.source || '—')) +
         '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No linked contacts yet.</p>') +
     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-contact-first">First name</label><input class="form-input" id="agency-contact-first" maxlength="100" required></div>' +
       '<div class="form-group"><label class="form-label" for="agency-contact-last">Last name</label><input class="form-input" id="agency-contact-last" maxlength="100" required></div>' +
