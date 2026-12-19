@@ -133,6 +133,9 @@ Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code 
 
 ### Or do it yourself
 
+For the agency-specific zero-cost setup, first-run checks and safety boundaries,
+follow [the AI Business System launch runbook](docs/ai-business-system-launch.md).
+
 ```bash
 # 1. Install Python and the pinned local website editor assets.
 # Use python3.13, not python3: on macOS bare python3 is 3.9.
