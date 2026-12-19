@@ -4,7 +4,7 @@
 
 Two files, both plain text.
 
-**`.env`** — credentials. Every variable documented inline with where to get it. The only required one is a mail provider; everything else is optional.
+**`.env`** — optional credentials. Every variable is documented inline with where to get it. Discovery, local website work and the agency workspace do not require a mailbox or paid API key. Configure a mail provider only when you deliberately enable outbound email.
 
 **`sellbird.yaml`** — who Sellbird is and who it sells to:
 
@@ -13,8 +13,8 @@ persona:      { name, company, role, email, tone }
 product:      { name, description, pricing, key_benefits, objection_responses, offer }
 icp:          { industries, titles, company_size, geography, hiring_signals, geo_coordinates }
 channels:
-  email:      { provider: gmail | microsoft | smtp | instantly, max_daily_sends, per_inbox_daily_cap,
-                require_approval, send_to_risky, min_write_score, max_bounce_rate, follow_ups, warmup, send_window, signature }
+  email:      { enabled: false, provider: gmail | microsoft | smtp | instantly, max_daily_sends, per_inbox_daily_cap,
+                require_approval: true, send_to_risky, min_write_score, max_bounce_rate, follow_ups, warmup, send_window, signature }
 usage:        { max_daily_claude_percent, heartbeat_interval_minutes, quiet_hours }
 brain:        { provider: claude | codex, model, reasoning_effort }   # optional; claude by default
 writer:       { humanizer, site_facts, require_tip }   # optional; humanizer true adds one editing pass per batch using ~/.claude/skills/humanizer/SKILL.md
@@ -28,6 +28,13 @@ writer:       { humanizer, site_facts, require_tip }   # optional; humanizer tru
               # them as "Nothing to write about yet"; `sellbird retry-writes --no-tip` puts them back in line.
               # email_rules: your own markdown rules for the emails' shape (see The skills library)
 ```
+
+
+The tracked configuration ships with `channels.email.enabled: false` and
+`channels.email.require_approval: true`. Discovery and local agency work are
+available without connecting a mailbox. Email sending stays off until the
+operator deliberately enables the channel after configuring a provider; when
+enabled, messages remain in the approval queue by default.
 
 `min_write_score` (0-100, default 0) is the lowest Scout fit score the writer
 drafts for: a prospect below it keeps its deliverable address but gets no
