@@ -1596,7 +1596,7 @@ def test_demo_preview_renderer_keeps_only_validated_mailto_and_tel_links():
     assert "javascript:" not in rendered
 
 
-def test_import_batch_does_not_erase_an_existing_provider_identity():
+def test_import_batch_does_not_erase_an_existing_provider_identity(client):
     """A partial later row must not make a provider ID available for reuse."""
     payload = {"source": "identity_test", "leads": [
         {"name": "Identity Studio", "domain": "identity.example", "external_id": "directory:one"},
