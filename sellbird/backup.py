@@ -162,6 +162,8 @@ def verify_backup(archive_path: str | Path) -> dict:
             if len(names) != len(set(names)) or "manifest.json" not in names:
                 raise BackupError("backup has duplicate entries or no manifest")
             manifest = json.loads(archive.read("manifest.json"))
+            if not isinstance(manifest, dict):
+                raise BackupError("backup manifest must be a JSON object")
             if (
                 manifest.get("format") != "sellbird-backup"
                 or manifest.get("version") != FORMAT_VERSION
@@ -186,6 +188,8 @@ def verify_backup(archive_path: str | Path) -> dict:
                 total += size
                 if total > MAX_TOTAL_BYTES:
                     raise BackupError("backup exceeds the allowed total size")
+                if path.as_posix() in expected:
+                    raise BackupError("backup manifest contains duplicate paths")
                 expected[path.as_posix()] = (size, digest)
             if set(names) != set(expected) | {"manifest.json"}:
                 raise BackupError("backup entries do not match the manifest")
@@ -213,7 +217,7 @@ def verify_backup(archive_path: str | Path) -> dict:
             }
     except BackupError:
         raise
-    except (OSError, zipfile.BadZipFile, json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (OSError, zipfile.BadZipFile, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
         raise BackupError(f"could not verify backup: {exc}") from exc
 
 
