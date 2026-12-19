@@ -166,8 +166,10 @@ def build_project_data(brief, copy):
     if not isinstance(brief, dict) or not isinstance(copy, dict):
         raise ValueError("a complete business brief and validated website copy are required")
     business = _plain(brief.get("business_name"), 180)
-    if not business:
-        raise ValueError("business_name is required to build a website draft")
+    industry = _plain(brief.get("industry"), 100)
+    description = _plain(brief.get("description"), 1800)
+    if not business or not industry or not description:
+        raise ValueError("verified business name, industry and description are required to build a website draft")
     location = _plain(brief.get("location"), 180)
     contact_email = _plain(brief.get("contact_email"), 254)
     contact_phone = _plain(brief.get("contact_phone"), 32)
