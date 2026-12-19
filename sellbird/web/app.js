@@ -6373,16 +6373,117 @@ function fillSelect(id, rows, labelFn, emptyLabel) {
   el.disabled=!rows.length;
 }
 let _agencyOps={clients:[],projects:[],services:[]};
+
+async function loadAgencyClients(){ await loadAgencyOperations(); }
+async function loadAgencyProjects(){ await loadAgencyOperations(); }
+
+function renderAgencyClients(clients, companies){
+ const el=document.getElementById('agency-clients-list');
+ const selectCompanies=document.getElementById('agency-company');
+ const linked=new Set(clients.map(c=>c.company_id));
+ fillSelect('agency-company',companies.filter(c=>!linked.has(c.id)),c=>c.name+(c.domain?' — '+c.domain:''),'Choose an unlinked company…');
+ if(!el)return;
+ if(!clients.length){el.innerHTML=emptyState(icon('users'),'No agency clients yet','Add an existing company to begin a delivery relationship.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Company</th><th>Domain</th><th>Notes</th><th>Status</th></tr></thead><tbody>'+
+ clients.map(c=>'<tr><td><b>'+escHtml(c.company_name)+'</b></td><td>'+escHtml(c.company_domain||'—')+'</td><td>'+escHtml(c.notes||'—')+'</td><td><select class="form-input" onchange="updateAgencyClient('+jsq(c.id)+',this.value)">'+
+ ['lead','qualified','proposal','active','paused','completed','archived'].map(v=>'<option value="'+v+'"'+(c.status===v?' selected':'')+'>'+v.replace('_',' ')+'</option>').join('')+
+ '</select></td></tr>').join('')+'</tbody></table></div>';
+}
+
+function renderAgencyProjects(projects){
+ const el=document.getElementById('agency-projects-list');if(!el)return;
+ if(!projects.length){el.innerHTML=emptyState(icon('folder'),'No delivery projects yet','Create a project for an agency client to plan delivery work.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Project</th><th>Client</th><th>Due</th><th>Status</th></tr></thead><tbody>'+
+ projects.map(p=>'<tr><td><b>'+escHtml(p.name)+'</b><div class="muted">'+escHtml(p.description||'')+'</div></td><td>'+escHtml(p.company_name||'—')+'</td><td>'+escHtml(p.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyProject('+jsq(p.id)+',this.value)">'+
+ ['planning','active','on_hold','completed','cancelled'].map(v=>'<option value="'+v+'"'+(p.status===v?' selected':'')+'>'+v.replace('_',' ')+'</option>').join('')+
+ '</select></td></tr>').join('')+'</tbody></table></div>';
+}
+
+function renderAgencyTasks(tasks){
+ const el=document.getElementById('agency-tasks-list');if(!el)return;
+ if(!tasks.length){el.innerHTML=emptyState(icon('check-square'),'No delivery tasks yet','Add tasks to track the work required for each project.');return;}
+ el.innerHTML='<div class="table-card"><table><thead><tr><th>Task</th><th>Project / client</th><th>Assignee</th><th>Due</th><th>Priority</th><th>Status</th></tr></thead><tbody>'+
+ tasks.map(t=>'<tr><td><b>'+escHtml(t.title)+'</b><div class="muted">'+escHtml(t.description||'')+'</div></td><td>'+escHtml(t.project_name||'—')+'<div class="muted">'+escHtml(t.company_name||'')+'</div></td><td>'+escHtml(t.assigned_to||'—')+'</td><td>'+escHtml(t.due_date||'—')+'</td><td><select class="form-input" onchange="updateAgencyTask('+jsq(t.id)+',{priority:this.value})">'+
+ ['low','normal','high','urgent'].map(v=>'<option value="'+v+'"'+(t.priority===v?' selected':'')+'>'+v+'</option>').join('')+
+ '</select></td><td><select class="form-input" onchange="updateAgencyTask('+jsq(t.id)+',{status:this.value})">'+
+ ['todo','in_progress','blocked','done','cancelled'].map(v=>'<option value="'+v+'"'+(t.status===v?' selected':'')+'>'+v.replace('_',' ')+'</option>').join('')+
+ '</select></td></tr>').join('')+'</tbody></table></div>';
+}
+
+async function addAgencyClient(){
+ const company_id=document.getElementById('agency-company').value;
+ if(!company_id){showToast('Choose an existing company first.','error');return;}
+ const status=document.getElementById('agency-status').value;
+ const notes=document.getElementById('agency-notes').value;
+ const r=await api('/api/agency/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({company_id,status,notes})});
+ if(!r||!r.client){showToast(failMsg(r,'Could not add agency client.'),'error');return;}
+ document.getElementById('agency-notes').value='';
+ showToast('Company added to the agency client register.','success');
+ await loadAgencyOperations();
+}
+
+async function updateAgencyClient(id,status){
+ const r=await api('/api/agency/clients/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update client status.'),'error');
+ await loadAgencyOperations();
+}
+
+async function addAgencyProject(){
+ const client_id=document.getElementById('project-client').value;
+ const name=document.getElementById('project-name').value.trim();
+ if(!client_id||!name){showToast('Choose a client and enter a project name.','error');return;}
+ const r=await api('/api/agency/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  client_id,name,due_date:document.getElementById('project-due').value,
+  description:document.getElementById('project-description').value
+ })});
+ if(!r||!r.project){showToast(failMsg(r,'Could not create project.'),'error');return;}
+ ['project-name','project-due','project-description'].forEach(id=>document.getElementById(id).value='');
+ showToast('Delivery project created.','success');
+ await loadAgencyOperations();
+}
+
+async function updateAgencyProject(id,status){
+ const r=await api('/api/agency/projects/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status})});
+ if(!r||!r.success)showToast(failMsg(r,'Could not update project status.'),'error');
+ await loadAgencyOperations();
+}
+
+async function addAgencyTask(){
+ const project_id=document.getElementById('task-project').value;
+ const title=document.getElementById('task-title').value.trim();
+ if(!project_id||!title){showToast('Choose a project and enter a task title.','error');return;}
+ const r=await api('/api/agency/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  project_id,title,priority:document.getElementById('task-priority').value,
+  due_date:document.getElementById('task-due').value,
+  assigned_to:document.getElementById('task-assignee').value
+ })});
+ if(!r||!r.task){showToast(failMsg(r,'Could not add delivery task.'),'error');return;}
+ ['task-title','task-due','task-assignee'].forEach(id=>document.getElementById(id).value='');
+ showToast('Delivery task added.','success');
+ await loadAgencyOperations();
+}
+
+async function updateAgencyTask(id,fields){
+ const r=await api('/api/agency/tasks/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
+ if(!r||!r.success&&!r.task)showToast(failMsg(r,'Could not update delivery task.'),'error');
+ await loadAgencyOperations();
+}
+
 async function loadAgencyOperations() {
-  const [clients,projects,services,proposals,milestones,invoices,finance,appointments,report]=await Promise.all([
-    api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
-    api('/api/agency/services'),api('/api/agency/proposals'),api('/api/agency/milestones'),
-    api('/api/agency/invoices'),api('/api/agency/finance/summary'),api('/api/agency/appointments'),
-    api('/api/agency/reports/overview')
+  const [companies,clients,projects,tasks,services,proposals,milestones,invoices,finance,appointments,report]=await Promise.all([
+    api('/api/companies'),api('/api/agency/clients?limit=500'),api('/api/agency/projects?limit=500'),
+    api('/api/agency/tasks?limit=500'),api('/api/agency/services'),api('/api/agency/proposals'),
+    api('/api/agency/milestones'),api('/api/agency/invoices'),api('/api/agency/finance/summary'),
+    api('/api/agency/appointments'),api('/api/agency/reports/overview')
   ]);
-  if(!Array.isArray(clients)||!Array.isArray(projects)||!services||!proposals||!milestones||!invoices||!finance||!appointments) return;
+  if(!Array.isArray(companies)||!Array.isArray(clients)||!Array.isArray(projects)||!Array.isArray(tasks)||!services||!proposals||!milestones||!invoices||!finance||!appointments) return;
   _agencyOps={clients,projects,services:services.items||[]};
+  renderAgencyClients(clients,companies);
+  renderAgencyProjects(projects);
+  renderAgencyTasks(tasks);
   const activeClients=clients.filter(c=>!['archived','completed'].includes(c.status));
+  fillSelect('project-client',activeClients,c=>c.company_name,'Choose a client…');
+  fillSelect('task-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('proposal-project',projects,p=>p.name,'No project');
