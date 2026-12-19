@@ -157,7 +157,7 @@ def test_estimates_match_published_pricing():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("budget", [-1, float("nan"), float("inf"), "-Infinity", "not-a-number"])
+@pytest.mark.parametrize("budget", [-1, float("nan"), float("inf"), "-Infinity", "not-a-number", True, False])
 async def test_discovery_rejects_negative_or_non_finite_spend_caps(budget):
     with pytest.raises(ValueError, match="finite non-negative"):
         await D.run_discovery(
