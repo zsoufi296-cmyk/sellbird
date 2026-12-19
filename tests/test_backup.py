@@ -96,7 +96,10 @@ def test_restore_refuses_symlink_destination(tmp_path):
     target.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
-    (target / "data").symlink_to(outside, target_is_directory=True)
+    try:
+        (target / "data").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation is unavailable on this runner")
 
     with pytest.raises(backup.BackupError, match="symbolic-link"):
         backup.restore_backup(target, archive)
