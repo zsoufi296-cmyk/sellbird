@@ -134,7 +134,7 @@ async def create_appointment(request: Request):
                 return JSONResponse({"error": "project does not belong to this client"}, 400)
         conflict = await (await db.execute(
             """SELECT id,title,start_at,end_at FROM agency_appointments
-               WHERE status!='cancelled' AND start_at<? AND end_at>? LIMIT 1""",
+               WHERE status='planned' AND start_at<? AND end_at>? LIMIT 1""",
             (end, start)
         )).fetchone()
         if conflict:
@@ -181,7 +181,7 @@ async def update_appointment(appointment_id: str, request: Request):
         if status == "planned":
             conflict = await (await db.execute(
                 """SELECT id,title FROM agency_appointments
-                   WHERE id!=? AND status!='cancelled' AND start_at<? AND end_at>? LIMIT 1""",
+                   WHERE id!=? AND status='planned' AND start_at<? AND end_at>? LIMIT 1""",
                 (appointment_id, row["end_at"], row["start_at"])
             )).fetchone()
             if conflict:
