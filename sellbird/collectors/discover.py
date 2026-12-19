@@ -1745,6 +1745,8 @@ async def run_discovery(
     if provider is None:
         raise ValueError(f"unknown discovery provider: {provider_key!r}")
 
+    if isinstance(max_spend, bool):
+        raise ValueError("max_spend must be a finite non-negative number")
     try:
         max_spend = float(max_spend)
     except (TypeError, ValueError) as exc:
