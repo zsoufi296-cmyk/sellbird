@@ -83,6 +83,7 @@ def test_invoice_draft_and_finance_summary(client, finance_env):
     paid = client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "paid"})
     assert paid.json()["status"] == "paid"
     assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "draft"}).status_code == 400
+    assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "void"}).status_code == 400
 
 
 def test_invoice_validation_and_client_project_ownership(client, finance_env):
