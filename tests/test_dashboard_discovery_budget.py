@@ -23,7 +23,7 @@ def test_discovery_library_entrypoints_default_to_zero_spend():
     assert signature(run_prospecting).parameters["max_spend"].default == 0.0
 
 
-@pytest.mark.parametrize("value", [-1, "-0.01", "NaN", "Infinity", "not-a-number"])
+@pytest.mark.parametrize("value", [-1, "-0.01", "NaN", "Infinity", "not-a-number", True, False])
 def test_invalid_discovery_budget_is_rejected(value):
     with pytest.raises(ValueError):
         _parse_discovery_spend_cap(value)
