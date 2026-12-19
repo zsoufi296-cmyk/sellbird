@@ -4173,7 +4173,7 @@ async def estimate_discovery(request: Request):
 def _parse_discovery_spend_cap(raw):
     """Preserve an explicit zero budget; reject invalid or negative caps."""
     try:
-        value = float(1.0 if raw is None else raw)
+        value = float(0.0 if raw is None else raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("max_spend must be a non-negative number") from exc
     if not math.isfinite(value) or value < 0:
@@ -4211,7 +4211,7 @@ async def start_discovery(request: Request):
         except ValueError as e:
             return JSONResponse({"success": False, "message": str(e)}, status_code=400)
         try:
-            max_spend = _parse_discovery_spend_cap(body.get("max_spend", 1.0))
+            max_spend = _parse_discovery_spend_cap(body.get("max_spend", 0.0))
         except ValueError as e:
             return JSONResponse({"success": False, "message": str(e)}, status_code=400)
 
