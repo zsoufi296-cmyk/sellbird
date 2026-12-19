@@ -1218,8 +1218,11 @@ def test_prospect_demo_generation_preview_and_version_history(client, acquisitio
     })
     generated = client.post(f"/api/agency/leads/{company_id}/demos/generate", json={
         "model": "qwen2.5:3b",
+        "industry": "Consulting",
+        "description": "A consultancy providing business strategy and implementation support.",
         "audience": "Small business owners",
         "services": ["Consulting"],
+        "contact_email": "hello@acme.example",
     })
     assert generated.status_code == 200
     demo = generated.json()["demo"]
@@ -1300,7 +1303,12 @@ def test_prospect_demo_reports_local_model_unavailable(client, acquisition_env, 
 
     monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", unavailable)
     response = client.post(
-        f"/api/agency/leads/{acquisition_env['company_id']}/demos/generate", json={}
+        f"/api/agency/leads/{acquisition_env['company_id']}/demos/generate", json={
+            "industry": "Consulting",
+            "description": "A consultancy.",
+            "services": ["Consulting"],
+            "contact_email": "hello@example.test",
+        }
     )
     assert response.status_code == 503
     assert response.json()["code"] == "local_model_unavailable"
