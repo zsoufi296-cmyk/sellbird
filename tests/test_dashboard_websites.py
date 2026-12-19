@@ -235,3 +235,35 @@ def test_local_site_generator_validates_model_and_builds_text_only_pages():
     ]
     assert "tagName" in project["pages"][0]["component"]
     assert project["pages"][0]["component"]["components"][1]["components"][0]["tagName"] == "h1"
+
+
+def test_website_builder_rejects_invalid_or_missing_public_contact_channels():
+    copy = {
+        "headline": "Headline", "subheadline": "Subheadline",
+        "about": "About", "services": ["Consulting"],
+        "cta": "Contact", "contact_heading": "Contact us",
+    }
+    with pytest.raises(ValueError, match="verified public contact"):
+        site_generator.build_project_data({"business_name": "Acme"}, copy)
+    with pytest.raises(ValueError, match="valid email"):
+        site_generator.build_project_data({
+            "business_name": "Acme", "contact_email": "not-an-email",
+        }, copy)
+    with pytest.raises(ValueError, match="valid public phone"):
+        site_generator.build_project_data({
+            "business_name": "Acme", "contact_phone": "123",
+        }, copy)
+
+
+def test_website_generation_api_requires_verified_public_contact(client, website_env):
+    response = client.post("/api/agency/websites/generate", json={
+        "project_id": website_env["project_id"],
+        "name": "Acme site",
+        "brief": {
+            "business_name": "Acme", "industry": "Consulting",
+            "description": "A company description.",
+            "services": ["Consulting"],
+        },
+    })
+    assert response.status_code == 400
+    assert "verified public contact" in response.json()["message"]
