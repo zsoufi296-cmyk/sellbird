@@ -6,6 +6,7 @@ import os
 import yaml
 
 from sellbird.config import SellbirdConfig, EnvConfig, load_env
+from sellbird.collectors.discover import build_queries
 
 
 def test_config_from_dict():
@@ -77,3 +78,7 @@ def test_repository_config_keeps_email_sending_disabled_until_explicit_opt_in():
     assert config.icp.geography[0] == "Dubai, United Arab Emirates"
     assert "New York City, United States" in config.icp.geography
     assert config.persona.email == ""
+    queries = build_queries(config)
+    assert {query.term for query in queries} == {"Real Estate", "Financial Advisory"}
+    assert len(queries) == 2 * len(config.icp.geography)
+    assert any(query.location == "Dubai, United Arab Emirates" for query in queries)
