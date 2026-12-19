@@ -56,7 +56,25 @@ activation, enable workflows under GitHub repository Settings → Actions →
 General. The current repository run list is empty, so no green CI result is
 being claimed.
 
-## 4. Confirm the agency profile
+## 4. GitHub Actions troubleshooting
+
+The `tests` workflow is stored at `.github/workflows/tests.yml` in the
+repository root. It runs for pull requests, pushes to `main` or
+`work/calendar-foundation`, and can be started manually from the Actions
+page with the branch selector set to `work/calendar-foundation`.
+
+If no run appears after a push or pull-request update:
+
+1. Open **Actions → tests** and confirm the workflow is enabled.
+2. Check **Settings → Actions → General** for repository workflow restrictions.
+3. If GitHub shows an approval banner for a fork or first-time contributor,
+   approve the workflow run from GitHub's UI.
+4. Use **Run workflow** on the `work/calendar-foundation` branch to make a
+   manual diagnostic run. Do not treat an empty run list as a passing result.
+
+Keep the pull request in draft until the full matrix and packaging checks pass.
+
+## 5. Confirm the agency profile
 
 The tracked `sellbird.yaml` contains the current agency service profile,
 initial ICPs and selected launch cities. Before any real outreach:
@@ -73,7 +91,7 @@ initial ICPs and selected launch cities. Before any real outreach:
 
 A blank sender email is intentional; it is not a usable sender identity.
 
-## 5. First free discovery run
+## 6. First free discovery run
 
 The default discovery provider is OpenStreetMap/Overpass. It needs no API key
 and the dashboard, CLI, discovery engine and prospecting pipeline all default
@@ -90,7 +108,7 @@ financial-advisory offices. OSM only covers mapped physical premises and is
 not a complete business directory. A zero-cost result is not proof that a
 market has no businesses.
 
-## 6. Start the local workspace
+## 7. Start the local workspace
 
 ```bash
 sellbird dashboard
@@ -119,7 +137,7 @@ one verified public contact email or phone. Incomplete briefs and incomplete
 model output are rejected. Review every generated statement before any future
 publication. Website drafts and prospect concept demos remain private.
 
-## 7. What this runbook does not authorize
+## 8. What this runbook does not authorize
 
 - Connecting to or reading a mailbox.
 - Sending email, WhatsApp or social messages.
