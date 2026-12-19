@@ -30,11 +30,16 @@ writer:       { humanizer, site_facts, require_tip }   # optional; humanizer tru
 ```
 
 
-The tracked configuration ships with `channels.email.enabled: false` and
-`channels.email.require_approval: true`. Discovery and local agency work are
-available without connecting a mailbox. Email sending stays off until the
-operator deliberately enables the channel after configuring a provider; when
-enabled, messages remain in the approval queue by default.
+The tracked configuration ships with the agency's initial service profile
+and target markets, plus `channels.email.enabled: false` and
+`channels.email.require_approval: true`. The profile is an operating starting
+point, not a legal sender identity: before outbound email is enabled, replace
+the sender name/company/email with the real business details and complete the
+postal address, opt-out wording and booking details as applicable. Discovery
+and local agency work are available without connecting a mailbox. Email
+sending stays off until the operator deliberately enables the channel after
+configuring a provider; when enabled, messages remain in the approval queue
+by default.
 
 `min_write_score` (0-100, default 0) is the lowest Scout fit score the writer
 drafts for: a prospect below it keeps its deliverable address but gets no
