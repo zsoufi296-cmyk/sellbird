@@ -1316,7 +1316,7 @@ async def test_directory_title_still_filtered_after_adapter(provider, tmp_path, 
     for signal in SIGNAL_CATALOG:
         await state.set_signal_status(signal['code'], 'confirmed')
     report = await D.run_discovery(state, load_config(), provider_key=provider,
-        queries=[D.DiscoveryQuery(term='roofer', location='Denver')])
+        queries=[D.DiscoveryQuery(term='roofer', location='Denver')], max_spend=1.0)
     assert report.errors == []
     assert report.junk == 1, report.as_dict()
     assert report.found == 2
@@ -1685,7 +1685,7 @@ async def test_scavio_stops_run_on_account_errors(state, config, register, monke
         transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr("sellbird.config.load_env", lambda: EnvConfig(scavio_api_key="fixture"))
     report = await D.run_discovery(state, config, provider.key,
-        [D.DiscoveryQuery(term="roofer"), D.DiscoveryQuery(term="plumber")])
+        [D.DiscoveryQuery(term="roofer"), D.DiscoveryQuery(term="plumber")], max_spend=1.0)
     assert len(calls) == 1
     assert str(status) in report.stopped
     assert "fixture_secret" not in str(report.as_dict())
@@ -1710,7 +1710,7 @@ async def test_scavio_partial_search_preserves_prior_ranks_and_cost(state, confi
         transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr("sellbird.config.load_env", lambda: EnvConfig(scavio_api_key="fixture"))
     query = D.DiscoveryQuery(term="roofer", depth=20)
-    await D.run_discovery(state, config, provider.key, [query])
+    await D.run_discovery(state, config, provider.key, [query], max_spend=1.0)
     previous = await state.get_company_by_domain("roofer10.example")
     phase[0] = "partial"
     report = await D.run_discovery(state, config, provider.key, [query])
