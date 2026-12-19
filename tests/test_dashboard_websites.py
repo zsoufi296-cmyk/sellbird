@@ -293,11 +293,13 @@ def test_website_builder_rejects_invalid_or_missing_public_contact_channels():
         site_generator.build_project_data({"business_name": "Acme", "industry": "Consulting", "description": "A consulting business."}, copy)
     with pytest.raises(ValueError, match="valid email"):
         site_generator.build_project_data({
-            "business_name": "Acme", "contact_email": "not-an-email",
+            "business_name": "Acme", "industry": "Consulting",
+            "description": "A consulting business.", "contact_email": "not-an-email",
         }, copy)
     with pytest.raises(ValueError, match="valid public phone"):
         site_generator.build_project_data({
-            "business_name": "Acme", "contact_phone": "123",
+            "business_name": "Acme", "industry": "Consulting",
+            "description": "A consulting business.", "contact_phone": "123",
         }, copy)
 
 
