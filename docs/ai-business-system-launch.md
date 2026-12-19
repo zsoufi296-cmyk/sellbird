@@ -102,9 +102,10 @@ start the core agent loop in a second terminal with `sellbird run`. Keep the
 tracked email channel disabled; the loop can perform free research and draft
 work without outbound sending.
 
-For local AI copy generation, install/start Ollama and pull the selected model:
+For local AI copy generation, install Ollama and pull the selected model:
 
 ```bash
+ollama pull qwen2.5:3b
 ```
 
 Ensure the Ollama service is running locally (start it with `ollama serve` if
