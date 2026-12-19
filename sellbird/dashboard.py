@@ -1260,6 +1260,8 @@ async def generate_agency_website(request: Request):
         "description": str(brief.get("description") or "").strip()[:1800],
         "services": [str(value).strip()[:180] for value in services if str(value).strip()][:8],
         "location": str(brief.get("location") or "").strip()[:180],
+        "contact_email": str(brief.get("contact_email") or "").strip()[:254],
+        "contact_phone": str(brief.get("contact_phone") or "").strip()[:32],
         "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
     }
     project_id = str(body.get("project_id") or "").strip()
@@ -1269,7 +1271,9 @@ async def generate_agency_website(request: Request):
     if not project_id or not name or not brief["business_name"] or not brief["description"]:
         return _refuse("Project, website name, business name and business description are required.", 400)
     if not brief["services"]:
-        return _refuse("Add at least one service to the website brief.", 400)
+        return _refuse("Add at least one verified service to the website brief.", 400)
+    if not brief["contact_email"] and not brief["contact_phone"]:
+        return _refuse("Add a verified public contact email or phone number.", 400)
 
     try:
         copy = await asyncio.to_thread(generate_site_copy, brief, model)
