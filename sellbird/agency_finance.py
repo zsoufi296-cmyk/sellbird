@@ -31,9 +31,12 @@ def _clean(value, limit=500):
 
 
 def _date(value):
-    value = _clean(value, 10)
+    # Validate the complete supplied value; never truncate malformed suffixes.
+    value = str(value or "").strip()
     if value:
-        date.fromisoformat(value)
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() != value:
+            raise ValueError("date must use the exact YYYY-MM-DD format")
     return value
 
 
