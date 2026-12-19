@@ -1499,3 +1499,48 @@ def test_research_agent_marks_malformed_confidence_and_source_as_unverified():
     assert brief["verified_facts"] == []
     assert brief["unverified_observations"][0]["review_reason"] == "confidence_below_0.70"
 
+
+def test_research_evidence_url_validator_rejects_unsafe_or_malformed_urls():
+    from sellbird.agents.research import _valid_evidence_url
+
+    assert _valid_evidence_url("https://example.com/company")
+    assert _valid_evidence_url("http://sub.example.org:8080/research")
+    for value in (
+        "",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://user:pass@example.com/",
+        "http://localhost/admin",
+        "http://127.0.0.1/admin",
+        "http://192.168.1.10/",
+        "https://example.com:invalid/",
+        "https://example",
+    ):
+        assert not _valid_evidence_url(value), value
+
+
+def test_research_agent_does_not_promote_non_finite_confidence_or_future_evidence():
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    brief = ResearchAgent.build_brief(
+        {"name": "Fictional Studio"},
+        [
+            {
+                "fact_type": "services",
+                "value_text": "Unbounded confidence",
+                "confidence": float("nan"),
+                "source_url": "https://example.com/services",
+                "observed_at": "2026-12-18T10:00:00Z",
+            },
+            {
+                "fact_type": "technology",
+                "value_text": "Future observation",
+                "confidence": 0.99,
+                "source_url": "https://example.com/technology",
+                "observed_at": "2027-01-01T00:00:00Z",
+            },
+        ],
+        None,
+        now=now,
+    )
+    assert brief["verified_facts"] == []
+    assert len(brief["unverified_observations"]) == 2
