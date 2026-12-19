@@ -155,8 +155,8 @@ async def generate_prospect_demo(company_id: str, request: Request):
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
         services = payload.get("services", [])
-        if not isinstance(services, list) or len(services) > 8:
-            return JSONResponse({"error": "services must be a list of at most 8 items"}, 400)
+        if not isinstance(services, list) or not 1 <= len(services) <= 8:
+            return JSONResponse({"error": "provide 1 to 8 verified business services"}, 400)
         services = [_clean(item, 180) for item in services if _clean(item, 180)]
         brief = {
             "business_name": _clean(company["name"], 180),
@@ -165,8 +165,14 @@ async def generate_prospect_demo(company_id: str, request: Request):
             "description": _clean(payload.get("description") or company["description"], 1800),
             "services": services,
             "location": _clean(payload.get("location") or company["location"], 180),
+            "contact_email": _clean(payload.get("contact_email"), 254),
+            "contact_phone": _clean(payload.get("contact_phone"), 32),
             "call_to_action": _clean(payload.get("call_to_action") or "Request information", 80),
         }
+        if not brief["industry"] or not brief["description"]:
+            return JSONResponse({"error": "provide a verified industry and business description"}, 400)
+        if not brief["contact_email"] and not brief["contact_phone"]:
+            return JSONResponse({"error": "provide a verified public contact email or phone number"}, 400)
         model = _clean(payload.get("model") or "qwen2.5:3b", 100)
     finally:
         await db.close()
