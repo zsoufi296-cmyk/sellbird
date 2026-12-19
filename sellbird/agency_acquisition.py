@@ -2029,7 +2029,7 @@ async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
 # Human-review personalization draft endpoints follow the saved-cohort API above.
 
 @router.post("/leads/{company_id}/personalize")
-async def create_lead_personalization(company_id: str):
+async def create_lead_personalization(company_id: str, work_run_id: str = ""):
     """Create editable local drafts from recorded evidence; never sends anything."""
     db = await _db()
     try:
@@ -2039,23 +2039,35 @@ async def create_lead_personalization(company_id: str):
         )).fetchone()
         if not company:
             return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"personalization cannot be created for a closed work run"},409)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,evidence_url,confidence,observed_at "
-            "FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 30",
-            (company_id,)
+            """SELECT fact_type,value_text,evidence_url,confidence,observed_at
+               FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC LIMIT 30""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
-            (company_id,)
-        )).fetchall()
+        if run:
+            core_observations = []
+        else:
+            core_observations = await (await db.execute(
+                """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
+                (company_id,)
+            )).fetchall()
         audit = await (await db.execute(
-            "SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT score,summary,findings_json,evidence_json,created_at
+               FROM agency_website_audits WHERE company_id=? AND work_run_id=?
+               ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         decision = await (await db.execute(
-            "SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
         # Keep every fact in the evidence ledger, but only let reasonably
@@ -2115,14 +2127,51 @@ async def create_lead_personalization(company_id: str):
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_personalization_drafts
-            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",
+            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
             (item_id,company_id,service,report,message,followup,
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),_now(),run["id"] if run else "")
         )
+        if run:
+            stamp = _now()
+            bundle_content = json.dumps({
+                "personalization_id":item_id,"service_recommendation":service,
+                "report_text":report,"message_draft":message,"follow_up_draft":followup,
+                "evidence":evidence,"review_status":"needs_operator_review",
+            },ensure_ascii=False,separators=(",",":"))
+            await db.execute(
+                """INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                 artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,'research_report',?,'',?,?)""",
+                (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
+                 "personalization-"+item_id,bundle_content,stamp)
+            )
+            # Only create a send-shaped draft when a contact belonging to this
+            # company has a usable email. It remains a local draft, never queued.
+            recipient = await (await db.execute(
+                """SELECT id,email FROM prospects WHERE company_id=? AND trim(email)!=''
+                   ORDER BY email_verified DESC,updated_at DESC LIMIT 1""",
+                (company_id,)
+            )).fetchone()
+            if recipient:
+                message_content = json.dumps({
+                    "recipient_email":recipient["email"],"recipient_prospect_id":recipient["id"],
+                    "subject":f"A researched idea for {company_name}",
+                    "body":message,"status":"draft","attachment_ids":[],
+                },ensure_ascii=False,separators=(",",":"))
+                await db.execute(
+                    """INSERT INTO agency_run_artifacts
+                    (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                     artifact_key,record_id,content_json,created_at)
+                    VALUES(?,?,?,?,?,'message',?,'',?,?)""",
+                    (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
+                     "personalized-message-"+item_id,message_content,stamp)
+                )
         await db.commit()
         return {
-            "id":item_id,"company_id":company_id,"service_recommendation":service,
+            "id":item_id,"company_id":company_id,"work_run_id":run["id"] if run else "",
+            "service_recommendation":service,
             "report_text":report,"message_draft":message,"follow_up_draft":followup,
             "evidence":evidence,"decision":dict(decision) if decision else None,
             "note":"Saved as editable drafts only. Nothing was sent and no prospect was contacted."
@@ -2132,13 +2181,18 @@ async def create_lead_personalization(company_id: str):
 
 
 @router.get("/leads/{company_id}/personalizations")
-async def list_lead_personalizations(company_id: str):
+async def list_lead_personalizations(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_personalization_drafts WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
-            (company_id,)
+            """SELECT * FROM agency_personalization_drafts
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 50""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows]}
+        return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows],
+                "company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
