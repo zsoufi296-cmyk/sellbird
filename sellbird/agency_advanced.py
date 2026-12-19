@@ -90,6 +90,9 @@ async def dbopen():
  );
  CREATE INDEX IF NOT EXISTS idx_agency_run_artifacts_client
   ON agency_run_artifacts(client_id,project_id,run_id,created_at);
+ CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_run_artifact_record
+  ON agency_run_artifacts(artifact_type,record_id)
+  WHERE record_id != '';
  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_active_service
  BEFORE INSERT ON agency_work_runs
  WHEN NOT EXISTS(
