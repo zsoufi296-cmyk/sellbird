@@ -20,6 +20,14 @@ from sellbird.state import StateManager
 ORIGIN = "http://127.0.0.1:5555"
 
 
+def test_company_domain_normalization_rejects_ip_literals_and_local_hosts():
+    assert acquisition._domain("https://www.example.com/path") == "example.com"
+    assert acquisition._domain("example.com") == "example.com"
+    for unsafe in ("http://127.0.0.1", "https://10.0.0.2", "http://[::1]", "localhost"):
+        with pytest.raises(ValueError):
+            acquisition._domain(unsafe)
+
+
 @pytest.fixture
 def acquisition_env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
