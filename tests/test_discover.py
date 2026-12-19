@@ -156,6 +156,27 @@ def test_estimates_match_published_pricing():
     assert D.estimate_cost("scavio_search", q) == pytest.approx(3 * 0.01)
 
 
+def test_openstreetmap_provider_supports_the_initial_agency_industries():
+    provider = D.OpenStreetMap()
+    real_estate = provider._tags("real estate agency")
+    financial = provider._tags("financial advisor")
+    advisory = provider._tags("Financial Advisory")
+    assert "office=estate_agent" in real_estate
+    assert "shop=estate_agent" in real_estate
+    assert "office=financial_advisor" in financial
+    assert "office=financial_advisor" in advisory
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget", [-1, float("nan"), float("inf"), "-Infinity", "not-a-number", True, False])
+async def test_discovery_rejects_negative_or_non_finite_spend_caps(budget):
+    with pytest.raises(ValueError, match="finite non-negative"):
+        await D.run_discovery(
+            None, None, "osm", [D.DiscoveryQuery(term="roofer")],
+            max_spend=budget,
+        )
+
+
 @pytest.mark.asyncio
 async def test_dry_run_estimates_without_calling_anything(state, config, register):
     fake = register(FakeProvider([[biz(domain="a.com")]], per_query_cost=0.5))
@@ -1295,7 +1316,7 @@ async def test_directory_title_still_filtered_after_adapter(provider, tmp_path, 
     for signal in SIGNAL_CATALOG:
         await state.set_signal_status(signal['code'], 'confirmed')
     report = await D.run_discovery(state, load_config(), provider_key=provider,
-        queries=[D.DiscoveryQuery(term='roofer', location='Denver')])
+        queries=[D.DiscoveryQuery(term='roofer', location='Denver')], max_spend=1.0)
     assert report.errors == []
     assert report.junk == 1, report.as_dict()
     assert report.found == 2
@@ -1664,7 +1685,7 @@ async def test_scavio_stops_run_on_account_errors(state, config, register, monke
         transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr("sellbird.config.load_env", lambda: EnvConfig(scavio_api_key="fixture"))
     report = await D.run_discovery(state, config, provider.key,
-        [D.DiscoveryQuery(term="roofer"), D.DiscoveryQuery(term="plumber")])
+        [D.DiscoveryQuery(term="roofer"), D.DiscoveryQuery(term="plumber")], max_spend=1.0)
     assert len(calls) == 1
     assert str(status) in report.stopped
     assert "fixture_secret" not in str(report.as_dict())
@@ -1689,10 +1710,10 @@ async def test_scavio_partial_search_preserves_prior_ranks_and_cost(state, confi
         transport=httpx.MockTransport(handler), **kw))
     monkeypatch.setattr("sellbird.config.load_env", lambda: EnvConfig(scavio_api_key="fixture"))
     query = D.DiscoveryQuery(term="roofer", depth=20)
-    await D.run_discovery(state, config, provider.key, [query])
+    await D.run_discovery(state, config, provider.key, [query], max_spend=1.0)
     previous = await state.get_company_by_domain("roofer10.example")
     phase[0] = "partial"
-    report = await D.run_discovery(state, config, provider.key, [query])
+    report = await D.run_discovery(state, config, provider.key, [query], max_spend=1.0)
     assert report.actual_cost == pytest.approx(0.01)
     assert report.found == 10 and report.errors
     assert bool(report.stopped) is (failure == 402)

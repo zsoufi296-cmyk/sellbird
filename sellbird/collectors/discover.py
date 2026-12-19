@@ -1098,6 +1098,17 @@ class OpenStreetMap(DiscoveryProvider):
         "lawyer": ['office=lawyer'],
         "attorney": ['office=lawyer'],
         "contractor": ['craft=builder', 'office=construction_company'],
+        # Initial agency ICP: use documented OSM office/shop tags rather than
+        # a generic company catch-all that would pollute the lead list.
+        "real estate": ['office=estate_agent', 'shop=estate_agent'],
+        "estate agent": ['office=estate_agent', 'shop=estate_agent'],
+        "realtor": ['office=estate_agent', 'shop=estate_agent'],
+        "property management": ['office=property_management'],
+        "financial advisor": ['office=financial_advisor', 'office=financial'],
+        "financial adviser": ['office=financial_advisor', 'office=financial'],
+        "financial advisory": ['office=financial_advisor', 'office=financial'],
+        "wealth management": ['office=financial_advisor', 'office=financial'],
+        "financial planning": ['office=financial_advisor', 'office=financial'],
         "landscap": ['craft=gardener', 'shop=garden_centre'],
         # Spanish terms
         "ferreter": ['shop=hardware', 'shop=doityourself'],
@@ -1728,7 +1739,7 @@ async def run_discovery(
     config,
     provider_key: str = DEFAULT_PROVIDER,
     queries: list[DiscoveryQuery] | None = None,
-    max_spend: float = 1.0,
+    max_spend: float = 0.0,
     dry_run: bool = False,
 ) -> DiscoveryReport:
     """Discover businesses and record what was learned about them.
@@ -1744,6 +1755,15 @@ async def run_discovery(
     provider = PROVIDERS.get(provider_key)
     if provider is None:
         raise ValueError(f"unknown discovery provider: {provider_key!r}")
+
+    if isinstance(max_spend, bool):
+        raise ValueError("max_spend must be a finite non-negative number")
+    try:
+        max_spend = float(max_spend)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_spend must be a finite non-negative number") from exc
+    if not math.isfinite(max_spend) or max_spend < 0:
+        raise ValueError("max_spend must be a finite non-negative number")
 
     queries = queries or build_queries(config)
     if provider.needs_coordinates:

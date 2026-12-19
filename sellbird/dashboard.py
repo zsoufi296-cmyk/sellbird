@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -960,6 +961,390 @@ async def test_instantly(request: Request):
                 return {"success": False, "message": f"API returned {resp.status_code}. Check your key."}
     except Exception as e:
         return {"success": False, "message": f"Connection failed: {str(e)}"}
+
+
+# ── Agency clients ──
+
+
+@app.get("/api/agency/clients")
+async def get_agency_clients(status: str | None = None, limit: int = 100):
+    """List agency clients. This is a read-only CRM view; it sends nothing."""
+    from sellbird.models.client import Client
+    if status is not None:
+        try:
+            status = Client.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_clients(status=status, limit=limit)
+
+
+@app.post("/api/agency/clients")
+async def create_agency_client(request: Request):
+    """Add an existing company to the agency client workspace. No outreach."""
+    from sellbird.models.client import Client
+    body = await _json_body(request)
+    company_id = str(body.get("company_id") or "").strip()
+    if not company_id:
+        return _refuse("company_id is required.", 400)
+    try:
+        client = Client(company_id=company_id,
+                        status=body.get("status", "lead"),
+                        notes=str(body.get("notes") or "").strip()[:4000])
+    except Exception as exc:
+        return _refuse(f"Invalid client: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        client_id = await state.add_client(client)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    except aiosqlite.IntegrityError:
+        return _refuse("This company is already in the agency client workspace.", 409)
+    record = await state.get_client(client_id)
+    await state.log_action("agency_client_created", _who(request),
+                           {"client_id": client_id, "company_id": company_id})
+    return JSONResponse({"success": True, "client": record}, status_code=201)
+
+
+@app.patch("/api/agency/clients/{client_id}")
+async def update_agency_client(client_id: str, request: Request):
+    """Update client lifecycle or internal notes. No external action is taken."""
+    from sellbird.models.client import Client
+    body = await _json_body(request)
+    if not any(key in body for key in ("status", "notes")):
+        return _refuse("Give a status or notes field to update.", 400)
+    status = body.get("status")
+    if status is not None:
+        try:
+            status = Client.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    notes = None if "notes" not in body else str(body.get("notes") or "").strip()[:4000]
+    state = _state()
+    await state.init_db()
+    record = await state.update_client(client_id, status=status, notes=notes)
+    if record is None:
+        return _refuse("No such agency client.", 404)
+    await state.log_action("agency_client_updated", _who(request),
+                           {"client_id": client_id, "fields": sorted(body.keys())})
+    return {"success": True, "client": record}
+
+
+# ── Agency delivery projects ──
+
+
+@app.get("/api/agency/projects")
+async def get_agency_projects(client_id: str | None = None, status: str | None = None,
+                              limit: int = 100):
+    """List delivery projects, optionally filtered by client or status."""
+    from sellbird.models.project import Project
+    if status is not None:
+        try:
+            status = Project.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_projects(client_id=client_id, status=status, limit=limit)
+
+
+@app.post("/api/agency/projects")
+async def create_agency_project(request: Request):
+    """Create a project record. This does not publish, deploy, or contact anyone."""
+    from sellbird.models.project import Project
+    body = await _json_body(request)
+    try:
+        project = Project(
+            client_id=str(body.get("client_id") or "").strip(),
+            name=str(body.get("name") or ""),
+            description=str(body.get("description") or "")[:8000],
+            status=body.get("status", "planning"),
+            start_date=str(body.get("start_date") or "")[:32],
+            due_date=str(body.get("due_date") or "")[:32],
+            notes=str(body.get("notes") or "")[:4000],
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid project: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        project_id = await state.add_project(project)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_project(project_id)
+    await state.log_action("agency_project_created", _who(request),
+                           {"project_id": project_id, "client_id": project.client_id})
+    return JSONResponse({"success": True, "project": record}, status_code=201)
+
+
+@app.patch("/api/agency/projects/{project_id}")
+async def update_agency_project(project_id: str, request: Request):
+    """Update project progress or internal delivery notes; no external action."""
+    from sellbird.models.project import Project
+    body = await _json_body(request)
+    allowed = ("status", "description", "due_date", "notes")
+    if not any(key in body for key in allowed):
+        return _refuse("Give a status, description, due_date or notes field.", 400)
+    status = body.get("status")
+    if status is not None:
+        try:
+            status = Project.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    due_date = None
+    if "due_date" in body:
+        try:
+            due_date = Project.clean_date(str(body.get("due_date") or ""))
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    record = await state.update_project(
+        project_id,
+        status=status,
+        description=None if "description" not in body else str(body.get("description") or ""),
+        due_date=due_date,
+        notes=None if "notes" not in body else str(body.get("notes") or ""),
+    )
+    if record is None:
+        return _refuse("No such agency project.", 404)
+    await state.log_action("agency_project_updated", _who(request),
+                           {"project_id": project_id, "fields": sorted(body.keys())})
+    return {"success": True, "project": record}
+
+
+# ── Agency project tasks ──
+
+
+@app.get("/api/agency/tasks")
+async def get_agency_tasks(project_id: str | None = None, status: str | None = None,
+                           limit: int = 200):
+    """List internal delivery tasks; no customer communication is triggered."""
+    from sellbird.models.task import AgencyTask
+    if status is not None:
+        try:
+            status = AgencyTask.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    state = _state()
+    await state.init_db()
+    return await state.list_agency_tasks(project_id=project_id, status=status, limit=limit)
+
+
+@app.post("/api/agency/tasks")
+async def create_agency_task(request: Request):
+    """Create an internal project task using fictional or operator-entered data."""
+    from sellbird.models.task import AgencyTask
+    body = await _json_body(request)
+    try:
+        task = AgencyTask(
+            project_id=str(body.get("project_id") or "").strip(),
+            title=str(body.get("title") or ""),
+            description=str(body.get("description") or "")[:8000],
+            status=body.get("status", "todo"),
+            priority=body.get("priority", "normal"),
+            due_date=str(body.get("due_date") or "")[:32],
+            assigned_to=str(body.get("assigned_to") or "")[:180],
+            notes=str(body.get("notes") or "")[:4000],
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid agency task: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        task_id = await state.add_agency_task(task)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_agency_task(task_id)
+    await state.log_action("agency_task_created", _who(request),
+                           {"task_id": task_id, "project_id": task.project_id})
+    return JSONResponse({"success": True, "task": record}, status_code=201)
+
+
+@app.patch("/api/agency/tasks/{task_id}")
+async def update_agency_task(task_id: str, request: Request):
+    """Update internal task progress; no external action is performed."""
+    from sellbird.models.task import AgencyTask
+    body = await _json_body(request)
+    allowed = ("title", "description", "status", "priority", "due_date", "assigned_to", "notes")
+    if not any(key in body for key in allowed):
+        return _refuse("Provide at least one task field to update.", 400)
+    values = {}
+    for key in ("status", "priority", "due_date"):
+        if key in body:
+            try:
+                cleaner = {"status": AgencyTask.clean_status,
+                           "priority": AgencyTask.clean_priority,
+                           "due_date": AgencyTask.clean_date}[key]
+                values[key] = cleaner(str(body.get(key) or ""))
+            except ValueError as exc:
+                return _refuse(str(exc), 400)
+    for key, maximum in (("title", 180), ("description", 8000),
+                         ("assigned_to", 180), ("notes", 4000)):
+        if key in body:
+            values[key] = str(body.get(key) or "")[:maximum]
+    state = _state()
+    await state.init_db()
+    try:
+        record = await state.update_agency_task(task_id, **values)
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
+    if record is None:
+        return _refuse("No such agency task.", 404)
+    await state.log_action("agency_task_updated", _who(request),
+                           {"task_id": task_id, "fields": sorted(body.keys())})
+    return {"success": True, "task": record}
+
+
+# ── Agency website drafts ──
+
+
+@app.get("/api/agency/websites")
+async def get_agency_websites(project_id: str | None = None, limit: int = 100):
+    """List local website drafts; this route never publishes or contacts anyone."""
+    state = _state()
+    await state.init_db()
+    return await state.list_websites(project_id=project_id, limit=limit)
+
+
+@app.post("/api/agency/websites")
+async def create_agency_website(request: Request):
+    """Create a website draft linked to an existing delivery project."""
+    from sellbird.models.website import Website, WebsiteVersion
+    body = await _json_body(request)
+    try:
+        website = Website(
+            project_id=str(body.get("project_id") or "").strip(),
+            name=str(body.get("name") or ""),
+            slug=str(body.get("slug") or ""),
+            status=body.get("status", "draft"),
+        )
+        project_data = body.get("project_data") or {"pages": []}
+        WebsiteVersion(website_id="pending", project_data=project_data,
+                       change_note="Initial draft")
+    except Exception as exc:
+        return _refuse(f"Invalid website draft: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    try:
+        website_id = await state.create_website(website, project_data)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_website(website_id)
+    await state.log_action("agency_website_created", _who(request),
+                           {"website_id": website_id, "project_id": website.project_id})
+    return JSONResponse({"success": True, "website": record}, status_code=201)
+
+
+@app.post("/api/agency/websites/generate")
+async def generate_agency_website(request: Request):
+    """Generate a multi-page draft with an explicitly selected local Ollama model."""
+    from sellbird.agency_site_generator import (
+        LocalModelUnavailable, build_project_data, generate_site_copy,
+    )
+    from sellbird.models.website import Website, WebsiteVersion
+
+    body = await _json_body(request)
+    brief = body.get("brief") or {}
+    if not isinstance(brief, dict):
+        return _refuse("Website brief must be an object.", 400)
+    services = brief.get("services") or []
+    if not isinstance(services, list) or len(services) > 8:
+        return _refuse("Provide up to 8 services as a list.", 400)
+    brief = {
+        "business_name": str(brief.get("business_name") or "").strip()[:180],
+        "industry": str(brief.get("industry") or "").strip()[:100],
+        "audience": str(brief.get("audience") or "").strip()[:500],
+        "description": str(brief.get("description") or "").strip()[:1800],
+        "services": [str(value).strip()[:180] for value in services if str(value).strip()][:8],
+        "location": str(brief.get("location") or "").strip()[:180],
+        "contact_email": str(brief.get("contact_email") or "").strip()[:254],
+        "contact_phone": str(brief.get("contact_phone") or "").strip()[:32],
+        "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
+    }
+    project_id = str(body.get("project_id") or "").strip()
+    name = str(body.get("name") or brief["business_name"]).strip()[:180]
+    slug = str(body.get("slug") or "").strip()
+    model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
+    if not project_id or not name or not brief["business_name"] or not brief["description"]:
+        return _refuse("Project, website name, business name and business description are required.", 400)
+    if not brief["services"]:
+        return _refuse("Add at least one verified service to the website brief.", 400)
+    if not brief["contact_email"] and not brief["contact_phone"]:
+        return _refuse("Add a verified public contact email or phone number.", 400)
+
+    try:
+        copy = await asyncio.to_thread(generate_site_copy, brief, model)
+        project_data = build_project_data(brief, copy)
+        website = Website(project_id=project_id, name=name, slug=slug, status="draft")
+        WebsiteVersion(website_id="pending", project_data=project_data,
+                       change_note="Generated from business brief with local model " + model)
+    except LocalModelUnavailable as exc:
+        return _refuse(str(exc), 503)
+    except Exception as exc:
+        return _refuse(f"Could not generate website draft: {exc}", 400)
+
+    state = _state()
+    await state.init_db()
+    try:
+        website_id = await state.create_website(website, project_data)
+    except ValueError as exc:
+        return _refuse(str(exc), 404)
+    record = await state.get_website(website_id)
+    await state.log_action("agency_website_ai_draft_created", _who(request),
+                           {"website_id": website_id, "project_id": project_id, "model": model})
+    return JSONResponse({
+        "success": True, "website": record, "model": model,
+        "message": "Generated an editable local draft. Review all claims and details; nothing was published."
+    }, status_code=201)
+
+
+@app.get("/api/agency/websites/{website_id}/versions")
+async def get_agency_website_versions(website_id: str, limit: int = 50):
+    """Return version metadata and project JSON for a website draft."""
+    state = _state()
+    await state.init_db()
+    if await state.get_website(website_id) is None:
+        return _refuse("No such agency website.", 404)
+    return await state.get_website_versions(website_id, limit=limit, include_data=False)
+
+
+@app.get("/api/agency/websites/{website_id}/versions/{version}")
+async def get_agency_website_version(website_id: str, version: int):
+    """Load one exact saved editor version for the future visual editor."""
+    state = _state()
+    await state.init_db()
+    record = await state.get_website_version(website_id, version)
+    if record is None:
+        return _refuse("No such website version.", 404)
+    return record
+
+
+@app.post("/api/agency/websites/{website_id}/versions")
+async def create_agency_website_version(website_id: str, request: Request):
+    """Append a new immutable editor draft version; never publish it."""
+    from sellbird.models.website import WebsiteVersion
+    body = await _json_body(request)
+    try:
+        version = WebsiteVersion(
+            website_id=website_id,
+            project_data=body.get("project_data"),
+            change_note=str(body.get("change_note") or ""),
+        )
+    except Exception as exc:
+        return _refuse(f"Invalid website version: {exc}", 400)
+    state = _state()
+    await state.init_db()
+    if await state.get_website(website_id) is None:
+        return _refuse("No such agency website.", 404)
+    record = await state.add_website_version(
+        website_id, version.project_data, version.change_note
+    )
+    await state.log_action("agency_website_version_created", _who(request),
+                           {"website_id": website_id, "version": record["version"]})
+    return JSONResponse({"success": True, "version": record}, status_code=201)
 
 
 # ── Companies ──
@@ -3789,6 +4174,19 @@ async def estimate_discovery(request: Request):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
+def _parse_discovery_spend_cap(raw):
+    """Preserve an explicit zero budget; reject invalid or negative caps."""
+    if isinstance(raw, bool):
+        raise ValueError("max_spend must be a non-negative number, not a boolean")
+    try:
+        value = float(0.0 if raw is None else raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_spend must be a non-negative number") from exc
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("max_spend must be a finite non-negative number")
+    return value
+
+
 @app.post("/api/discover/run")
 async def start_discovery(request: Request):
     """Kick off a run in the background and hand back immediately.
@@ -3818,7 +4216,10 @@ async def start_discovery(request: Request):
             queries = _discovery_queries(body, config)
         except ValueError as e:
             return JSONResponse({"success": False, "message": str(e)}, status_code=400)
-        max_spend = float(body.get("max_spend") or 1.0)
+        try:
+            max_spend = _parse_discovery_spend_cap(body.get("max_spend", 0.0))
+        except ValueError as e:
+            return JSONResponse({"success": False, "message": str(e)}, status_code=400)
 
         state = _state()
         await state.init_db()
@@ -4778,3 +5179,38 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
                     proxy_headers=False, server_header=False, date_header=False)
     finally:
         dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)
+
+
+# Advanced agency workspace APIs: internal records only, no external side effects.
+from sellbird.agency_advanced import router as agency_advanced_router
+app.include_router(agency_advanced_router)
+
+# Internal finance workspace: invoice drafts and grouped summaries only.
+from sellbird.agency_finance import router as agency_finance_router
+app.include_router(agency_finance_router)
+
+# Internal appointment planning only; no external calendar invitations.
+from sellbird.agency_calendar import router as agency_calendar_router
+app.include_router(agency_calendar_router)
+
+# Read-only operational metrics for the agency workspace.
+from sellbird.agency_reports import router as agency_reports_router
+app.include_router(agency_reports_router)
+
+# Client-scoped local asset library; files are never exposed as public static paths.
+from sellbird.agency_assets import router as agency_assets_router
+app.include_router(agency_assets_router)
+
+# Evidence-led lead discovery, company research, website audits and deterministic qualification.
+from sellbird.agency_acquisition import router as agency_acquisition_router
+app.include_router(agency_acquisition_router)
+
+
+# Private prospect demo-site drafts and sandboxed local previews; no publication.
+from sellbird.agency_prospect_demos import router as agency_prospect_demos_router
+app.include_router(agency_prospect_demos_router)
+
+
+# Manual company-level sales pipeline; stage updates never trigger outreach.
+from sellbird.agency_sales_pipeline import router as agency_sales_pipeline_router
+app.include_router(agency_sales_pipeline_router)

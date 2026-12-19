@@ -255,7 +255,8 @@ class SignatureConfig(BaseModel):
 
 
 class EmailChannelConfig(BaseModel):
-    enabled: bool = True
+    # External email access and outbound delivery stay off until an operator opts in.
+    enabled: bool = False
     # "instantly" (legacy), "gmail" (Gmail/Workspace via API — recommended),
     # "microsoft" (Microsoft 365 / Outlook via Graph), or "smtp" (any
     # SMTP+IMAP mailbox: AgentMail, Fastmail, ...)

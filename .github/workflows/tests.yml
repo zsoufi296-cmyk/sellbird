@@ -4,10 +4,16 @@
 # Codex is refused (Codex-only test modules skip themselves there).
 name: tests
 
+# Avoid stacking duplicate matrix runs while keeping the latest branch state.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,6 +26,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,6 +35,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Install website studio browser assets
+        working-directory: sellbird/web
+        run: |
+          npm install
+          npm run vendor:grapesjs
+      - name: Check dashboard JavaScript syntax
+        run: node --check sellbird/web/app.js
+      - name: Compile Python modules
+        run: python -m compileall -q sellbird
       - name: Install
         run: python -m pip install -e ".[dev]" "setuptools>=68" wheel
       - name: Unit, integration, end-to-end and soak tests

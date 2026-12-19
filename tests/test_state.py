@@ -10,6 +10,7 @@ import pytest_asyncio
 from sellbird.state import StateManager
 from sellbird.models.prospect import Prospect
 from sellbird.models.company import Company
+from sellbird.models.client import Client
 
 
 @pytest_asyncio.fixture
@@ -82,6 +83,28 @@ async def test_prospect_status_update(state):
 
 
 @pytest.mark.asyncio
+async def test_status_update_cannot_move_an_opted_out_contact_back_to_replied(state):
+    prospect_id = await state.add_prospect(Prospect(
+        first_name="Opted", last_name="Out", email="opted@example.com", title="Owner"
+    ))
+    await state.update_prospect_status(prospect_id,"opted_out")
+    await state.update_prospect_status(prospect_id,"replied")
+    saved = await state.get_prospect(prospect_id)
+    assert saved.status == "opted_out"
+
+
+@pytest.mark.asyncio
+async def test_status_update_cannot_move_a_booked_meeting_back_to_replied(state):
+    prospect_id = await state.add_prospect(Prospect(
+        first_name="Meeting", last_name="Booked", email="meeting@example.com", title="Owner"
+    ))
+    await state.update_prospect_status(prospect_id,"meeting")
+    await state.update_prospect_status(prospect_id,"replied")
+    saved = await state.get_prospect(prospect_id)
+    assert saved.status == "meeting"
+
+
+@pytest.mark.asyncio
 async def test_usage_tracking(state):
     """Usage increment should use UPSERT, not insert duplicate rows."""
     await state.increment_usage()
@@ -113,3 +136,30 @@ async def test_contacts_for_company(state):
 
     contacts = await state.get_contacts_for_company(cid)
     assert len(contacts) == 2
+
+
+@pytest.mark.asyncio
+async def test_agency_client_lifecycle(state):
+    company_id = await state.add_company(Company(name="Acme", domain="acme.example"))
+    client_id = await state.add_client(Client(company_id=company_id, status="qualified"))
+    created = await state.get_client(client_id)
+    assert created["company_name"] == "Acme"
+    assert created["status"] == "qualified"
+
+    updated = await state.update_client(client_id, status="active", notes="Kickoff approved")
+    assert updated["status"] == "active"
+    assert updated["notes"] == "Kickoff approved"
+    assert [c["id"] for c in await state.list_clients(status="active")] == [client_id]
+
+
+@pytest.mark.asyncio
+async def test_agency_client_rejects_unknown_status():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        Client(company_id="company-1", status="autopilot")
+
+
+@pytest.mark.asyncio
+async def test_agency_client_requires_existing_company(state):
+    with pytest.raises(ValueError, match="existing company"):
+        await state.add_client(Client(company_id="missing-company"))

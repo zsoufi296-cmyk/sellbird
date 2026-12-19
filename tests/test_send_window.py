@@ -442,7 +442,7 @@ def test_which_configs_send_through_quiet_hours():
     from sellbird.main import sends_through_quiet_hours
 
     def cfg(**email):
-        return SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", **email}})
+        return SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", "enabled": True, **email}})
     assert sends_through_quiet_hours(cfg(send_window={}))
     assert not sends_through_quiet_hours(cfg())
     assert not sends_through_quiet_hours(cfg(send_window={"recipient_timezone": False}))
@@ -791,7 +791,7 @@ def _patch_heartbeat(monkeypatch, cfg, state, calls, stop):
 
 @pytest.mark.asyncio
 async def test_quiet_hours_read_replies_then_send_what_is_due(state, monkeypatch):
-    cfg = SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", "send_window": {}}})
+    cfg = SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", "enabled": True, "send_window": {}}})
     pid = await seed_at(state, "Tokyo, Japan", "aiko@tokyo-acme.jp")
     await approved(state, pid, "aiko@tokyo-acme.jp")
     calls, stop = [], asyncio.Event()
@@ -833,7 +833,7 @@ def _patch_heartbeat_real_sender(monkeypatch, cfg, state, calls, stop, provider)
 
 def _quiet_cfg(**email):
     return SellbirdConfig(**BASE, channels={"email": {
-        "provider": "gmail", "require_approval": False, "send_window": {}, **email}})
+        "provider": "gmail", "enabled": True, "require_approval": False, "send_window": {}, **email}})
 
 
 @pytest.mark.asyncio

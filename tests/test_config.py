@@ -6,6 +6,7 @@ import os
 import yaml
 
 from sellbird.config import SellbirdConfig, EnvConfig, load_env
+from sellbird.collectors.discover import build_queries
 
 
 def test_config_from_dict():
@@ -38,6 +39,7 @@ def test_config_from_dict():
     assert config.product.name == "Widget"
     assert config.icp.industries == ["SaaS"]
     assert config.channels.email.max_daily_sends == 50  # default
+    assert config.channels.email.enabled is False  # outbound requires explicit opt-in
     assert config.usage.heartbeat_interval_minutes == 15  # default
 
 
@@ -60,3 +62,24 @@ def test_offer_config_defaults():
     assert config.product.offer.goal == "book_call"
     assert config.product.offer.booking_method == "calendar_link"
     assert config.product.offer.meeting_duration == "15 minutes"
+
+
+def test_repository_config_keeps_email_sending_disabled_until_explicit_opt_in():
+    from pathlib import Path
+
+    config_path = Path(__file__).resolve().parents[1] / "sellbird.yaml"
+    with config_path.open(encoding="utf-8") as handle:
+        data = yaml.safe_load(handle)
+    assert data["channels"]["email"]["enabled"] is False
+    assert data["channels"]["email"]["require_approval"] is True
+    config = SellbirdConfig(**data)
+    assert config.product.name == "AI Business System Services"
+    assert config.icp.industries == ["Real Estate", "Financial Advisory"]
+    assert config.icp.geography[0] == "Dubai, United Arab Emirates"
+    assert config.usage.quiet_hours.timezone == "Africa/Algiers"
+    assert "New York City, United States" in config.icp.geography
+    assert config.persona.email == ""
+    queries = build_queries(config)
+    assert {query.term for query in queries} == {"Real Estate", "Financial Advisory"}
+    assert len(queries) == 2 * len(config.icp.geography)
+    assert any(query.location == "Dubai, United Arab Emirates" for query in queries)

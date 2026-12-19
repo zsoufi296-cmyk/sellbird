@@ -114,10 +114,10 @@ How the loop, the budget and the isolation work: [How Sellbird works](docs/how-i
 You need:
 
 - **Python 3.11 or newer.** macOS ships 3.9, so run `brew install python@3.13` first if `python3 --version` says so.
+- **Node.js 20 or newer** to build the pinned local website editor assets.
 - **Claude Pro or Max** with the CLI signed in (`claude login`), or a **ChatGPT plan with the Codex CLI** ([Codex setup](docs/codex.md)).
-- **A mailbox to send from**, ideally Google Workspace on a separate sending domain. [Microsoft 365](docs/microsoft365.md) and SMTP work too.
-- **Warmup on that mailbox.** We recommend [TrulyInbox](https://trulyinbox.com/?via=sellbird): it warms a new mailbox before cold email and keeps it out of spam after, and Sellbird reads its inbox rate to tell you when you're ready.
-- **An address checker.** Without one, found addresses are guesses and are never sent. We recommend [Reoon](https://www.reoon.com/email-verifier/) for its free tier (600 checks a month), and [ZeroBounce](https://www.zerobounce.net/members/signup) as well if you write to Microsoft 365 or Google Workspace domains.
+- **For discovery and the local agency workspace:** no mailbox, paid API key or hosted AI subscription is required. The tracked configuration keeps outbound email disabled by default.
+- **Only if you later choose to enable outbound email:** configure a mailbox, sender-domain warmup and an address verifier first. Gmail, Microsoft 365 and SMTP are supported. Email remains approval-gated by default; enabling the channel is a separate, deliberate configuration change.
 
 Finding businesses and people is free: businesses come from OpenStreetMap, people from each company's own site. When that runs thin, we recommend [DataForSEO](https://app.dataforseo.com/register) for more businesses (about $0.37 per 1,000, $1 free to try) and [Hunter](https://hunter.io/users/sign_up) for the right person at each (25 searches a month free). `sellbird recommended` lists the one service we recommend for each job, and why.
 
@@ -129,19 +129,28 @@ cd sellbird
 claude
 ```
 
-Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code into the setup guide: it checks where you are, installs what's missing, asks what it needs and trains Sellbird on your product.
+Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code into the setup guide: it checks the environment, installs what's missing, validates the agency profile and helps configure the local workflow. It must not enable email or connect a mailbox without your separate approval.
 
 ### Or do it yourself
 
-```bash
-# 1. Install. Use python3.13, not python3: on macOS bare python3 is 3.9.
-python3.13 -m venv .venv && source .venv/bin/activate && pip install -e .
+For the agency-specific zero-cost setup, first-run checks and safety boundaries,
+follow [the AI Business System launch runbook](docs/ai-business-system-launch.md).
 
-# 2. Add credentials. Every variable is documented inline.
+```bash
+# 1. Install Python and the pinned local website editor assets.
+# Use python3.13, not python3: on macOS bare python3 is 3.9.
+python3.13 -m venv .venv && source .venv/bin/activate && pip install -e .
+npm install --prefix sellbird/web
+npm run --prefix sellbird/web vendor:grapesjs
+
+# 2. Optional: add credentials only for services you deliberately choose to connect.
+# Discovery and local website generation need no mailbox or paid API key.
 cp .env.example .env && $EDITOR .env
 
-# 3. Learn your product from your website (writes sellbird.local.yaml).
-sellbird train https://your-company.com
+# 3. Review the agency profile and target markets in sellbird.yaml.
+# Replace the working sender identity before any future outbound setup.
+# Only run "sellbird train <real-business-website>" when you have a real site
+# whose public facts should become the source of truth.
 
 # 4. Confirm what makes a good prospect.
 sellbird signals --confirm free
@@ -254,5 +263,12 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and [follow @
 ## License
 
 Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE). Harvey releases up to 0.3.x were released under MIT, and that code keeps its MIT notice in [NOTICE](NOTICE).
+
+Recommended integrations (optional):
+- [TrulyInbox](https://trulyinbox.com/?via=sellbird) — mailbox warm-up.
+- [Reoon](https://www.reoon.com/email-verifier/) — email verification.
+- [ZeroBounce](https://www.zerobounce.net/members/signup) — catch-all email verification.
+- [DataForSEO](https://app.dataforseo.com/register) — business discovery and search data.
+- [Hunter](https://hunter.io/users/sign_up) — company-domain contact discovery.
 
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
