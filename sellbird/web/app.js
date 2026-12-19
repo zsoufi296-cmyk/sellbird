@@ -6936,9 +6936,9 @@ async function buildAgencyResearchBrief() {
     '<p>' + escHtml(result.summary || '') + '</p>' +
     '<p class="muted">Audit status: ' + escHtml(result.audit_status || 'unknown') + ' · ' + facts.length + ' verified facts</p>' +
     '<h4>Source-linked facts</h4>' + (facts.length ? facts.map(fact => '<p><b>' + escHtml(fact.fact_type) + ':</b> ' + escHtml(fact.value) + ' · confidence ' + Number(fact.confidence).toFixed(2) +
-      (fact.source_url ? ' · <a href="' + escHtml(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current source-linked facts passed the verification threshold.</p>') +
+      (fact.source_url ? ' · <a href="' + safeHref(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current source-linked facts passed the verification threshold.</p>') +
     '<h4>Opportunity hypotheses (manual confirmation required)</h4>' + (hypotheses.length ? hypotheses.map(item => '<p>' + escHtml(item.hypothesis) +
-      (item.evidence_url ? ' · <a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Audit evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current audit hypotheses.</p>') +
+      (item.evidence_url ? ' · <a href="' + safeHref(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Audit evidence</a>' : '') + '</p>').join('') : '<p class="muted">No current audit hypotheses.</p>') +
     '<h4>Unknowns</h4>' + (unknowns.length ? '<ul>' + unknowns.map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' : '<p class="muted">No listed research gaps.</p>') +
     (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
     '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
@@ -6970,7 +6970,7 @@ async function loadAgencyResearchVersion(version) {
     '<p>' + escHtml(result.summary || '') + '</p>' +
     '<h4>Verified facts</h4>' + (facts.length ? facts.map(fact =>
       '<p><b>' + escHtml(fact.fact_type) + ':</b> ' + escHtml(fact.value) +
-      (fact.source_url ? ' · <a href="' + escHtml(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') +
+      (fact.source_url ? ' · <a href="' + safeHref(fact.source_url) + '" target="_blank" rel="noopener noreferrer">Evidence</a>' : '') +
       '</p>').join('') : '<p class="muted">No verified facts.</p>') +
     '<h4>Hypotheses</h4>' + (hypotheses.length ? hypotheses.map(item => '<p>' + escHtml(item.hypothesis) + '</p>').join('') : '<p class="muted">No hypotheses.</p>') +
     '<p class="muted">This is a saved historical brief. Build a new brief to refresh it.</p>' +
