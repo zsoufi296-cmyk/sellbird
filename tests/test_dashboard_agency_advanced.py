@@ -8,6 +8,7 @@ import sellbird.agency_assets as assets
 from sellbird.models.company import Company
 from sellbird.models.client import Client
 from sellbird.models.project import Project
+from sellbird.models.prospect import Prospect
 from sellbird.state import StateManager
 
 ORIGIN="http://127.0.0.1:5555"
@@ -26,13 +27,18 @@ def advanced_env(tmp_path,monkeypatch):
         company=await state.add_company(Company(name="Acme",domain="acme.example"))
         client_id=await state.add_client(Client(company_id=company,status="active"))
         project_id=await state.add_project(Project(client_id=client_id,name="Website build"))
+        prospect_id=await state.add_prospect(Prospect(
+            company_id=company,first_name="Client",last_name="Contact",
+            email="client@example.com",title="Owner",status="new",
+        ))
         other_company=await state.add_company(Company(name="Other Client",domain="other.example"))
         other_client_id=await state.add_client(Client(company_id=other_company,status="active"))
         other_project_id=await state.add_project(Project(client_id=other_client_id,name="Other project"))
-        return client_id,project_id,other_client_id,other_project_id
-    client_id,project_id,other_client_id,other_project_id=asyncio.run(seed())
+        return client_id,project_id,other_client_id,other_project_id,prospect_id
+    client_id,project_id,other_client_id,other_project_id,prospect_id=asyncio.run(seed())
     return {"token":dash.token_store.get(),"client_id":client_id,"project_id":project_id,
-            "other_client_id":other_client_id,"other_project_id":other_project_id}
+            "other_client_id":other_client_id,"other_project_id":other_project_id,
+            "prospect_id":prospect_id}
 
 @pytest.fixture
 def client(advanced_env):
@@ -270,6 +276,33 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
+
+    from sellbird.state import StateManager
+    async def queue_and_validate():
+        state=StateManager(db_path=str(advanced.DB))
+        item_id=await state.add_outbox_item(
+            prospect_id=advanced_env["prospect_id"],
+            to_email="client@example.com",
+            subject="Research summary",
+            body="A client-specific draft.",
+            send_at="2027-01-01T10:00:00",
+            status="approved",
+            kind="reply",
+            approved_by="you",
+            agency_client_id=advanced_env["client_id"],
+            agency_project_id=advanced_env["project_id"],
+            agency_client_service_id=assignment_a_id,
+            agency_run_id=first_id,
+            agency_message_artifact_id=message.json()["id"],
+        )
+        item=await state.get_outbox_item(item_id)
+        valid=await state.validate_agency_outbox_item(item)
+        mismatched=await state.validate_agency_outbox_item({**item,"subject":"Changed after approval"})
+        return valid,mismatched
+    valid,mismatched=asyncio.run(queue_and_validate())
+    assert valid==(True,"")
+    assert mismatched[0] is False
+
 
 
 @pytest.mark.parametrize("bad_date",[
