@@ -176,8 +176,10 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
         "name": "Acme site",
         "brief": {
             "business_name": "Acme",
+            "industry": "Consulting",
             "description": "A company description.",
             "services": ["Consulting"],
+            "contact_email": "hello@acme.example",
         },
     })
     assert response.status_code == 503
