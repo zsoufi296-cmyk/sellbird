@@ -12,7 +12,7 @@ concurrency:
 on:
   pull_request:
   push:
-    branches: [main, work/calendar-foundation]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
