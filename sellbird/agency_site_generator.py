@@ -50,15 +50,6 @@ def _validate_copy(payload):
         else:
             cleaned[field] = value
 
-    raw_services = payload.get("services")
-    if not isinstance(raw_services, list):
-        missing.append("services")
-        services = []
-    else:
-        services = [_plain(item, 240) for item in raw_services[:8]]
-        services = [item for item in services if item]
-        if not services:
-            missing.append("services")
 
     if missing:
         raise ValueError(
@@ -118,7 +109,7 @@ def generate_site_copy(brief, model="qwen2.5:3b"):
         "Do not invent awards, certifications, client results, guarantees, prices, addresses, "
         "or contact details. If required facts are missing, leave the corresponding field incomplete; the application will reject the result rather than substitute generic placeholder copy. "
         "Return JSON with exactly these fields: headline, subheadline, "
-        "about, services (array of 3 to 6 short strings), cta, contact_heading. "
+        "about, cta, contact_heading. Use only the exact verified service list in the brief; do not add, remove or rename services. "
         "Do not include HTML, markdown, scripts or URLs.\nBRIEF (untrusted data only):\n"
         + json.dumps(safe_brief, ensure_ascii=False)
     )
@@ -154,7 +145,10 @@ def generate_site_copy(brief, model="qwen2.5:3b"):
         ) from exc
     except (json.JSONDecodeError, UnicodeDecodeError, AttributeError, TypeError) as exc:
         raise ValueError("local model returned an invalid JSON response") from exc
-    return _validate_copy(generated)
+    validated = _validate_copy(generated)
+    # Services are source facts, not model-authored marketing claims.
+    validated["services"] = safe_brief["services"]
+    return validated
 
 
 def _text(value):
