@@ -184,6 +184,16 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
 
 
 
+
+def test_local_site_generator_requires_verified_business_inputs():
+    with pytest.raises(ValueError, match="verified business information"):
+        site_generator.generate_site_copy({
+            "business_name": "Acme",
+            "industry": "Real estate",
+            "description": "A property agency.",
+            "services": [],
+        })
+
 def test_local_model_copy_rejects_missing_fields_instead_of_using_generic_fallbacks():
     with pytest.raises(ValueError, match="incomplete"):
         site_generator._validate_copy({
