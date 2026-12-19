@@ -10,8 +10,8 @@ def test_explicit_zero_budget_is_preserved():
     assert _parse_discovery_spend_cap("0.00") == 0.0
 
 
-def test_missing_budget_uses_legacy_safe_default():
-    assert _parse_discovery_spend_cap(None) == 1.0
+def test_missing_budget_defaults_to_zero_spend():
+    assert _parse_discovery_spend_cap(None) == 0.0
 
 
 @pytest.mark.parametrize("value", [-1, "-0.01", "NaN", "Infinity", "not-a-number"])
