@@ -50,18 +50,20 @@ SELLBIRD_PACKAGE_TESTS=1 python -m pytest -q tests/test_packaging.py
 ```
 
 Do not treat the application as verified unless these commands complete
-successfully in the target environment. The GitHub Actions run must also be
-green before merging the pull request. If the fork's Actions page asks for
-activation, enable workflows under GitHub repository Settings → Actions →
-General. The current repository run list is empty, so no green CI result is
-being claimed.
+successfully in the target environment. The GitHub Actions matrix must also be
+green before merging the pull request. Read the latest run for the current
+commit; a queued, cancelled, startup-failed or partially completed matrix is
+not a passing result. Keep the pull request in draft until every required job
+and the installed-wheel check have passed.
 
 ## 4. GitHub Actions troubleshooting
 
 The `tests` workflow is stored at `.github/workflows/tests.yml` in the
-repository root. It runs for pull requests, pushes to `main` or
-`work/calendar-foundation`, and can be started manually from the Actions
-page with the branch selector set to `work/calendar-foundation`.
+repository root. It runs for pull requests, pushes to `main`, and can be
+started manually from the Actions page with the branch selector set to
+`work/calendar-foundation`. The development branch is tested through its
+pull-request event to avoid running the same six-job matrix twice on every
+commit.
 
 If no run appears after a push or pull-request update:
 
