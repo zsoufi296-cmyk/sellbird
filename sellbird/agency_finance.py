@@ -246,7 +246,9 @@ async def update_invoice(invoice_id: str, request: Request):
         allowed_transitions = {
             "draft": {"draft", "approved", "void"},
             "approved": {"approved", "paid", "void"},
-            "paid": {"paid", "void"},
+            # Paid invoices require a separate refund/credit-note workflow;
+            # this status cannot be reversed by a generic edit.
+            "paid": {"paid"},
             "void": {"void"},
         }
         if status not in allowed_transitions[old["status"]]:
