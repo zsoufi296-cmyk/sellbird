@@ -1560,3 +1560,20 @@ def test_research_agent_does_not_promote_non_finite_confidence_or_future_evidenc
     )
     assert brief["verified_facts"] == []
     assert len(brief["unverified_observations"]) == 2
+
+
+def test_prospect_demo_requires_verified_public_contact_before_model_call(client, acquisition_env, monkeypatch):
+    def must_not_generate(brief, model):
+        raise AssertionError("incomplete prospect brief must be rejected before model invocation")
+
+    monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", must_not_generate)
+    response = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/demos/generate",
+        json={
+            "industry": "Consulting",
+            "description": "A consultancy.",
+            "services": ["Consulting"],
+        },
+    )
+    assert response.status_code == 400
+    assert "verified public contact" in response.json()["error"]
