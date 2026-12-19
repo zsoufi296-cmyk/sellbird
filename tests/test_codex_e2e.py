@@ -594,7 +594,7 @@ async def test_instantly_reply_survives_an_outage_while_drafting(sellbird):
     await sellbird.state.init_db()
     _, convo_id = await _open_thread(sellbird.state)
     config = SellbirdConfig(**{**BASE, "channels": {"email": {
-                                "provider": "instantly", "require_approval": False}},
+                                "provider": "instantly", "enabled": True, "require_approval": False}},
                              "brain": {"provider": "codex", "model": "gpt-5.5"}})
     brain = Brain(sellbird.state, config.brain)
     handler = Handler(brain=brain, state=sellbird.state, config=config, env=EnvConfig())
