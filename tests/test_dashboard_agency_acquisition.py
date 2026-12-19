@@ -1757,3 +1757,36 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"completed"}).status_code==200
     assert add_fact(company_a,run_a1,"late_fact","Should be blocked after close").status_code==409
+
+    # A saved draft cannot be queued while the contact email is unverified.
+    queue_url=f"/api/agency/work-runs/{run_a1}/messages/{message['id']}/queue"
+    assert client.post(queue_url).status_code==409
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute(
+            "UPDATE prospects SET email_verified=1,email_status='verified' WHERE id=?",
+            (contact_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    queued=client.post(queue_url)
+    assert queued.status_code==200,queued.text
+    assert queued.json()["status"]=="pending_review"
+    assert "Nothing was sent" in queued.json()["message"]
+    assert client.post(queue_url).status_code==409
+
+    async def verify_outbox_human_approval():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        item=await state.get_outbox_item(queued.json()["outbox_id"])
+        before=await state.validate_agency_outbox_item(item)
+        approved=await state.approve_outbox(item["id"])
+        item=await state.get_outbox_item(item["id"])
+        after=await state.validate_agency_outbox_item(item)
+        tampered=await state.validate_agency_outbox_item({**item,"body":"Changed after approval"})
+        return before,approved,after,tampered
+    before,approved,after,tampered=asyncio.run(verify_outbox_human_approval())
+    assert before[0] is False
+    assert approved==1
+    assert after==(True,"")
+    assert tampered[0] is False
