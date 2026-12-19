@@ -196,6 +196,15 @@ def build_project_data(brief, copy):
     required_copy = ("headline", "subheadline", "about", "cta", "contact_heading")
     if any(not _plain(copy.get(field), 1200) for field in required_copy):
         raise ValueError("complete validated website copy is required to build a website draft")
+    contact_links = []
+    if contact_email:
+        contact_links.append(_section("p", [
+            _section("a", [_text(contact_email)], {"href": "mailto:" + contact_email})
+        ]))
+    if contact_phone:
+        contact_links.append(_section("p", [
+            _section("a", [_text(contact_phone)], {"href": "tel:" + re.sub(r"[^+0-9]", "", contact_phone)})
+        ]))
     service_cards = [
         _section("article", [
             _section("h3", [_text(item)]),
@@ -215,6 +224,7 @@ def build_project_data(brief, copy):
         ], {"id": "services"}),
         _section("footer", [
             _section("h2", [_text(copy["contact_heading"])]),
+            *contact_links,
             *([_section("p", [_text(location)])] if location else []),
         ], {"id": "contact"}),
     ])
@@ -227,15 +237,6 @@ def build_project_data(brief, copy):
         _section("h1", [_text("About " + business)]),
         _section("p", [_text(copy["about"])]),
     ])
-    contact_links = []
-    if contact_email:
-        contact_links.append(_section("p", [
-            _section("a", [_text(contact_email)], {"href": "mailto:" + contact_email})
-        ]))
-    if contact_phone:
-        contact_links.append(_section("p", [
-            _section("a", [_text(contact_phone)], {"href": "tel:" + re.sub(r"[^+0-9]", "", contact_phone)})
-        ]))
     contact_page = _section("main", [
         _section("h1", [_text(copy["contact_heading"])]),
         *contact_links,
