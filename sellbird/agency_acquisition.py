@@ -877,7 +877,6 @@ async def list_website_audits(company_id: str):
         await db.close()
 
 
-@router.post("/leads/{company_id}/evaluate")
 OBSERVATION_MAX_AGE_DAYS = 180
 
 
@@ -902,6 +901,7 @@ def _observation_is_fresh(observed_at) -> bool:
         return False
 
 
+@router.post("/leads/{company_id}/evaluate")
 async def evaluate_lead(company_id: str):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
