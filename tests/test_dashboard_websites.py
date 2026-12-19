@@ -195,8 +195,9 @@ def test_local_site_generator_rejects_invalid_contact_before_model_request():
         "description": "A consulting business.",
         "services": ["Consulting"],
     }
-    with pytest.raises(ValueError, match="valid email"):
-        site_generator.generate_site_copy({**base, "contact_email": "not-an-email"})
+    for invalid_email in ("not-an-email", "javascript:alert(1)", 'x"><script') :
+        with pytest.raises(ValueError, match="valid email"):
+            site_generator.generate_site_copy({**base, "contact_email": invalid_email})
     with pytest.raises(ValueError, match="valid public phone"):
         site_generator.generate_site_copy({**base, "contact_phone": "123"})
 
