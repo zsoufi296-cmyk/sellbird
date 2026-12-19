@@ -38,6 +38,7 @@ def test_config_from_dict():
     assert config.product.name == "Widget"
     assert config.icp.industries == ["SaaS"]
     assert config.channels.email.max_daily_sends == 50  # default
+    assert config.channels.email.enabled is False  # outbound requires explicit opt-in
     assert config.usage.heartbeat_interval_minutes == 15  # default
 
 
