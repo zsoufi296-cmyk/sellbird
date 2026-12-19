@@ -6606,11 +6606,18 @@ function renderAgencyWorkRuns(items){
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Operation</th><th>Service / project</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+
  items.map(run=>{
   const open=['created','running'].includes(run.status);
-  const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'running\')">Start</button> ':'')+
-   (open&&run.run_type==='research'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add research report</button> ':'')+
-   (open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
-   (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'completed\')">Complete</button> ':'');
-  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
+  const linkedClient=_agencyOps.clients.find(client=>client.id===run.client_id);
+  const companyId=linkedClient?linkedClient.company_id:'';
+  const actions=[];
+  if(run.status==='created') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'running\\')">Start</button>');
+  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="scanAgencyRunSite('+jsq(run.id)+','+jsq(companyId)+')">Scan website</button>');
+  if(open&&companyId&&run.run_type==='research') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="buildAgencyRunResearch('+jsq(run.id)+','+jsq(companyId)+')">Build research brief</button>');
+  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="evaluateAgencyRun('+jsq(run.id)+','+jsq(companyId)+')">Evaluate</button>');
+  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="personalizeAgencyRun('+jsq(run.id)+','+jsq(companyId)+')">Create drafts</button>');
+  if(open&&run.run_type==='research') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button>');
+  if(open) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button>');
+  if(run.status==='running') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'completed\\')">Complete</button>');
+  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions.join(' ')+'</td></tr>';
  }).join('')+'</tbody></table></div>';
 }
 function projectNamesForRun(projectId){
@@ -6641,6 +6648,31 @@ async function createAgencyWorkRun(){
  showToast('A separate operation was created for this client.','success');
  await loadAgencyRunWorkspace();
 }
+async function scanAgencyRunSite(runId,companyId){
+ const result=await api('/api/agency/leads/'+encodeURIComponent(companyId)+'/scan?work_run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!result||!result.audit_id){showToast(failMsg(result,'Website scan did not complete for this operation.'),'error');return;}
+ showToast('Website audit and evidence saved to this client operation.','success');
+ await loadAgencyRunWorkspace();
+}
+async function buildAgencyRunResearch(runId,companyId){
+ const result=await api('/api/agency/leads/'+encodeURIComponent(companyId)+'/research?work_run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!result||!result.brief_id){showToast(failMsg(result,'Research brief could not be built for this operation.'),'error');return;}
+ showToast('Versioned research brief saved to this operation.','success');
+ await loadAgencyRunWorkspace();
+}
+async function evaluateAgencyRun(runId,companyId){
+ const result=await api('/api/agency/leads/'+encodeURIComponent(companyId)+'/evaluate?work_run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!result||!result.id){showToast(failMsg(result,'Evaluation could not be completed for this operation.'),'error');return;}
+ showToast('A separate, explainable lead decision was saved.','success');
+ await loadAgencyRunWorkspace();
+}
+async function personalizeAgencyRun(runId,companyId){
+ const result=await api('/api/agency/leads/'+encodeURIComponent(companyId)+'/personalize?work_run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!result||!result.id){showToast(failMsg(result,'Client-specific drafts could not be prepared.'),'error');return;}
+ showToast('Research and message drafts saved to this exact operation. Nothing was sent.','success');
+ await loadAgencyRunWorkspace();
+}
+
 async function addAgencyRunReport(runId){
  const report=window.prompt('Enter the client-specific research report. Check all facts and sources before saving.');
  if(!report||!report.trim())return;
