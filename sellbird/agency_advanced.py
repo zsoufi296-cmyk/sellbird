@@ -368,6 +368,116 @@ async def update_contract(contract_id:str,r:Request):
  finally: await d.close()
 
 
+async def get_work_run_context(
+    run_id: str, *, company_id: str = "", client_id: str = "",
+    project_id: str = "", run_types=None, require_open: bool = True,
+) -> dict:
+    """Resolve and validate one run against the real agency client/project."""
+    run_id = clean(run_id, 64)
+    if not run_id:
+        raise ValueError("run_id is required")
+    d = await dbopen()
+    try:
+        row = await (await d.execute(
+            """SELECT r.*, c.company_id AS agency_company_id
+               FROM agency_work_runs r
+               JOIN agency_clients c ON c.id=r.client_id
+               JOIN agency_projects p ON p.id=r.project_id AND p.client_id=r.client_id
+               WHERE r.id=?""",
+            (run_id,),
+        )).fetchone()
+        if not row:
+            raise LookupError("work run not found")
+        run = dict(row)
+        if company_id and run["agency_company_id"] != clean(company_id, 64):
+            raise ValueError("work run does not belong to this company")
+        if client_id and run["client_id"] != clean(client_id, 64):
+            raise ValueError("work run does not belong to this client")
+        if project_id and run["project_id"] != clean(project_id, 64):
+            raise ValueError("work run does not belong to this project")
+        if run_types and run["run_type"] not in set(run_types):
+            raise ValueError("work run type is not valid for this operation")
+        if require_open and run["status"] not in {"created", "running"}:
+            raise ValueError("work run is closed and cannot accept new work")
+        return run
+    finally:
+        await d.close()
+
+
+async def append_run_artifact(
+    run_id: str, artifact_type: str, *, artifact_key: str,
+    content: dict, record_id: str = "", company_id: str = "",
+    client_id: str = "", project_id: str = "", run_types=None,
+) -> str:
+    """Atomically attach a generated output to the exact active run."""
+    if artifact_type not in _ARTIFACT_TYPES or not isinstance(content, dict):
+        raise ValueError("invalid run artifact type or content")
+    try:
+        content_json = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("artifact content must be JSON serializable") from exc
+    if len(content_json.encode("utf-8")) > 500_000:
+        raise ValueError("artifact content exceeds 500 KB")
+    artifact_key = clean(artifact_key, 120)
+    if not artifact_key:
+        raise ValueError("artifact_key is required")
+    record_id = clean(record_id, 64)
+    d = await dbopen()
+    try:
+        await d.execute("BEGIN IMMEDIATE")
+        row = await (await d.execute(
+            """SELECT r.*, c.company_id AS agency_company_id
+               FROM agency_work_runs r
+               JOIN agency_clients c ON c.id=r.client_id
+               JOIN agency_projects p ON p.id=r.project_id AND p.client_id=r.client_id
+               WHERE r.id=?""",
+            (clean(run_id, 64),),
+        )).fetchone()
+        if not row:
+            await d.rollback()
+            raise LookupError("work run not found")
+        run = dict(row)
+        if company_id and run["agency_company_id"] != clean(company_id, 64):
+            await d.rollback()
+            raise ValueError("work run does not belong to this company")
+        if client_id and run["client_id"] != clean(client_id, 64):
+            await d.rollback()
+            raise ValueError("work run does not belong to this client")
+        if project_id and run["project_id"] != clean(project_id, 64):
+            await d.rollback()
+            raise ValueError("work run does not belong to this project")
+        if run_types and run["run_type"] not in set(run_types):
+            await d.rollback()
+            raise ValueError("work run type is not valid for this output")
+        if run["status"] not in {"created", "running"}:
+            await d.rollback()
+            raise ValueError("work run is closed and cannot accept new artifacts")
+        valid, reason = await _validate_run_record(d, run, artifact_type, record_id)
+        if not valid:
+            await d.rollback()
+            raise ValueError(reason)
+        artifact_id = ident()
+        await d.execute(
+            """INSERT INTO agency_run_artifacts
+               (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                artifact_key,record_id,content_json,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (artifact_id, run["id"], run["client_id"], run["project_id"],
+             run["client_service_id"], artifact_type, artifact_key,
+             record_id, content_json, now()),
+        )
+        await d.commit()
+        return artifact_id
+    except aiosqlite.IntegrityError as exc:
+        await d.rollback()
+        raise ValueError("artifact key or linked record is already assigned to another output") from exc
+    except BaseException:
+        await d.rollback()
+        raise
+    finally:
+        await d.close()
+
+
 # Client-scoped service execution. Every run is a separate operation and every
 # output is attached to the exact client, project, service assignment and run.
 _RUN_TYPES={"research","website","automation","delivery","other"}
