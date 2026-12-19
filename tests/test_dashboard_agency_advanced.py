@@ -264,6 +264,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "content":{"recipient_email":"client@example.com","subject":"Duplicate","body":"Draft"},
     })
     assert duplicate.status_code==409
+    plain_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"plain-email",
+        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft."},
+    })
+    assert plain_message.status_code==200
+
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
@@ -278,12 +284,6 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     }).status_code==409
 
     from sellbird.state import StateManager
-    plain_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
-        "artifact_type":"message","artifact_key":"plain-email",
-        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft."},
-    })
-    assert plain_message.status_code==200
-
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
         common={
