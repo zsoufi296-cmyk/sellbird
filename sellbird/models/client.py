@@ -35,4 +35,3 @@ class Client(BaseModel):
         if value not in CLIENT_STATUSES:
             raise ValueError("status must be one of: " + ", ".join(CLIENT_STATUSES))
         return value
-)
