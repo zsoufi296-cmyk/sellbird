@@ -2,7 +2,7 @@
 
 ## Nothing sends without you
 
-By default **every outgoing email waits for your approval.** Sellbird is a copilot until you decide otherwise.
+In this project configuration, outbound email is **disabled until explicitly enabled**. If the operator enables it after configuring a mailbox, **every outgoing email still waits for approval by default**. Sellbird is a copilot until the operator deliberately changes both settings.
 
 **Check what a draft claims before you approve it.** An email that says "I found no online booking on your site" rests on an automated read of one page, and a booking widget that loads late, or sits on another page, makes that wrong. Opening the site takes half a minute, and a wrong claim is a bad first impression. If you use Sellbird from Claude Code, ask it to review the drafts: it opens each site in a real browser, checks every claim about it, and tells you which hold, which are false and which are doubtful. It never approves or rejects for you. `writer.site_facts: false` (see [configuration](configuration.md)) keeps those findings away from the Writer altogether.
 
