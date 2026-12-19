@@ -1728,7 +1728,7 @@ async def run_discovery(
     config,
     provider_key: str = DEFAULT_PROVIDER,
     queries: list[DiscoveryQuery] | None = None,
-    max_spend: float = 1.0,
+    max_spend: float = 0.0,
     dry_run: bool = False,
 ) -> DiscoveryReport:
     """Discover businesses and record what was learned about them.
