@@ -4172,6 +4172,8 @@ async def estimate_discovery(request: Request):
 
 def _parse_discovery_spend_cap(raw):
     """Preserve an explicit zero budget; reject invalid or negative caps."""
+    if isinstance(raw, bool):
+        raise ValueError("max_spend must be a non-negative number, not a boolean")
     try:
         value = float(0.0 if raw is None else raw)
     except (TypeError, ValueError) as exc:
