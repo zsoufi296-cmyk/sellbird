@@ -188,3 +188,14 @@ def test_status_still_works_when_the_config_is_invalid(tmp_path, monkeypatch, ca
     monkeypatch.setattr(sellbird.config, "load_config", invalid)
     cmd_status(SimpleNamespace(check=False))
     assert "Prospects:" in capsys.readouterr().out
+
+
+@pytest.mark.asyncio
+async def test_disabled_email_channel_skips_all_reply_mailbox_access(state):
+    config = legacy_config()
+    config.channels.email.enabled = False
+    handler = Handler(None, state, config, EnvConfig())
+    handler.instantly = AsyncMock()
+
+    assert await handler.run() is True
+    handler.instantly.get_replies.assert_not_awaited()
