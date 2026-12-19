@@ -855,23 +855,31 @@ async def list_lead_sources(company_id: str):
 
 
 @router.get("/leads/{company_id}/observations")
-async def list_observations(company_id: str):
+async def list_observations(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        company = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 500",
-            (company_id,)
-        )).fetchall()
-        core_rows = await (await db.execute(
-            """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
-                      evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
-            (company_id,)
+            """SELECT * FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC LIMIT 500""",
+            (company_id, run["id"] if run else "")
         )).fetchall()
         items = [{**dict(row), "origin":"agency"} for row in rows]
-        items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
+        if not run:
+            core_rows = await (await db.execute(
+                """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
+                          evidence_url,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
+                (company_id,)
+            )).fetchall()
+            items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
         items.sort(key=lambda item: str(item.get("observed_at") or ""), reverse=True)
-        return {"items": items}
+        return {"items":items,"company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
@@ -896,23 +904,31 @@ async def add_observation(company_id: str, request: Request):
         evidence_url = _http_url(payload.get("evidence_url"))
         observed_at = _clean(payload.get("observed_at"), 64) or _now()
         datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        work_run_id = _clean(payload.get("work_run_id"),64)
     except (ValueError, TypeError) as exc:
-        return JSONResponse({"error": str(exc)}, 400)
+        return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         exists = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
         if not exists:
-            return JSONResponse({"error": "company not found"}, 404)
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"observations cannot be added to a closed work run"},409)
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_company_observations
-            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (item_id,company_id,fact_type,value_text,value_num,_clean(payload.get("source_name"),120),
-             evidence_url,confidence,observed_at,_now())
+            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,
+             observed_at,created_at,work_run_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (item_id,company_id,fact_type,value_text,value_num,source_name,
+             evidence_url,confidence,observed_at,_now(),run["id"] if run else "")
         )
         await db.commit()
-        return {"id": item_id, "success": True}
+        return {"id":item_id,"success":True,"company_id":company_id,
+                "work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
