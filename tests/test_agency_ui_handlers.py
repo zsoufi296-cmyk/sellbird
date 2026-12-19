@@ -11,12 +11,13 @@ def test_inline_dashboard_handlers_exist():
     html = (ROOT / "sellbird" / "web" / "index.html").read_text(encoding="utf-8")
     javascript = (ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
     handlers = set()
-    for attribute in ("onclick", "onchange", "oninput", "onsubmit"):
-        handlers.update(re.findall(
-            rf"\b{attribute}=[\\"']\s*([A-Za-z_$][\w$]*)\s*\(",
-            html,
-            flags=re.IGNORECASE,
-        ))
+    for source in (html, javascript):
+        for attribute in ("onclick", "onchange", "oninput", "onsubmit"):
+            handlers.update(re.findall(
+                rf"\\b{attribute}=[\\\"']\\s*([A-Za-z_$][\\w$]*)\\s*\\(",
+                source,
+                flags=re.IGNORECASE,
+            ))
     functions = set(re.findall(
         r"(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(",
         javascript,
@@ -27,6 +28,6 @@ def test_inline_dashboard_handlers_exist():
 
 def test_agency_client_and_project_screens_have_loaders():
     javascript = (ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
-    for name in ("loadAgencyClients", "loadAgencyProjects", "addAgencyClient",
+    for name in ("loadAgencyClients", "loadAgencyProjects", "loadCompanies", "showAgencyWebsiteVersions", "addAgencyClient",
                  "addAgencyProject", "addAgencyTask"):
         assert re.search(rf"(?:async\s+)?function\s+{name}\s*\(", javascript), name
