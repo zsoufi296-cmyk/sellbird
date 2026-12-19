@@ -19,6 +19,7 @@
 - No API key is needed. Model download is a separate user-initiated step.
 - The model receives only the brief fields entered in the form.
 - Model output is reduced to plain text fields and inserted as GrapesJS text components; it is not treated as executable HTML. Missing or empty required copy fields are rejected; the generator no longer fills them with generic placeholder marketing text.
+- Service names are copied from the verified brief after generation; the model cannot add or rename services. Contact links are copied from the supplied verified email/phone, not model output.
 - Generated claims may be wrong. Verify services, credentials, prices and location before any future publication. Public contact links are taken only from the operator-supplied email/phone fields; the model cannot invent contact channels.
 - The feature creates a local editable draft only. It does not publish, deploy, buy a domain, send a message or contact a customer.
 
