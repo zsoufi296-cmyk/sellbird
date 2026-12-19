@@ -1745,6 +1745,13 @@ async def run_discovery(
     if provider is None:
         raise ValueError(f"unknown discovery provider: {provider_key!r}")
 
+    try:
+        max_spend = float(max_spend)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_spend must be a finite non-negative number") from exc
+    if not math.isfinite(max_spend) or max_spend < 0:
+        raise ValueError("max_spend must be a finite non-negative number")
+
     queries = queries or build_queries(config)
     if provider.needs_coordinates:
         queries = await resolve_coordinates(state, queries)
