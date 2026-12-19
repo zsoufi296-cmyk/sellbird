@@ -2798,6 +2798,8 @@ class StateManager:
                     or len(set(attachment_ids)) != len(attachment_ids)
                 ):
                     return False, "saved message attachment list is invalid"
+                if attachment_ids:
+                    return False, "the configured mail provider interface is plain-text only; messages with attachments cannot be sent"
                 for attachment_id in attachment_ids:
                     if not isinstance(attachment_id, str):
                         return False, "saved message attachment list contains an invalid identifier"
