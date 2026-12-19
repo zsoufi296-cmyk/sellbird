@@ -185,6 +185,7 @@ async def update_appointment(appointment_id: str, request: Request):
                 (appointment_id, row["end_at"], row["start_at"])
             )).fetchone()
             if conflict:
+                await db.rollback()
                 return JSONResponse({
                     "error": "time conflict with an existing planned appointment",
                     "conflict": dict(conflict)
