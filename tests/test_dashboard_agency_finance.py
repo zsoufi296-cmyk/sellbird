@@ -103,3 +103,27 @@ def test_invoice_validation_and_client_project_ownership(client, finance_env):
     }).status_code == 404
     assert client.patch("/api/agency/invoices/missing", json={"status": "paid"}).status_code == 404
     assert client.get("/api/agency/invoices?status=unknown").status_code == 400
+
+
+def test_invoice_due_date_cannot_precede_issue_date(client, finance_env):
+    response = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "title": "Date validation",
+        "issue_date": "2027-04-02",
+        "due_date": "2027-04-01",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    })
+    assert response.status_code == 400
+    assert "earlier than issue_date" in response.json()["error"]
+
+
+def test_invoice_cannot_skip_approval_or_reopen_void(client, finance_env):
+    created = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "title": "Lifecycle",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    }).json()
+    invoice_id = created["id"]
+    assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "paid"}).status_code == 400
+    assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "void"}).status_code == 200
+    assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "draft"}).status_code == 400
