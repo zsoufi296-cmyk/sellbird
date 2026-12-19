@@ -111,6 +111,9 @@ async def upload_asset(request: Request):
     if not client_id or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"success": False, "message": "client_id and a file are required."}, 400)
 
+    if getattr(upload, "size", None) is not None and upload.size > MAX_UPLOAD_BYTES:
+        await upload.close()
+        return JSONResponse({"success": False, "message": "Upload exceeds the 8 MB limit."}, 413)
     original_name = Path(_clean(getattr(upload, "filename", ""), 180)).name
     extension = Path(original_name).suffix.lower()
     content = await upload.read(MAX_UPLOAD_BYTES + 1)
