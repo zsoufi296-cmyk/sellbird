@@ -1,4 +1,6 @@
 """Advanced internal agency workspace records. No external side effects."""
+import json
+import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -31,13 +33,84 @@ async def dbopen():
  CREATE TABLE IF NOT EXISTS agency_proposals(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id),project_id TEXT REFERENCES agency_projects(id),title TEXT NOT NULL,status TEXT DEFAULT 'draft',currency TEXT DEFAULT 'USD',total_minor INTEGER DEFAULT 0,items_json TEXT DEFAULT '[]',notes TEXT DEFAULT '',valid_until TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
  CREATE TABLE IF NOT EXISTS agency_onboarding_items(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',status TEXT DEFAULT 'todo',sort_order INTEGER DEFAULT 0,completed_at TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
  CREATE INDEX IF NOT EXISTS idx_onboarding_client ON agency_onboarding_items(client_id,sort_order);
+ CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_projects_id_client ON agency_projects(id,client_id);
+ CREATE TABLE IF NOT EXISTS agency_client_services(
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  service_id TEXT NOT NULL REFERENCES agency_services(id),
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(id,client_id,project_id),
+  FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id) ON DELETE CASCADE
+ );
+ CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_service
+  ON agency_client_services(client_id,project_id,service_id);
+ CREATE INDEX IF NOT EXISTS idx_agency_client_services_project
+  ON agency_client_services(client_id,project_id,active);
+ CREATE TABLE IF NOT EXISTS agency_work_runs(
+  id TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  client_service_id TEXT NOT NULL,
+  run_type TEXT NOT NULL CHECK(run_type IN ('research','website','automation','delivery','other')),
+  title TEXT NOT NULL,
+  query TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'created' CHECK(status IN ('created','running','completed','failed','cancelled')),
+  input_json TEXT NOT NULL DEFAULT '{}',
+  result_summary TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  started_at TEXT NOT NULL DEFAULT '',
+  completed_at TEXT NOT NULL DEFAULT '',
+  UNIQUE(id,client_id,project_id,client_service_id),
+  FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id),
+  FOREIGN KEY(client_service_id,client_id,project_id)
+   REFERENCES agency_client_services(id,client_id,project_id)
+ );
+ CREATE INDEX IF NOT EXISTS idx_agency_work_runs_client
+  ON agency_work_runs(client_id,project_id,created_at DESC);
+ CREATE INDEX IF NOT EXISTS idx_agency_work_runs_service
+  ON agency_work_runs(client_service_id,status,created_at DESC);
+ CREATE TABLE IF NOT EXISTS agency_run_artifacts(
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  client_service_id TEXT NOT NULL,
+  artifact_type TEXT NOT NULL CHECK(artifact_type IN
+   ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
+  artifact_key TEXT NOT NULL,
+  record_id TEXT NOT NULL DEFAULT '',
+  content_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE(run_id,artifact_type,artifact_key),
+  FOREIGN KEY(run_id,client_id,project_id,client_service_id)
+   REFERENCES agency_work_runs(id,client_id,project_id,client_service_id) ON DELETE CASCADE
+ );
+ CREATE INDEX IF NOT EXISTS idx_agency_run_artifacts_client
+  ON agency_run_artifacts(client_id,project_id,run_id,created_at);
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_active_service
+ BEFORE INSERT ON agency_work_runs
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
+  WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
+   AND s.project_id=NEW.project_id AND s.active=1 AND v.active=1
+ )
+ BEGIN SELECT RAISE(ABORT,'work run must use an active service assigned to its client and project'); END;
  """)
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
 def datecheck(v):
- v=clean(v,10)
- if v: date.fromisoformat(v)
- return v
+ if v is None or v == "":
+  return ""
+ if not isinstance(v,str):
+  raise ValueError("date must be an ISO YYYY-MM-DD string")
+ value=v.strip()
+ parsed=date.fromisoformat(value)
+ if parsed.isoformat()!=value:
+  raise ValueError("date must use the canonical YYYY-MM-DD format")
+ return value
 @router.get("/milestones")
 async def milestones(project_id:str=""):
  d=await dbopen()
@@ -289,4 +362,225 @@ async def update_contract(contract_id:str,r:Request):
   await d.commit()
   return {"success":True,"status":status,
    "message":"Acceptance was recorded manually; this is not an electronic signature and nothing was sent."}
+ finally: await d.close()
+
+
+# Client-scoped service execution. Every run is a separate operation and every
+# output is attached to the exact client, project, service assignment and run.
+_RUN_TYPES={"research","website","automation","delivery","other"}
+_ARTIFACT_TYPES={"research_report","website","proposal","invoice","contract","message","attachment","automation","other"}
+_EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+
+@router.get("/client-services")
+async def list_client_services(client_id:str,project_id:str=""):
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_clients",client_id):
+   return JSONResponse({"error":"client not found"},404)
+  q="""SELECT cs.*,s.name AS service_name,s.category,s.currency,s.price_minor,s.billing_type
+       FROM agency_client_services cs JOIN agency_services s ON s.id=cs.service_id
+       WHERE cs.client_id=?"""
+  params=[client_id]
+  if project_id:
+   q+=" AND cs.project_id=?"; params.append(project_id)
+  q+=" ORDER BY s.category,s.name,cs.created_at"
+  rows=await (await d.execute(q,tuple(params))).fetchall()
+  return {"items":[dict(x) for x in rows]}
+ finally: await d.close()
+
+
+@router.post("/client-services")
+async def assign_client_service(r:Request):
+ x=await r.json(); client_id=clean(x.get("client_id"),64)
+ project_id=clean(x.get("project_id"),64); service_id=clean(x.get("service_id"),64)
+ if not client_id or not project_id or not service_id:
+  return JSONResponse({"error":"client_id, project_id and service_id are required"},400)
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_clients",client_id):
+   return JSONResponse({"error":"client not found"},404)
+  project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(project_id,))).fetchone()
+  if not project:return JSONResponse({"error":"project not found"},404)
+  if project["client_id"]!=client_id:
+   return JSONResponse({"error":"project does not belong to this client"},400)
+  service=await (await d.execute("SELECT id,active FROM agency_services WHERE id=?",(service_id,))).fetchone()
+  if not service:return JSONResponse({"error":"service not found"},404)
+  if not service["active"]:return JSONResponse({"error":"inactive services cannot be assigned"},400)
+  old=await (await d.execute("""SELECT id,active FROM agency_client_services
+    WHERE client_id=? AND project_id=? AND service_id=?""",(client_id,project_id,service_id))).fetchone()
+  if old:
+   if not old["active"]:return JSONResponse({"error":"this service assignment is inactive; create a new service assignment instead"},409)
+   return {"item":{"id":old["id"],"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":False}
+  i=ident(); stamp=now()
+  await d.execute("""INSERT INTO agency_client_services
+   (id,client_id,project_id,service_id,active,created_at,updated_at)
+   VALUES(?,?,?,?,1,?,?)""",(i,client_id,project_id,service_id,stamp,stamp))
+  await d.commit()
+  return {"item":{"id":i,"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":True}
+ finally: await d.close()
+
+
+@router.get("/work-runs")
+async def list_work_runs(client_id:str,project_id:str="",client_service_id:str=""):
+ d=await dbopen()
+ try:
+  if not await exists(d,"agency_clients",client_id):
+   return JSONResponse({"error":"client not found"},404)
+  clauses=["client_id=?"]; params=[client_id]
+  if project_id: clauses.append("project_id=?"); params.append(project_id)
+  if client_service_id: clauses.append("client_service_id=?"); params.append(client_service_id)
+  rows=await (await d.execute(
+   "SELECT * FROM agency_work_runs WHERE "+" AND ".join(clauses)+" ORDER BY created_at DESC,id",
+   tuple(params))).fetchall()
+  return {"items":[dict(x) for x in rows],"total":len(rows)}
+ finally: await d.close()
+
+
+@router.post("/work-runs")
+async def create_work_run(r:Request):
+ x=await r.json()
+ client_id=clean(x.get("client_id"),64); project_id=clean(x.get("project_id"),64)
+ assignment_id=clean(x.get("client_service_id"),64); run_type=clean(x.get("run_type","research"),24)
+ title=clean(x.get("title") or x.get("query"),180); query=clean(x.get("query"),4000)
+ source_input=x.get("input",{})
+ if not isinstance(source_input,dict) or len(json.dumps(source_input,ensure_ascii=False))>100000:
+  return JSONResponse({"error":"input must be an object no larger than 100 KB"},400)
+ if not client_id or not project_id or not assignment_id or not title or run_type not in _RUN_TYPES:
+  return JSONResponse({"error":"client, project, assigned service, title and a valid run_type are required"},400)
+ d=await dbopen()
+ try:
+  row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.active,v.active AS service_active
+   FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id WHERE s.id=?""",(assignment_id,))).fetchone()
+  if not row:return JSONResponse({"error":"service assignment not found"},404)
+  if row["client_id"]!=client_id or row["project_id"]!=project_id:
+   return JSONResponse({"error":"service assignment does not belong to this client and project"},400)
+  if not row["active"] or not row["service_active"]:
+   return JSONResponse({"error":"service assignment is inactive"},400)
+  run_id=ident(); stamp=now()
+  try:
+   await d.execute("""INSERT INTO agency_work_runs
+    (id,client_id,project_id,client_service_id,run_type,title,query,status,input_json,created_at)
+    VALUES(?,?,?,?,?,?,?,'created',?,?)""",
+    (run_id,client_id,project_id,assignment_id,run_type,title,query,
+     json.dumps(source_input,ensure_ascii=False),stamp))
+  except aiosqlite.IntegrityError as e:
+   return JSONResponse({"error":"work run ownership validation failed"},400)
+  await d.commit()
+  result=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  return {"run":dict(result),"message":"A separate client-scoped work run was created. No external action was taken."}
+ finally: await d.close()
+
+
+async def _validate_run_record(d,run,artifact_type,record_id):
+ if artifact_type in {"research_report","message","automation","other"}:
+  if record_id:return False,"this artifact type stores its content in the run artifact; record_id must be empty"
+  return True,""
+ if not record_id:return False,"record_id is required for this linked artifact type"
+ table_sql={
+  "website":("""SELECT p.client_id,p.id AS project_id FROM agency_websites w
+               JOIN agency_projects p ON p.id=w.project_id WHERE w.id=?""",(record_id,)),
+  "proposal":("SELECT client_id,project_id FROM agency_proposals WHERE id=?",(record_id,)),
+  "invoice":("SELECT client_id,project_id FROM agency_invoices WHERE id=?",(record_id,)),
+  "contract":("SELECT client_id,project_id FROM agency_contracts WHERE id=?",(record_id,)),
+  "attachment":("SELECT client_id,project_id FROM agency_assets WHERE id=?",(record_id,)),
+ }
+ try:
+  row=await (await d.execute(table_sql[artifact_type][0],table_sql[artifact_type][1])).fetchone()
+ except aiosqlite.OperationalError:
+  return False,"the referenced artifact store is not initialized"
+ if not row:return False,f"{artifact_type} record not found"
+ if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
+  return False,f"{artifact_type} does not belong to this run's client and project"
+ return True,""
+
+
+@router.post("/work-runs/{run_id}/artifacts")
+async def create_run_artifact(run_id:str,r:Request):
+ x=await r.json(); artifact_type=clean(x.get("artifact_type"),32)
+ record_id=clean(x.get("record_id"),64)
+ content=x.get("content",{})
+ if artifact_type not in _ARTIFACT_TYPES or not isinstance(content,dict):
+  return JSONResponse({"error":"a valid artifact_type and content object are required"},400)
+ try: content_json=json.dumps(content,ensure_ascii=False,separators=(",",":"))
+ except (TypeError,ValueError): return JSONResponse({"error":"content must be valid JSON"},400)
+ if len(content_json.encode("utf-8"))>500000:
+  return JSONResponse({"error":"artifact content exceeds 500 KB"},413)
+ if artifact_type=="message":
+  recipient=clean(content.get("recipient_email"),254)
+  subject=clean(content.get("subject"),250)
+  body=content.get("body")
+  if not _EMAIL_RE.fullmatch(recipient) or not subject or not isinstance(body,str) or not body.strip():
+   return JSONResponse({"error":"message drafts require a valid recipient_email, subject and body"},400)
+  content={**content,"recipient_email":recipient,"subject":subject,"body":body[:30000],"status":"draft"}
+  content_json=json.dumps(content,ensure_ascii=False,separators=(",",":"))
+ d=await dbopen()
+ try:
+  run=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  if not run:return JSONResponse({"error":"work run not found"},404)
+  if run["status"] not in {"created","running"}:
+   return JSONResponse({"error":"artifacts cannot be added to a closed work run"},409)
+  valid,reason=await _validate_run_record(d,run,artifact_type,record_id)
+  if not valid:return JSONResponse({"error":reason},400)
+  key=clean(x.get("artifact_key"),120) or ident()
+  artifact_id=ident()
+  try:
+   await d.execute("""INSERT INTO agency_run_artifacts
+    (id,run_id,client_id,project_id,client_service_id,artifact_type,artifact_key,record_id,content_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?)""",
+    (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],
+     artifact_type,key,record_id,content_json,now()))
+  except aiosqlite.IntegrityError:
+   return JSONResponse({"error":"artifact key already exists for this run and type, or run ownership validation failed"},409)
+  await d.commit()
+  return {"id":artifact_id,"run_id":run_id,"artifact_type":artifact_type,"artifact_key":key,
+          "record_id":record_id,"message":"Artifact stored against this exact client, project, service and run."}
+ finally: await d.close()
+
+
+@router.get("/work-runs/{run_id}/artifacts")
+async def list_run_artifacts(run_id:str):
+ d=await dbopen()
+ try:
+  run=await (await d.execute("SELECT id,client_id,project_id,client_service_id FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  if not run:return JSONResponse({"error":"work run not found"},404)
+  rows=await (await d.execute("""SELECT * FROM agency_run_artifacts
+    WHERE run_id=? AND client_id=? AND project_id=? AND client_service_id=?
+    ORDER BY created_at,id""",(run_id,run["client_id"],run["project_id"],run["client_service_id"]))).fetchall()
+  items=[]
+  for row in rows:
+   item=dict(row)
+   try:item["content"]=json.loads(item.pop("content_json"))
+   except (TypeError,ValueError):item["content"]={}
+   items.append(item)
+  return {"items":items,"total":len(items)}
+ finally: await d.close()
+
+
+@router.patch("/work-runs/{run_id}")
+async def update_work_run(run_id:str,r:Request):
+ x=await r.json(); d=await dbopen()
+ try:
+  old=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  if not old:return JSONResponse({"error":"work run not found"},404)
+  status=clean(x.get("status",old["status"]),20)
+  transitions={"created":{"created","running","failed","cancelled"},
+               "running":{"running","completed","failed","cancelled"},
+               "completed":{"completed"},"failed":{"failed"},"cancelled":{"cancelled"}}
+  if status not in transitions.get(old["status"],set()):
+   return JSONResponse({"error":f"work run cannot transition from {old['status']} to {status}"},400)
+  if status=="completed":
+   required={"research":"research_report","website":"website","automation":"automation"}
+   required_type=required.get(old["run_type"])
+   if required_type:
+    found=await (await d.execute("SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type=? LIMIT 1",(run_id,required_type))).fetchone()
+    if not found:return JSONResponse({"error":f"a {required_type} artifact is required before completing this run"},409)
+  stamp=now()
+  started_at=old["started_at"] or (stamp if status=="running" else "")
+  completed_at=stamp if status in {"completed","failed","cancelled"} else old["completed_at"]
+  summary=clean(x.get("result_summary",old["result_summary"]),4000)
+  await d.execute("UPDATE agency_work_runs SET status=?,started_at=?,completed_at=?,result_summary=? WHERE id=?",
+   (status,started_at,completed_at,summary,run_id))
+  await d.commit()
+  return {"success":True,"status":status,"started_at":started_at,"completed_at":completed_at}
  finally: await d.close()
