@@ -2562,6 +2562,31 @@ async function loadAgencyWebsites() {
       jsq(w.id) + ')">Versions</button></div></td></tr>').join('') + '</tbody></table></div>';
 }
 
+async function showAgencyWebsiteVersions(websiteId) {
+  const panel = document.getElementById('agency-website-version-history');
+  if (!panel) return;
+  panel.innerHTML = '<span class="skel"></span>';
+  const versions = await api('/api/agency/websites/' + encodeURIComponent(websiteId) + '/versions');
+  if (!Array.isArray(versions)) {
+    panel.innerHTML = offlineState();
+    return;
+  }
+  if (!versions.length) {
+    panel.innerHTML = emptyState(icon('history'), 'No saved versions', 'This website has no version history yet.');
+    return;
+  }
+  panel.innerHTML = '<section class="sec"><div class="row" style="justify-content:space-between;align-items:center"><h3>Website version history</h3><button class="btn btn-ghost btn-sm" type="button" onclick="closeAgencyWebsiteVersions()">Close</button></div>' +
+    '<div class="table-card"><table><thead><tr><th>Version</th><th>Saved</th><th>Change note</th></tr></thead><tbody>' +
+    versions.map(v => '<tr><td><b>v' + Number(v.version || 0) + '</b></td><td>' + escHtml(v.created_at || '—') + '</td><td>' + escHtml(v.change_note || 'Saved draft') + '</td></tr>').join('') +
+    '</tbody></table></div></section>';
+  panel.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+
+function closeAgencyWebsiteVersions() {
+  const panel = document.getElementById('agency-website-version-history');
+  if (panel) panel.innerHTML = '';
+}
+
 async function addAgencyWebsite() {
   const projectId = document.getElementById('website-project').value;
   const name = document.getElementById('website-name').value.trim();
@@ -2821,6 +2846,20 @@ function addAgencyWebsitePage() {
   });
   if (page) agencyWebsiteEditor.Pages.select(page);
   refreshAgencyWebsitePages();
+}
+
+async function loadCompanies() {
+  companyDrill = false;
+  const el = document.getElementById('companies-list');
+  if (el) el.innerHTML = '<span class="skel"></span><span class="skel"></span>';
+  const rows = await api('/api/companies');
+  if (!Array.isArray(rows)) {
+    if (el) el.innerHTML = offlineState();
+    return;
+  }
+  _companies = rows;
+  _companiesPage = 0;
+  renderCompaniesPage(0);
 }
 
 function renderCompaniesPage(page) {
