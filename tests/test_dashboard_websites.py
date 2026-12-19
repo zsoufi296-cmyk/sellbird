@@ -147,6 +147,7 @@ def test_local_model_website_generation_creates_editable_mult_page_draft(client,
             "description": "A local property agency helping people buy and sell homes.",
             "services": ["Buying", "Selling", "Valuation"],
             "location": "Algiers",
+            "contact_email": "hello@acme.example",
         },
     })
     assert response.status_code == 201
@@ -217,7 +218,7 @@ def test_local_site_generator_validates_model_and_builds_text_only_pages():
             "business_name": "Acme", "services": ["Consulting"]
         }, "../not-a-model")
     project = site_generator.build_project_data(
-        {"business_name": "Acme", "location": "Dubai"},
+        {"business_name": "Acme", "location": "Dubai", "contact_email": "hello@acme.example"},
         {
             "headline": "Clear headline",
             "subheadline": "A clear introduction.",
