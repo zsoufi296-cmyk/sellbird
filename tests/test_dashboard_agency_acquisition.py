@@ -1577,3 +1577,20 @@ def test_prospect_demo_requires_verified_public_contact_before_model_call(client
     )
     assert response.status_code == 400
     assert "verified public contact" in response.json()["error"]
+
+
+def test_demo_preview_renderer_keeps_only_validated_mailto_and_tel_links():
+    rendered = prospect_demos._safe_node({
+        "tagName": "div",
+        "components": [
+            {"tagName": "a", "attributes": {"href": "mailto:hello@acme.example"},
+             "components": [{"type": "textnode", "content": "Email"}]},
+            {"tagName": "a", "attributes": {"href": "tel:+15550101234"},
+             "components": [{"type": "textnode", "content": "Call"}]},
+            {"tagName": "a", "attributes": {"href": "mailto:javascript:alert(1)"},
+             "components": [{"type": "textnode", "content": "Unsafe"}]},
+        ],
+    })
+    assert 'href="mailto:hello@acme.example"' in rendered
+    assert 'href="tel:+15550101234"' in rendered
+    assert "javascript:" not in rendered
