@@ -442,7 +442,7 @@ def test_which_configs_send_through_quiet_hours():
     from sellbird.main import sends_through_quiet_hours
 
     def cfg(**email):
-        return SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", **email}})
+        return SellbirdConfig(**BASE, channels={"email": {"provider": "gmail", "enabled": True, **email}})
     assert sends_through_quiet_hours(cfg(send_window={}))
     assert not sends_through_quiet_hours(cfg())
     assert not sends_through_quiet_hours(cfg(send_window={"recipient_timezone": False}))
