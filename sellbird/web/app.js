@@ -6597,7 +6597,12 @@ async function loadAgencyRunWorkspace(){
   if(previousAssignment&&assignments.items.some(a=>a.id===previousAssignment))assignmentSelect.value=previousAssignment;
   else if(assignments.items.length)assignmentSelect.value=assignments.items[0].id;
  }
- renderAgencyWorkRuns(runs.items);
+ const visibleRuns=runs.items.slice(0,50);
+ const runsWithArtifacts=await Promise.all(visibleRuns.map(async run=>{
+  const saved=await api('/api/agency/work-runs/'+encodeURIComponent(run.id)+'/artifacts');
+  return {...run,_artifacts:saved&&Array.isArray(saved.items)?saved.items:[]};
+ }));
+ renderAgencyWorkRuns(runsWithArtifacts);
 }
 
 function renderAgencyWorkRuns(items){
@@ -6616,6 +6621,11 @@ function renderAgencyWorkRuns(items){
   if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="personalizeAgencyRun('+jsq(run.id)+','+jsq(companyId)+')">Create drafts</button>');
   if(open&&run.run_type==='research') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button>');
   if(open) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button>');
+  if(open) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="linkAgencyRunDeliverable('+jsq(run.id)+')">Link deliverable</button>');
+  if(run.status==='completed'){
+   const drafts=(run._artifacts||[]).filter(item=>item.artifact_type==='message');
+   drafts.forEach(item=>actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(item.id)+')">Queue message for approval</button>'));
+  }
   if(run.status==='running') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'completed\\')">Complete</button>');
   return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions.join(' ')+'</td></tr>';
  }).join('')+'</tbody></table></div>';
@@ -6685,6 +6695,27 @@ async function addAgencyRunReport(runId){
  showToast('Research report saved to this exact operation.','success');
  await loadAgencyRunWorkspace();
 }
+async function linkAgencyRunDeliverable(runId){
+ const artifact_type=(window.prompt('Deliverable type: website, proposal, invoice, contract or attachment')||'').trim().toLowerCase();
+ if(!['website','proposal','invoice','contract','attachment'].includes(artifact_type)){
+  showToast('Choose a supported deliverable type.','error');return;
+ }
+ const record_id=(window.prompt('Enter the existing deliverable ID from this same client project:')||'').trim();
+ if(!record_id)return;
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/artifacts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  artifact_type,record_id,artifact_key:artifact_type+'-'+record_id
+ })});
+ if(!result||!result.id){showToast(failMsg(result,'Deliverable was not linked. Confirm that it belongs to this exact client project.'),'error');return;}
+ showToast('Deliverable linked to this exact client operation.','success');
+ await loadAgencyRunWorkspace();
+}
+async function queueAgencyRunMessage(runId,artifactId){
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/messages/'+encodeURIComponent(artifactId)+'/queue',{method:'POST'});
+ if(!result||!result.outbox_id){showToast(failMsg(result,'Message was not queued. Verify the contact email and check whether it was already queued.'),'error');return;}
+ showToast('Message placed in the outbox for your approval. Nothing was sent.','success');
+ await loadAgencyRunWorkspace();
+}
+
 async function addAgencyRunMessageDraft(runId){
  const recipient_email=window.prompt('Recipient email address:');if(!recipient_email||!recipient_email.trim())return;
  const subject=window.prompt('Message subject:');if(!subject||!subject.trim())return;
