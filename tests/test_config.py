@@ -71,3 +71,7 @@ def test_repository_config_keeps_email_sending_disabled_until_explicit_opt_in():
         data = yaml.safe_load(handle)
     assert data["channels"]["email"]["enabled"] is False
     assert data["channels"]["email"]["require_approval"] is True
+    config = SellbirdConfig(**data)
+    assert config.product.name == "AI Business System Services"
+    assert config.icp.industries == ["Real Estate", "Financial Advisory"]
+    assert config.persona.email == ""
