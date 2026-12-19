@@ -1469,6 +1469,8 @@ async def _scan_public_site(raw_url: str):
                 _fetch_public_html,page_url,overall_deadline=deadline,deadline=deadline
             )
             elapsed_ms = int((time.monotonic()-page_started)*1000)
+            final_parts = urlsplit(final_url)
+            final_url = final_parts._replace(path=final_parts.path or "/").geturl()
             final_key = _scan_page_key(final_url)
             if final_key in scanned:
                 continue
