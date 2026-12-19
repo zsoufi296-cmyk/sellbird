@@ -155,8 +155,18 @@ async def edit_proposal(i:str,r:Request):
  if status not in {"draft","approved","rejected","expired"}:return JSONResponse({"error":"invalid proposal status"},400)
  d=await dbopen()
  try:
-  if not await exists(d,"agency_proposals",i):return JSONResponse({"error":"proposal not found"},404)
-  await d.execute("UPDATE agency_proposals SET status=?,notes=?,updated_at=? WHERE id=?",(status,clean(x.get("notes"),5000),now(),i)); await d.commit()
+  row=await (await d.execute("SELECT status,notes FROM agency_proposals WHERE id=?",(i,))).fetchone()
+  if not row:return JSONResponse({"error":"proposal not found"},404)
+  allowed_transitions={
+   "draft":{"draft","approved","rejected","expired"},
+   "approved":{"approved","expired"},
+   "rejected":{"rejected"},
+   "expired":{"expired"},
+  }
+  if status not in allowed_transitions.get(row["status"],set()):
+   return JSONResponse({"error":f"proposal cannot transition from {row['status']} to {status}"},400)
+  notes=clean(x.get("notes",row["notes"]),5000)
+  await d.execute("UPDATE agency_proposals SET status=?,notes=?,updated_at=? WHERE id=?",(status,notes,now(),i)); await d.commit()
   return {"success":True,"status":status,"message":"Internal status only; no client notification sent."}
  finally:await d.close()
 @router.get("/onboarding")
