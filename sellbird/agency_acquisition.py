@@ -147,6 +147,20 @@ async def _db():
     CREATE INDEX IF NOT EXISTS idx_agency_run_items_company
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
+    # Additive, backward-compatible run ownership columns. Legacy company-level
+    # records retain an empty work_run_id and are never silently assigned to a run.
+    run_owned_tables = (
+        "agency_company_observations", "agency_website_audits",
+        "agency_lead_decisions", "agency_personalization_drafts",
+        "agency_research_briefs",
+    )
+    for table in run_owned_tables:
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "work_run_id" not in columns:
+            await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+        await db.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_work_run ON {table}(work_run_id, company_id, created_at DESC)"
+        )
     cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
     if "source_run_id" not in cost_columns:
         try:
@@ -158,6 +172,34 @@ async def _db():
                 raise
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_cost_source_run ON agency_cost_events(source_run_id) WHERE source_run_id != ''")
     return db
+
+
+async def _validate_work_run(db, work_run_id: str, company_id: str):
+    """Return a client-scoped run or None; reject missing/cross-company links."""
+    run_id = _clean(work_run_id, 64)
+    if not run_id:
+        return None
+    try:
+        row = await (await db.execute(
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,
+                      r.run_type,r.status,ac.company_id
+               FROM agency_work_runs r
+               JOIN agency_clients ac ON ac.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,),
+        )).fetchone()
+    except aiosqlite.OperationalError:
+        return JSONResponse({"error":"client work-run workspace is not initialized"},409)
+    if not row:
+        return JSONResponse({"error":"work run not found or is not linked to an agency client"},404)
+    if row["company_id"] != company_id:
+        return JSONResponse({"error":"work run belongs to a different company/client"},400)
+    return dict(row)
+
+
+def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
+    value = _clean(work_run_id, 64)
+    return (f" AND {column}=?", [value]) if value else ("", [])
 
 
 def _lead_dict(row):
