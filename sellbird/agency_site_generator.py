@@ -58,7 +58,6 @@ def _validate_copy(payload):
             + ". Refine the brief or choose a capable local model and try again."
         )
 
-    cleaned["services"] = services
     return cleaned
 
 
