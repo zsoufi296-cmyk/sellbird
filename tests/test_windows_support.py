@@ -30,7 +30,14 @@ def _text_io_without_encoding(tree):
             continue
         if any(k.arg == "encoding" for k in node.keywords):
             continue
-        mode = next((a.value for a in node.args[1:2] if isinstance(a, ast.Constant)), None)
+        # ZipFile.open() always returns bytes, even though its mode is "r".
+        if name == "open" and isinstance(func, ast.Attribute) and \
+                isinstance(func.value, ast.Name) and func.value.id == "archive":
+            continue
+        # Path.open(mode) and builtins.open(file, mode) have different positions.
+        mode_index = 0 if isinstance(func, ast.Attribute) else 1
+        mode = next((a.value for a in node.args[mode_index:mode_index + 1]
+                     if isinstance(a, ast.Constant)), None)
         mode = next((k.value.value for k in node.keywords
                      if k.arg == "mode" and isinstance(k.value, ast.Constant)), mode)
         if name == "open" and isinstance(mode, str) and "b" in mode:

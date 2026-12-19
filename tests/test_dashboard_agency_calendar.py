@@ -1,0 +1,122 @@
+"""Protected API tests for internal agency appointment planning."""
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+import sellbird.agency_advanced as advanced
+import sellbird.agency_calendar as calendar
+import sellbird.agency_finance as finance
+import sellbird.dashboard as dash
+from sellbird.models.client import Client
+from sellbird.models.company import Company
+from sellbird.models.project import Project
+from sellbird.state import StateManager
+
+ORIGIN = "http://127.0.0.1:5555"
+
+
+@pytest.fixture
+def calendar_env(tmp_path, monkeypatch):
+    (tmp_path / "data").mkdir()
+    database = tmp_path / "data" / "sellbird.db"
+    monkeypatch.setattr(dash, "DB_PATH", database)
+    monkeypatch.setattr(advanced, "DB", database)
+    monkeypatch.setattr(finance, "DB", database)
+    monkeypatch.setattr(calendar, "DB", database)
+    dash.token_store.configure(tmp_path / "data" / "dashboard-token")
+
+    async def seed():
+        state = StateManager(db_path=str(database))
+        await state.init_db()
+        company = await state.add_company(Company(name="Calendar Test", domain="calendar.example"))
+        client_id = await state.add_client(Client(company_id=company, status="active"))
+        project_id = await state.add_project(Project(client_id=client_id, name="Website"))
+        return client_id, project_id
+
+    client_id, project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id}
+
+
+@pytest.fixture
+def client(calendar_env):
+    with TestClient(
+        dash.app,
+        base_url=ORIGIN,
+        headers={"Authorization": f"Bearer {calendar_env['token']}"},
+    ) as test:
+        yield test
+
+
+def test_internal_appointment_conflict_and_status(client, calendar_env):
+    payload = {
+        "client_id": calendar_env["client_id"],
+        "project_id": calendar_env["project_id"],
+        "title": "Project kickoff",
+        "start_at": "2027-03-01T10:00:00+01:00",
+        "end_at": "2027-03-01T11:00:00+01:00",
+    }
+    created = client.post("/api/agency/appointments", json=payload)
+    assert created.status_code == 200
+    appointment_id = created.json()["id"]
+    assert created.json()["start_at"] == "2027-03-01T09:00:00+00:00"
+
+    conflict = client.post("/api/agency/appointments", json={
+        **payload,
+        "start_at": "2027-03-01T09:30:00Z",
+        "end_at": "2027-03-01T10:30:00Z",
+    })
+    assert conflict.status_code == 409
+
+    listed = client.get("/api/agency/appointments?client_id=" + calendar_env["client_id"])
+    assert len(listed.json()["items"]) == 1
+    assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
+        "status": "cancelled"
+    }).json()["status"] == "cancelled"
+
+    allowed_after_cancel = client.post("/api/agency/appointments", json={
+        **payload,
+        "start_at": "2027-03-01T09:30:00Z",
+        "end_at": "2027-03-01T10:30:00Z",
+    })
+    assert allowed_after_cancel.status_code == 200
+    # Reopening the first cancelled appointment must not create a new overlap.
+    assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
+        "status": "planned"
+    }).status_code == 409
+
+
+def test_appointment_requires_timezone_and_valid_interval(client, calendar_env):
+    base = {
+        "client_id": calendar_env["client_id"], "title": "Review",
+        "start_at": "2027-03-01T10:00:00", "end_at": "2027-03-01T11:00:00",
+    }
+    assert client.post("/api/agency/appointments", json=base).status_code == 400
+    assert client.post("/api/agency/appointments", json={
+        **base, "start_at": "2027-03-01T11:00:00Z", "end_at": "2027-03-01T10:00:00Z"
+    }).status_code == 400
+    assert client.post("/api/agency/appointments", json={
+        **base, "start_at": "2027-03-01T10:00:00Z", "end_at": "2027-03-03T11:00:00Z"
+    }).status_code == 400
+    assert client.patch("/api/agency/appointments/missing", json={
+        "status": "completed"
+    }).status_code == 404
+
+
+def test_completed_appointment_does_not_block_a_new_plan(client, calendar_env):
+    base = {
+        "client_id": calendar_env["client_id"],
+        "title": "Completed review",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    }
+    first = client.post("/api/agency/appointments", json=base)
+    assert first.status_code == 200
+    appointment_id = first.json()["id"]
+    assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
+        "status": "completed"
+    }).status_code == 200
+    second = client.post("/api/agency/appointments", json={
+        **base, "title": "Replacement plan"
+    })
+    assert second.status_code == 200

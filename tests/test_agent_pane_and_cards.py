@@ -412,3 +412,14 @@ def test_the_setup_line_reads_as_one_sentence(client):  # noqa: F811
     if item:
         parts = item["detail"].split(", ")
         assert all(p[:1].islower() for p in parts[1:]), item["detail"]
+
+
+def test_agent_cannot_access_private_agency_crm_or_website_routes(agent):
+    # New dashboard routes stay user-only unless explicitly added to the agent allowlist.
+    assert agent.get("/api/agency/clients").status_code == 403
+    assert agent.get("/api/agency/projects").status_code == 403
+    assert agent.get("/api/agency/websites").status_code == 403
+    assert agent.post("/api/agency/clients", json={"company_id": "made-up"}).status_code == 403
+    assert agent.post("/api/agency/tasks", json={"project_id": "made-up", "title": "Task"}).status_code == 403
+    assert agent.post("/api/agency/websites/generate", json={}).status_code == 403
+    assert agent.post("/api/agency/assets").status_code == 403

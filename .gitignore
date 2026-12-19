@@ -58,3 +58,6 @@ sellbird.yaml.*
 harvey.local.yaml
 harvey.local.yaml.*
 harvey.yaml.*
+
+# Website editor build dependencies (generated vendor assets are intentionally reviewable)
+node_modules/

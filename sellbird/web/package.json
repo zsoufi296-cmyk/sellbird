@@ -1,0 +1,13 @@
+{
+  "name": "sellbird-dashboard-editor-assets",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned local browser assets for the Sellbird website studio.",
+  "scripts": {
+    "vendor:grapesjs": "node scripts/vendor-grapesjs.mjs"
+  },
+  "dependencies": {
+    "grapesjs": "0.23.9",
+    "jszip": "3.10.2"
+  }
+}

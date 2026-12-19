@@ -2081,3 +2081,24 @@ th.num .sortbtn { flex-direction: row-reverse; }
 @media (hover: hover) { .rail-more:hover { background: var(--hover); color: var(--fg); } }
 .rail-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @container app (max-width: 480px) { .rail-more { padding-left: 52px; } }
+
+/* Client website editor: isolated dashboard modal, draft-only actions. */
+.website-editor-dialog { width: min(96vw, 1500px); height: min(94vh, 980px); max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--fg); overflow: hidden; }
+.website-editor-dialog::backdrop { background: rgba(10, 14, 22, .72); backdrop-filter: blur(3px); }
+.website-editor-shell { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
+.website-editor-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.website-editor-heading { min-width: 0; }
+.website-editor-heading h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.website-editor-heading p { margin: 4px 0 0; color: var(--fg2); font-size: 12px; }
+.website-editor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
+.website-editor-canvas { flex: 1; min-height: 0; overflow: hidden; background: #f4f5f7; }
+.website-editor-canvas .gjs-editor { height: 100%; }
+.website-editor-footer { padding: 9px 16px; border-top: 1px solid var(--line); color: var(--fg2); font-size: 11px; }
+@media (max-width: 760px) {
+  .website-editor-dialog { width: 100vw; height: 100dvh; border-radius: 0; }
+  .website-editor-header { align-items: flex-start; flex-direction: column; padding: 10px; }
+  .website-editor-actions { justify-content: flex-start; width: 100%; }
+  .website-editor-actions .btn { padding: 7px 9px; }
+}
+
+.website-editor-page-select { width: 130px; min-width: 100px; padding: 7px 9px; font-size: 12px; }

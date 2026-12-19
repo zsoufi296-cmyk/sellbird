@@ -101,6 +101,9 @@ CHECK = textwrap.dedent('''
     web = os.path.join(os.path.dirname(sellbird.__file__), "web")
     assert os.path.exists(os.path.join(web, "app.js"))
     assert os.path.exists(os.path.join(web, "auth.js"))
+    assert os.path.exists(os.path.join(web, "vendor", "grapes.min.js"))
+    assert os.path.exists(os.path.join(web, "vendor", "jszip.min.js"))
+    assert os.path.exists(os.path.join(web, "vendor", "css", "grapes.min.css"))
     # The installed dashboard is locked: the token lives under WORK here.
     from fastapi.testclient import TestClient
     dash.token_store.configure(os.path.join(WORK, "data", "dashboard-token"))
@@ -109,6 +112,9 @@ CHECK = textwrap.dedent('''
     with TestClient(dash.app, base_url="http://127.0.0.1:5555") as c:
         assert c.get("/").status_code == 200 and token not in c.get("/").text
         assert c.get("/static/auth.js").status_code == 200
+        assert c.get("/static/vendor/grapes.min.js").status_code == 200
+        assert c.get("/static/vendor/jszip.min.js").status_code == 200
+        assert c.get("/static/vendor/css/grapes.min.css").status_code == 200
         assert c.get("/api/companies").status_code == 401
         assert c.get("/openapi.json").status_code == 401
         ok = {"Authorization": "Bearer " + token}

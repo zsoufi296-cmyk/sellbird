@@ -10,6 +10,11 @@ an SSH tunnel rather than exposing its port to the network.
 git clone https://github.com/ethanplusai/sellbird.git
 cd sellbird
 
+# Build the pinned browser assets in the checkout; the bind mount at /app
+# intentionally uses these host files instead of the image's copy.
+npm install --prefix sellbird/web
+npm run --prefix sellbird/web vendor:grapesjs
+
 # Create the credentials file only if you do not already have one.
 test -e .env || cp .env.example .env
 
@@ -26,7 +31,7 @@ docker compose logs sellbird
 # Open the private unlock link printed in the logs.
 ```
 
-Compose mounts the checkout directory at `/app`. Setup credentials, both YAML
+Compose mounts the checkout directory at `/app`; therefore the website editor assets must be generated in the checkout before `docker compose up` as shown above. Setup credentials, both YAML
 config files, training output, knowledge files, and `data/` remain in that
 checkout when containers are recreated. Directory mounting also permits atomic
 configuration saves; do not replace it with individual config-file mounts.

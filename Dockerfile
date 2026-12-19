@@ -1,3 +1,10 @@
+FROM node:20-slim AS website-assets
+WORKDIR /build/sellbird/web
+COPY sellbird/web/package.json ./
+COPY sellbird/web/scripts/vendor-grapesjs.mjs ./scripts/vendor-grapesjs.mjs
+RUN npm install --ignore-scripts \
+    && npm run vendor:grapesjs
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -31,6 +38,7 @@ RUN test "$SELLBIRD_UID" -gt 0 && test "$SELLBIRD_GID" -gt 0 \
 
 # Copy project (config/prompts are typically bind-mounted over these at runtime)
 COPY --chown=sellbird:sellbird sellbird/ sellbird/
+COPY --from=website-assets --chown=sellbird:sellbird /build/sellbird/web/vendor/ sellbird/web/vendor/
 COPY --chown=sellbird:sellbird prompts/ prompts/
 COPY --chown=sellbird:sellbird skills/ skills/
 COPY --chown=sellbird:sellbird sellbird.yaml .
