@@ -36,9 +36,10 @@ jobs:
         with:
           node-version: "20"
       - name: Install website studio browser assets
+        working-directory: sellbird/web
         run: |
-          npm install --prefix sellbird/web
-          npm run --prefix sellbird/web vendor:grapesjs
+          npm install
+          npm run vendor:grapesjs
       - name: Check dashboard JavaScript syntax
         run: node --check sellbird/web/app.js
       - name: Compile Python modules
