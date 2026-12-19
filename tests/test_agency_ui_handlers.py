@@ -14,7 +14,7 @@ def test_inline_dashboard_handlers_exist():
     for source in (html, javascript):
         for attribute in ("onclick", "onchange", "oninput", "onsubmit"):
             handlers.update(re.findall(
-                rf"""\\b{attribute}="\\s*([A-Za-z_$][\\w$]*)\\s*\\(""",
+                rf"""\b{attribute}="\s*([A-Za-z_$][\w$]*)\s*\(""",
                 source,
                 flags=re.IGNORECASE,
             ))
