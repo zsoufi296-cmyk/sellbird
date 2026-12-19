@@ -97,11 +97,18 @@ Open the private loopback link printed by the dashboard. Create a client and
 delivery project before creating a client website. The visual editor starts
 with blank pages rather than invented sample copy.
 
+If you have already installed and authenticated a Claude or Codex CLI, you may
+start the core agent loop in a second terminal with `sellbird run`. Keep the
+tracked email channel disabled; the loop can perform free research and draft
+work without outbound sending.
+
 For local AI copy generation, install/start Ollama and pull the selected model:
 
 ```bash
-ollama pull qwen2.5:3b
 ```
+
+Ensure the Ollama service is running locally (start it with `ollama serve` if
+it is not already running), then select `qwen2.5:3b` in the website generator.
 
 Enter a verified business name, industry, description, services and at least
 one verified public contact email or phone. Incomplete briefs and incomplete
