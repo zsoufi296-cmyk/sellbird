@@ -129,7 +129,8 @@ def generate_site_copy(brief, model="qwen2.5:3b"):
     )
     try:
         opener = build_opener(ProxyHandler({}))
-        with opener.open(request, timeout=90) as response:
+        open_url = opener.open
+        with open_url(request, timeout=90) as response:
             response_bytes = response.read(256 * 1024 + 1)
         if len(response_bytes) > 256 * 1024:
             raise ValueError("local model response exceeded the 256 KB safety limit")
