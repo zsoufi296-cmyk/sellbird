@@ -83,7 +83,8 @@ async def list_appointments(client_id: str = "", from_at: str = "", to_at: str =
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = await (await db.execute(
             "SELECT a.*,c.name AS client_name FROM agency_appointments a "
-            "JOIN agency_clients c ON c.id=a.client_id" + where +
+            "JOIN agency_clients ac ON ac.id=a.client_id "
+            "JOIN companies c ON c.id=ac.company_id" + where +
             " ORDER BY a.start_at", tuple(params)
         )).fetchall()
         return {"items": [dict(row) for row in rows]}
