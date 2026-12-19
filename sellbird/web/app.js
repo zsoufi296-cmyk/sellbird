@@ -2613,7 +2613,7 @@ async function generateAgencyWebsiteWithLocalModel() {
   button.disabled=false;
   if(!result||!result.success){showToast(failMsg(result,'Local website generation failed.'),'error');return;}
   ['website-name','website-slug','website-business','website-industry','website-audience','website-description','website-services','website-location','website-cta','website-contact-email','website-contact-phone'].forEach(id=>document.getElementById(id).value='');
-  showToast('Local model generated a four-page editable draft. Review every claim before publishing.','success');
+  showToast('Four-page draft generated with the supplied verified contact channel. Review every claim before publishing.','success');
   loadAgencyWebsites();
 }
 
