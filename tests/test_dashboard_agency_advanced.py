@@ -70,7 +70,11 @@ def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     assert proposal.json()["total_minor"]==300000
     pid=proposal.json()["id"]
     assert client.patch(f"/api/agency/proposals/{pid}",json={"status":"approved"}).json()["status"]=="approved"
-    assert client.get("/api/agency/proposals?client_id="+client_id).json()["items"][0]["status"]=="approved"
+    assert client.patch(f"/api/agency/proposals/{pid}",json={"status":"draft"}).status_code==400
+    assert client.patch(f"/api/agency/proposals/{pid}",json={"status":"rejected"}).status_code==400
+    assert client.patch(f"/api/agency/proposals/{pid}",json={"status":"expired"}).json()["status"]=="expired"
+    assert client.patch(f"/api/agency/proposals/{pid}",json={"status":"approved"}).status_code==400
+    assert client.get("/api/agency/proposals?client_id="+client_id).json()["items"][0]["status"]=="expired"
 
     onboarding=client.post("/api/agency/onboarding",json={
         "client_id":client_id,"title":"Collect brand assets","description":"Logo and colours"
