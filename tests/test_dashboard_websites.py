@@ -188,6 +188,19 @@ def test_local_model_website_generation_reports_missing_local_model(client, webs
 
 
 
+def test_local_site_generator_rejects_invalid_contact_before_model_request():
+    base = {
+        "business_name": "Acme",
+        "industry": "Consulting",
+        "description": "A consulting business.",
+        "services": ["Consulting"],
+    }
+    with pytest.raises(ValueError, match="valid email"):
+        site_generator.generate_site_copy({**base, "contact_email": "not-an-email"})
+    with pytest.raises(ValueError, match="valid public phone"):
+        site_generator.generate_site_copy({**base, "contact_phone": "123"})
+
+
 def test_local_site_generator_requires_verified_business_inputs():
     with pytest.raises(ValueError, match="verified business information"):
         site_generator.generate_site_copy({
