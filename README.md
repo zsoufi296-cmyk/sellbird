@@ -114,6 +114,7 @@ How the loop, the budget and the isolation work: [How Sellbird works](docs/how-i
 You need:
 
 - **Python 3.11 or newer.** macOS ships 3.9, so run `brew install python@3.13` first if `python3 --version` says so.
+- **Node.js 20 or newer** to build the pinned local website editor assets.
 - **Claude Pro or Max** with the CLI signed in (`claude login`), or a **ChatGPT plan with the Codex CLI** ([Codex setup](docs/codex.md)).
 - **For discovery and the local agency workspace:** no mailbox, paid API key or hosted AI subscription is required. The tracked configuration keeps outbound email disabled by default.
 - **Only if you later choose to enable outbound email:** configure a mailbox, sender-domain warmup and an address verifier first. Gmail, Microsoft 365 and SMTP are supported. Email remains approval-gated by default; enabling the channel is a separate, deliberate configuration change.
