@@ -24,19 +24,45 @@ def _plain(value, limit=1200):
 
 
 def _validate_copy(payload):
+    """Reject incomplete model output instead of silently filling it with demo copy."""
     if not isinstance(payload, dict):
         raise ValueError("local model did not return a JSON object")
-    services = payload.get("services")
-    if not isinstance(services, list):
-        services = []
-    return {
-        "headline": _plain(payload.get("headline"), 180) or "A better way to move your business forward",
-        "subheadline": _plain(payload.get("subheadline"), 500) or "Discover how our team can help you reach your goals.",
-        "about": _plain(payload.get("about"), 1200) or "Learn more about our business, our approach and how we work with customers.",
-        "services": [_plain(x, 240) for x in services[:8] if _plain(x, 240)],
-        "cta": _plain(payload.get("cta"), 80) or "Get in touch",
-        "contact_heading": _plain(payload.get("contact_heading"), 180) or "Let's talk",
+
+    fields = {
+        "headline": 180,
+        "subheadline": 500,
+        "about": 1200,
+        "cta": 80,
+        "contact_heading": 180,
     }
+    cleaned = {}
+    missing = []
+    for field, limit in fields.items():
+        value = _plain(payload.get(field), limit)
+        if not value:
+            missing.append(field)
+        else:
+            cleaned[field] = value
+
+    raw_services = payload.get("services")
+    if not isinstance(raw_services, list):
+        missing.append("services")
+        services = []
+    else:
+        services = [_plain(item, 240) for item in raw_services[:8]]
+        services = [item for item in services if item]
+        if not services:
+            missing.append("services")
+
+    if missing:
+        raise ValueError(
+            "local model output is incomplete; missing valid fields: "
+            + ", ".join(missing)
+            + ". Refine the brief or choose a capable local model and try again."
+        )
+
+    cleaned["services"] = services
+    return cleaned
 
 
 def generate_site_copy(brief, model="qwen2.5:3b"):
