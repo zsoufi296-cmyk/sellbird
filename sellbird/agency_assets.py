@@ -107,6 +107,7 @@ async def upload_asset(request: Request):
         return JSONResponse({"success": False, "message": "Send a multipart form with client_id and file."}, 400)
     client_id = _clean(form.get("client_id"), 64)
     project_id = _clean(form.get("project_id"), 64)
+    run_id = _clean(form.get("run_id"), 64)
     upload = form.get("file")
     if not client_id or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"success": False, "message": "client_id and a file are required."}, 400)
@@ -133,6 +134,19 @@ async def upload_asset(request: Request):
         )).fetchone()
         if not client:
             return JSONResponse({"success": False, "message": "Client not found."}, 404)
+        if run_id:
+            from sellbird.agency_advanced import get_work_run_context
+            try:
+                run_context = await get_work_run_context(
+                    run_id, client_id=client_id, project_id=project_id or "",
+                    run_types={"research","website","automation","delivery","other"},
+                )
+            except LookupError as exc:
+                return JSONResponse({"success":False,"message":str(exc)},404)
+            except ValueError as exc:
+                return JSONResponse({"success":False,"message":str(exc)},400)
+            if not project_id:
+                project_id = run_context["project_id"]
         if project_id:
             project = await (await db.execute(
                 "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
@@ -164,6 +178,24 @@ async def upload_asset(request: Request):
              stored_name, media_type, len(content), hashlib.sha256(content).hexdigest(), _now())
         )
         await db.commit()
+        artifact_id = ""
+        if run_id:
+            from sellbird.agency_advanced import append_run_artifact
+            try:
+                artifact_id = await append_run_artifact(
+                    run_id, "attachment", artifact_key=f"asset-{asset_id}",
+                    record_id=asset_id,
+                    content={"asset_id":asset_id,"original_name":original_name,
+                             "media_type":media_type,"size_bytes":len(content),
+                             "sha256":hashlib.sha256(content).hexdigest()},
+                    client_id=client_id,project_id=project_id,
+                    run_types={"research","website","automation","delivery","other"},
+                )
+            except (LookupError,ValueError) as exc:
+                await db.execute("DELETE FROM agency_assets WHERE id=?", (asset_id,))
+                await db.commit()
+                destination.unlink(missing_ok=True)
+                return JSONResponse({"success":False,"message":str(exc)},409)
         return {
             "success": True,
             "asset": {
@@ -171,6 +203,7 @@ async def upload_asset(request: Request):
                 "original_name": original_name or ("asset" + extension),
                 "media_type": media_type, "size_bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
+                "run_id":run_id or None,"artifact_id":artifact_id or None,
             },
             "message": "Stored locally in this client's asset library. Nothing was shared externally."
         }
