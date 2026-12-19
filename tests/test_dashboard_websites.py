@@ -248,6 +248,8 @@ def test_local_site_generator_validates_model_and_builds_text_only_pages():
     ]
     assert "tagName" in project["pages"][0]["component"]
     assert project["pages"][0]["component"]["components"][1]["components"][0]["tagName"] == "h1"
+    assert "mailto:hello@acme.example" in str(project)
+    assert "Add and verify your public contact details" not in str(project)
 
 
 def test_website_builder_rejects_invalid_or_missing_public_contact_channels():
@@ -280,3 +282,15 @@ def test_website_generation_api_requires_verified_public_contact(client, website
     })
     assert response.status_code == 400
     assert "verified public contact" in response.json()["message"]
+
+
+def test_local_site_generator_builds_a_valid_phone_contact_link():
+    project = site_generator.build_project_data(
+        {"business_name": "Acme", "contact_phone": "+1 (555) 010-1234"},
+        {
+            "headline": "Headline", "subheadline": "Subheadline",
+            "about": "About", "services": ["Consulting"],
+            "cta": "Call us", "contact_heading": "Contact Acme",
+        },
+    )
+    assert "tel:+15550101234" in str(project)
