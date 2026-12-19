@@ -34,6 +34,12 @@ channels:
 
 ### Approval or autopilot
 
+The tracked configuration starts with `channels.email.enabled: false`. To use
+outbound email, first configure a mailbox and deliberately set
+`channels.email.enabled: true`. This enables the channel; it does **not**
+remove approval. The default `require_approval: true` still holds every message
+for review. Autopilot is a separate, higher-risk choice described below.
+
 Sellbird has two sending modes. The dashboard shows which one you're in at the
 top of the Outbox, and Settings → Sending explains both and switches them.
 
