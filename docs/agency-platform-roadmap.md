@@ -118,15 +118,29 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 
 The current scanner is a bounded structural multi-page audit, not a full
 Lighthouse/PageSpeed, browser-rendered accessibility or performance audit.
-Discovery ingestion currently supports bounded operator-provided imports and
-manual entry; no live third-party search provider or unattended scheduled
-company discovery is connected.
+
+Live discovery is available through Sellbird's existing
+`sellbird.collectors.discover` engine and dashboard endpoints
+(`/api/discover/providers`, `/api/discover/estimate`, and
+`/api/discover/run`). It writes to the same canonical `companies` table used
+by Global Leads, so discovered businesses appear in the agency lead workspace
+without a second import or duplicate CRM. The default OpenStreetMap/Overpass
+provider is free and requires no API key; it uses geocoding, modest request
+pacing, bounded result limits, provider-side error handling and source URLs.
+Its coverage is limited to mapped physical premises and supported OSM tags,
+so it is not a complete business directory and is weak for service-area
+businesses. Paid SERP/listings providers are optional and remain subject to
+their configured credentials and explicit spend cap. Discovery is operator-
+initiated; no unattended scheduled discovery is enabled. The agency-specific
+discovery ledger and reporting should continue to surface provider, query,
+source, run status and cost consistently.
+
 Saved cohorts with allow-listed AND filters and dated membership snapshots,
 plus evidence-linked personalization briefs and editable message/follow-up
-drafts, are now present. Configurable signal/rule authoring, multi-source
-research automation and AI reasoning remain future work. Phase 5's demo-site
-generator exists as a separate local-first website studio and needs the
-acquisition evidence-to-demo workflow to be connected.
+drafts, are now present. Configurable signal/rule authoring, broader
+multi-source research automation and AI reasoning remain future work. Phase
+5's demo-site generator exists as a separate local-first website studio and
+needs the acquisition evidence-to-demo workflow to be connected.
 
 No email mailbox is accessed, no message is sent, no WhatsApp outreach is
 performed, no website is published, and no paid discovery provider is enabled.
