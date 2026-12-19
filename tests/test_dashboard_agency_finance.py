@@ -128,3 +128,22 @@ def test_invoice_cannot_skip_approval_or_reopen_void(client, finance_env):
     assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "paid"}).status_code == 400
     assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "void"}).status_code == 200
     assert client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "draft"}).status_code == 400
+
+
+
+@pytest.mark.parametrize("bad_date", [
+    "2027-04-02garbage",
+    "2027-04-02extra",
+    "2027-04-020",
+    "2027-02-30",
+])
+@pytest.mark.parametrize("date_field", ["issue_date", "due_date"])
+def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env, bad_date, date_field):
+    payload = {
+        "client_id": finance_env["client_id"],
+        "title": "Strict date validation",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+        date_field: bad_date,
+    }
+    response = client.post("/api/agency/invoices", json=payload)
+    assert response.status_code == 400
