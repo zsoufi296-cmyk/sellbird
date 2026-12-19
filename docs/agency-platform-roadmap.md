@@ -113,7 +113,8 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 - **Acquisition UI:** Global Leads import, filters, evidence detail, scan,
   evaluation and cost overview are present in the dashboard.
 
-The current scanner is not a full multi-page Lighthouse/PageSpeed audit.
+The current scanner is a bounded structural multi-page audit, not a full
+Lighthouse/PageSpeed, browser-rendered accessibility or performance audit.
 Discovery is still manual import; no third-party search provider is connected.
 Saved cohorts with allow-listed AND filters and dated membership snapshots,
 plus evidence-linked personalization briefs and editable message/follow-up
