@@ -193,7 +193,8 @@ def verify_backup(archive_path: str | Path) -> dict:
                 if info.filename == "manifest.json":
                     continue
                 mode = info.external_attr >> 16
-                if stat.S_ISLNK(mode) or not stat.S_ISREG(mode):
+                kind = stat.S_IFMT(mode)
+                if info.is_dir() or stat.S_ISLNK(mode) or kind not in (0, stat.S_IFREG):
                     raise BackupError("backup contains a non-regular file")
                 size, digest = expected[info.filename]
                 if info.file_size != size:
