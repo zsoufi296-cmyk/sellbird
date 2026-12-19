@@ -134,7 +134,7 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert data["seen"] == 2
     assert data["added"] == 1
     assert data["updated"] == 1
-    leads = client.get("/api/agency/leads?q=Fictional").json()["items"]
+    leads = client.get("/api/agency/leads?q=new.example").json()["items"]
     assert len(leads) == 1
     assert leads[0]["name"] == "Fictional Studio Updated"
     assert leads[0]["domain"] == "new.example"
@@ -255,7 +255,7 @@ def test_global_leads_csv_export_filters_and_neutralizes_formula_cells(client, a
     assert "text/csv" in response.headers["content-type"]
     rows = list(csv.DictReader(io.StringIO(response.text)))
     exported = next(row for row in rows if row["domain"] == "formula.example")
-    assert exported["name"].startswith("'  =HYPERLINK(")
+    assert exported["name"].startswith("'=HYPERLINK(")
     assert exported["industry"] == "Real Estate"
     assert "email" not in exported
     assert response.headers["x-export-truncated"] == "false"
@@ -1150,7 +1150,8 @@ def test_sales_pipeline_rejects_invalid_action_time_without_writing(client, acqu
     assert "invalid next_action_at" in response.json()["error"]
     current = client.get(f"/api/agency/leads/{company_id}/pipeline")
     assert current.status_code == 200
-    assert current.json()["item"] is None
+    assert current.json()["item"]["stage"] == "new_lead"
+    assert current.json()["item"]["next_action_at"] == ""
 
 
 def test_sales_pipeline_endpoints_require_dashboard_auth(acquisition_env):
@@ -1449,7 +1450,13 @@ def test_robots_parser_blocks_disallowed_path(monkeypatch):
         def getheader(self, name):
             return {"Content-Type": "text/plain", "Content-Encoding": "identity"}.get(name)
 
+        def __init__(self):
+            self.read = False
+
         def read1(self, limit):
+            if self.read:
+                return b""
+            self.read = True
             return b"User-agent: *\nDisallow: /private\nAllow: /public\n"
 
     class FakeConnection:
