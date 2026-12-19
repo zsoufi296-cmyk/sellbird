@@ -129,7 +129,10 @@ provider is free and requires no API key; it uses geocoding, modest request
 pacing, bounded result limits, provider-side error handling and source URLs.
 Its coverage is limited to mapped physical premises and supported OSM tags,
 so it is not a complete business directory and is weak for service-area
-businesses. Paid SERP/listings providers are optional and remain subject to
+businesses. Paid SERP/listings providers are optional, and both the dashboard and CLI
+now default the discovery spend cap to USD 0.00; paid runs require an
+operator-supplied non-zero cap. Providers still enforce their own estimates
+and budget checks.
 their configured credentials and explicit spend cap. Discovery is operator-
 initiated; no unattended scheduled discovery is enabled. The agency-specific
 discovery ledger and reporting should continue to surface provider, query,
