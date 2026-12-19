@@ -611,6 +611,24 @@
     <div id="agency-services-list" style="margin-top:14px"></div>
   </section>
   <section class="sec">
+    <h2>Independent client work runs</h2>
+    <p class="muted">Assign a catalogue service to one client's project, then create a separate run for each research or delivery operation. Reports and drafts stay attached to that exact run. This screen never sends messages or publishes assets.</p>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="run-client">Client</label><select class="form-input" id="run-client" onchange="loadAgencyRunWorkspace()"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="run-project">Project</label><select class="form-input" id="run-project" onchange="loadAgencyRunWorkspace()"><option value="">Choose a project…</option></select></div>
+      <div class="form-group"><label class="form-label" for="run-service">Catalogue service</label><select class="form-input" id="run-service"><option value="">Choose a service…</option></select></div>
+      <div class="form-group" style="align-self:end"><button class="btn btn-secondary" type="button" onclick="assignAgencyRunService()">Assign service to project</button></div>
+    </div>
+    <div class="form-row" style="margin-top:12px">
+      <div class="form-group"><label class="form-label" for="run-assignment">Assigned client service</label><select class="form-input" id="run-assignment"><option value="">Choose an assigned service…</option></select></div>
+      <div class="form-group"><label class="form-label" for="run-type">Operation type</label><select class="form-input" id="run-type"><option value="research">Research</option><option value="website">Website</option><option value="automation">Automation</option><option value="delivery">Delivery</option><option value="other">Other</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="run-title">Operation title</label><input class="form-input" id="run-title" maxlength="180" placeholder="Research — client website audit"></div>
+    </div>
+    <div class="form-group"><label class="form-label" for="run-query">Search / operation notes</label><textarea class="form-input" id="run-query" rows="2" maxlength="4000" placeholder="Describe the exact research question, project scope or operation."></textarea></div>
+    <button class="btn btn-primary" type="button" onclick="createAgencyWorkRun()">Create independent operation</button>
+    <div id="agency-work-runs-list" style="margin-top:14px"></div>
+  </section>
+  <section class="sec">
     <h2>Draft proposals / quotations</h2>
     <div class="form-row">
       <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
