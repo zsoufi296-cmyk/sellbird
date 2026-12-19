@@ -771,6 +771,12 @@ MIGRATIONS: list[str] = [
       ON outbox(agency_client_id, agency_run_id, status)
       WHERE agency_run_id != '';
     """,
+    # v29: prevent duplicate agency outbox entries for the same approved artifact
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_outbox_agency_message_artifact
+      ON outbox(agency_message_artifact_id)
+      WHERE agency_message_artifact_id != '';
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
