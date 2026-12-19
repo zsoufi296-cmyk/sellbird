@@ -133,8 +133,11 @@ Then say **"set up Sellbird for me"**. The repo's `CLAUDE.md` turns Claude Code 
 ### Or do it yourself
 
 ```bash
-# 1. Install. Use python3.13, not python3: on macOS bare python3 is 3.9.
+# 1. Install Python and the pinned local website editor assets.
+# Use python3.13, not python3: on macOS bare python3 is 3.9.
 python3.13 -m venv .venv && source .venv/bin/activate && pip install -e .
+npm install --prefix sellbird/web
+npm run --prefix sellbird/web vendor:grapesjs
 
 # 2. Optional: add credentials only for services you deliberately choose to connect.
 # Discovery and local website generation need no mailbox or paid API key.
