@@ -1053,7 +1053,7 @@ def _observation_is_fresh(observed_at) -> bool:
 
 
 @router.post("/leads/{company_id}/evaluate")
-async def evaluate_lead(company_id: str):
+async def evaluate_lead(company_id: str, work_run_id: str = ""):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
     try:
@@ -1061,16 +1061,26 @@ async def evaluate_lead(company_id: str):
             "SELECT id,name,website,industry,location FROM companies WHERE id=?", (company_id,)
         )).fetchone()
         if not company:
-            return JSONResponse({"error": "company not found"}, 404)
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"evaluation is unavailable for a closed work run"},409)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,value_num,confidence,observed_at FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC",
-            (company_id,)
+            """SELECT fact_type,value_text,value_num,confidence,observed_at
+               FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
-            (company_id,)
-        )).fetchall()
+        if run:
+            core_observations = []
+        else:
+            core_observations = await (await db.execute(
+                """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
+                (company_id,)
+            )).fetchall()
         # Repeated scans/runs update the evidence timeline, not the score by
         # multiplying the same signal. Keep only the latest fact per code.
         latest_by_fact = {}
@@ -1093,8 +1103,9 @@ async def evaluate_lead(company_id: str):
             if confidence >= 0.7:
                 credible_observations.append(item)
         audit = await (await db.execute(
-            "SELECT score,findings_json,created_at FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
-            (company_id,)
+            """SELECT score,findings_json,created_at FROM agency_website_audits
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         score, reasons = 0, []
         if company["website"]:
@@ -1159,12 +1170,15 @@ async def evaluate_lead(company_id: str):
             decision = "review"
         decision_id = _id()
         await db.execute(
-            "INSERT INTO agency_lead_decisions(id,company_id,decision,score,reasons_json,rules_version,created_at) VALUES(?,?,?,?,?,?,?)",
-            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),LEAD_RULES_VERSION,_now())
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),
+             LEAD_RULES_VERSION,_now(),run["id"] if run else "")
         )
         await db.commit()
-        return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
-                "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
+        return {"id":decision_id,"company_id":company_id,"work_run_id":run["id"] if run else "",
+                "decision":decision,"score":score,"reasons":reasons,"rules_version":LEAD_RULES_VERSION,
                 "fresh_observation_count":len(fresh_observations),
                 "stale_observation_count":stale_observation_count,
                 "note":"Decision is a recommendation for human review, not permission to contact the company."}
@@ -1173,14 +1187,19 @@ async def evaluate_lead(company_id: str):
 
 
 @router.get("/leads/{company_id}/decisions")
-async def list_lead_decisions(company_id: str):
+async def list_lead_decisions(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_lead_decisions WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 100""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows]}
+        return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows],
+                "company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
