@@ -170,7 +170,8 @@ def build_project_data(brief, copy):
     industry = _plain(brief.get("industry"), 100)
     description = _plain(brief.get("description"), 1800)
     if not business or not industry or not description:
-        raise ValueError("verified business name, industry and description are required to build a website draft")
+        missing = [name for name, value in (("business_name", business), ("industry", industry), ("description", description)) if not value]
+        raise ValueError("verified website brief fields are required: " + ", ".join(missing))
     location = _plain(brief.get("location"), 180)
     contact_email = _plain(brief.get("contact_email"), 254)
     contact_phone = _plain(brief.get("contact_phone"), 32)
