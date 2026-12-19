@@ -154,7 +154,12 @@ async def list_sales_pipeline(stage: str = "", limit: int = 200):
                FROM companies c LEFT JOIN agency_sales_pipeline p ON c.id=p.company_id
                GROUP BY COALESCE(p.stage,'new_lead')"""
         )).fetchall()
+        total_row = await (await db.execute(
+            "SELECT COUNT(*) AS total FROM companies c LEFT JOIN agency_sales_pipeline p ON c.id=p.company_id"
+            + where, tuple(params)
+        )).fetchone()
         return {"items":[dict(row) for row in rows],
+                "total":int(total_row["total"]),
                 "counts":{row["stage"]:row["count"] for row in counts},
                 "stages":list(STAGES)}
     finally:
@@ -175,10 +180,7 @@ async def get_company_pipeline(company_id: str):
             "SELECT * FROM agency_sales_stage_events WHERE company_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100",
             (company_id,)
         )).fetchall()
-        current = dict(row) if row else {
-            "id":None,"company_id":company_id,"stage":"new_lead",
-            "next_action":"","next_action_at":"","notes":"","created_at":None,"updated_at":None,
-        }
+        current = dict(row) if row else None
         return {"item":current,"history":[dict(event) for event in events],"stages":list(STAGES)}
     finally:
         await db.close()
