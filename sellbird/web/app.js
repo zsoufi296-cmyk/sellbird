@@ -6866,7 +6866,7 @@ async function selectAgencyAcquisitionCompany(companyId) {
         escHtml(item.value_text || item.value_num || '') + '</td><td>' +
         escHtml(item.source_name || '—') + '</td><td>' +
         Math.round(Number(item.confidence) * 100) + '%</td><td>' +
-        (item.evidence_url ? '<a href="' + escHtml(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Open evidence</a>' : '—') +
+        (item.evidence_url ? '<a href="' + safeHref(item.evidence_url) + '" target="_blank" rel="noopener noreferrer">Open evidence</a>' : '—') +
         '</td></tr>').join('') + '</tbody></table></div>' : '<p class="muted">No observations recorded yet.</p>') +
     '<h3>Add an evidence-backed observation</h3>' +
     '<div class="form-row"><div class="form-group"><label class="form-label" for="agency-acq-fact">Fact type</label><input class="form-input" id="agency-acq-fact" maxlength="80" placeholder="booking_missing"></div>' +
