@@ -1214,9 +1214,22 @@ async def create_agency_website(request: Request):
     """Create a website draft linked to an existing delivery project."""
     from sellbird.models.website import Website, WebsiteVersion
     body = await _json_body(request)
+    project_id = str(body.get("project_id") or "").strip()
+    run_id = str(body.get("run_id") or "").strip()
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, project_id=project_id, run_types={"website"}
+            )
+        except LookupError as exc:
+            return _refuse(str(exc), 404)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     try:
         website = Website(
-            project_id=str(body.get("project_id") or "").strip(),
+            project_id=project_id,
             name=str(body.get("name") or ""),
             slug=str(body.get("slug") or ""),
             status=body.get("status", "draft"),
@@ -1235,7 +1248,23 @@ async def create_agency_website(request: Request):
     record = await state.get_website(website_id)
     await state.log_action("agency_website_created", _who(request),
                            {"website_id": website_id, "project_id": website.project_id})
-    return JSONResponse({"success": True, "website": record}, status_code=201)
+    response = {"success": True, "website": record}
+    if run_context:
+        from sellbird.agency_advanced import append_run_artifact
+        try:
+            artifact_id = await append_run_artifact(
+                run_id, "website", artifact_key=f"website-{website_id}",
+                record_id=website_id,
+                content={"website_id":website_id,"name":website.name,
+                         "slug":website.slug,"status":website.status,
+                         "project_id":website.project_id,"current_version":1},
+                client_id=run_context["client_id"],project_id=website.project_id,
+                run_types={"website"},
+            )
+        except (LookupError,ValueError) as exc:
+            return _refuse(f"Website draft was saved but could not be linked to its run: {exc}",409)
+        response.update({"run_id":run_id,"artifact_id":artifact_id})
+    return JSONResponse(response, status_code=201)
 
 
 @app.post("/api/agency/websites/generate")
@@ -1265,6 +1294,18 @@ async def generate_agency_website(request: Request):
         "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
     }
     project_id = str(body.get("project_id") or "").strip()
+    run_id = str(body.get("run_id") or "").strip()
+    run_context = None
+    if run_id:
+        from sellbird.agency_advanced import get_work_run_context
+        try:
+            run_context = await get_work_run_context(
+                run_id, project_id=project_id, run_types={"website"}
+            )
+        except LookupError as exc:
+            return _refuse(str(exc), 404)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     name = str(body.get("name") or brief["business_name"]).strip()[:180]
     slug = str(body.get("slug") or "").strip()
     model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
@@ -1295,10 +1336,26 @@ async def generate_agency_website(request: Request):
     record = await state.get_website(website_id)
     await state.log_action("agency_website_ai_draft_created", _who(request),
                            {"website_id": website_id, "project_id": project_id, "model": model})
-    return JSONResponse({
+    response = {
         "success": True, "website": record, "model": model,
         "message": "Generated an editable local draft. Review all claims and details; nothing was published."
-    }, status_code=201)
+    }
+    if run_context:
+        from sellbird.agency_advanced import append_run_artifact
+        try:
+            artifact_id = await append_run_artifact(
+                run_id, "website", artifact_key=f"website-{website_id}",
+                record_id=website_id,
+                content={"website_id":website_id,"name":website.name,
+                         "slug":website.slug,"status":website.status,
+                         "project_id":project_id,"current_version":1,"model":model},
+                client_id=run_context["client_id"],project_id=project_id,
+                run_types={"website"},
+            )
+        except (LookupError,ValueError) as exc:
+            return _refuse(f"Website draft was saved but could not be linked to its run: {exc}",409)
+        response.update({"run_id":run_id,"artifact_id":artifact_id})
+    return JSONResponse(response, status_code=201)
 
 
 @app.get("/api/agency/websites/{website_id}/versions")
