@@ -139,7 +139,36 @@ one verified public contact email or phone. Incomplete briefs and incomplete
 model output are rejected. Review every generated statement before any future
 publication. Website drafts and prospect concept demos remain private.
 
-## 8. What this runbook does not authorize
+## 8. Local backup and restore
+
+Create and verify a private local backup before important changes:
+
+```bash
+sellbird backup create
+sellbird backup verify data/backups/<backup-file>.zip
+```
+
+The archive includes the local database (using SQLite's online backup API),
+client assets, configuration, prompts and skills. It can include `.env` and
+API credentials: keep the ZIP private and do not commit it or upload it to a
+public service. Dashboard/agent tokens and transient logs are excluded.
+
+To restore, stop the dashboard and heartbeat first, then use the exact archive
+you reviewed:
+
+```bash
+sellbird backup verify /path/to/backup.zip
+sellbird backup restore /path/to/backup.zip --yes
+```
+
+Restore verifies every file checksum and rejects unsafe archive paths. Before
+overwriting anything, it creates a safety backup of the current home folder.
+Files absent from the archive are left untouched. Restart the dashboard after
+restore; access tokens are regenerated, so unlock links from before the restore
+will no longer work. Keep a second copy of important backups on storage you
+control; the local backup directory is not an off-device disaster-recovery copy.
+
+## 9. What this runbook does not authorize
 
 - Connecting to or reading a mailbox.
 - Sending email, WhatsApp or social messages.
