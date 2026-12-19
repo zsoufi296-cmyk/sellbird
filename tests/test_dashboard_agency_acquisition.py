@@ -9,11 +9,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
+import sellbird.agency_advanced as advanced
 import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
 from sellbird.agents.research import ResearchAgent
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
+from sellbird.models.client import Client
+from sellbird.models.project import Project
+from sellbird.models.prospect import Prospect
 from sellbird.models.conversation import Conversation
 from sellbird.state import StateManager
 
@@ -34,6 +38,7 @@ def acquisition_env(tmp_path, monkeypatch):
     database = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
+    monkeypatch.setattr(advanced, "DB", database)
     monkeypatch.setattr(prospect_demos, "DB", database)
     monkeypatch.setattr(sales_pipeline, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
@@ -1614,3 +1619,141 @@ def test_import_batch_does_not_erase_an_existing_provider_identity(client):
     assert response.status_code == 400
     assert "different external_id" in response.json()["error"]
     assert client.get("/api/agency/leads?q=Identity").json()["items"] == []
+
+
+def test_acquisition_evidence_research_audits_and_personalization_are_run_isolated(client, acquisition_env):
+    company_a=acquisition_env["company_id"]
+
+    async def seed_clients():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        client_a=await state.add_client(Client(company_id=company_a,status="active"))
+        project_a=await state.add_project(Project(client_id=client_a,name="Project A"))
+        company_b=await state.add_company(Company(
+            name="Other Fictional Studio",domain="other-existing.example",
+            website="https://other-existing.example",industry="Consulting",
+        ))
+        client_b=await state.add_client(Client(company_id=company_b,status="active"))
+        project_b=await state.add_project(Project(client_id=client_b,name="Project B"))
+        contact_id=await state.add_prospect(Prospect(
+            company_id=company_a,first_name="Alex",last_name="Example",
+            title="Operations Director",email="alex@existing.example",
+            email_status="guess",email_verified=False,
+        ))
+        return client_a,project_a,company_b,client_b,project_b,contact_id
+
+    client_a,project_a,company_b,client_b,project_b,contact_id=asyncio.run(seed_clients())
+
+    service=client.post("/api/agency/services",json={
+        "name":"Research and audit","category":"Research","price_minor":10000,"currency":"USD",
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    def assign(client_id,project_id):
+        response=client.post("/api/agency/client-services",json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert response.status_code==200,response.text
+        return response.json()["item"]["id"]
+
+    assignment_a=assign(client_a,project_a)
+    assignment_b=assign(client_b,project_b)
+
+    def create_run(client_id,project_id,assignment_id,title):
+        response=client.post("/api/agency/work-runs",json={
+            "client_id":client_id,"project_id":project_id,
+            "client_service_id":assignment_id,"run_type":"research","title":title,
+        })
+        assert response.status_code==200,response.text
+        return response.json()["run"]["id"]
+
+    run_a1=create_run(client_a,project_a,assignment_a,"Client A research one")
+    run_a2=create_run(client_a,project_a,assignment_a,"Client A research two")
+    run_b1=create_run(client_b,project_b,assignment_b,"Client B research one")
+    assert len({run_a1,run_a2,run_b1})==3
+
+    def add_fact(company_id,run_id,fact_type,value):
+        return client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "work_run_id":run_id,"fact_type":fact_type,"value_text":value,
+            "source_name":"operator_verified","evidence_url":"https://existing.example/research",
+            "confidence":0.99,
+        })
+
+    assert add_fact(company_a,run_a1,"booking_missing","Client A run one: booking flow missing").status_code==200
+    assert add_fact(company_a,run_a2,"slow_site","Client A run two: slow website").status_code==200
+    assert add_fact(company_b,run_b1,"poor_mobile","Client B run one: mobile issue").status_code==200
+
+    leaked=add_fact(company_a,run_b1,"booking_missing","Must not be stored")
+    assert leaked.status_code==400
+
+    observations_a1=client.get(
+        f"/api/agency/leads/{company_a}/observations",params={"work_run_id":run_a1}
+    ).json()["items"]
+    observations_a2=client.get(
+        f"/api/agency/leads/{company_a}/observations",params={"work_run_id":run_a2}
+    ).json()["items"]
+    observations_b1=client.get(
+        f"/api/agency/leads/{company_b}/observations",params={"work_run_id":run_b1}
+    ).json()["items"]
+    assert [x["value_text"] for x in observations_a1]==["Client A run one: booking flow missing"]
+    assert [x["value_text"] for x in observations_a2]==["Client A run two: slow website"]
+    assert [x["value_text"] for x in observations_b1]==["Client B run one: mobile issue"]
+
+    audit=client.post(f"/api/agency/leads/{company_a}/audits",json={
+        "work_run_id":run_a1,"website":"https://existing.example","score":42,
+        "summary":"Audit from run one",
+        "findings":[{"category":"conversion","severity":"high","title":"Booking missing","detail":"Not seen."}],
+        "evidence":[{"url":"https://existing.example/contact","description":"Contact page"}],
+    })
+    assert audit.status_code==200,audit.text
+    assert client.get(f"/api/agency/leads/{company_a}/audits",params={"work_run_id":run_a1}).json()["items"][0]["id"]==audit.json()["id"]
+    assert client.get(f"/api/agency/leads/{company_a}/audits",params={"work_run_id":run_a2}).json()["items"]==[]
+
+    evaluated_a1=client.post(f"/api/agency/leads/{company_a}/evaluate",params={"work_run_id":run_a1})
+    evaluated_a2=client.post(f"/api/agency/leads/{company_a}/evaluate",params={"work_run_id":run_a2})
+    assert evaluated_a1.status_code==200 and evaluated_a2.status_code==200
+    assert evaluated_a1.json()["score"]>evaluated_a2.json()["score"]
+    assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a1}).json()["items"][0]["id"]==evaluated_a1.json()["id"]
+    assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a2}).json()["items"][0]["id"]==evaluated_a2.json()["id"]
+
+    brief_a1=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1})
+    brief_a2=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a2})
+    brief_b1=client.post(f"/api/agency/leads/{company_b}/research",params={"work_run_id":run_b1})
+    assert brief_a1.status_code==200,brief_a1.text
+    assert brief_a2.status_code==200,brief_a2.text
+    assert brief_b1.status_code==200,brief_b1.text
+    assert brief_a1.json()["version"]!=brief_a2.json()["version"]
+    assert "Client A run one: booking flow missing" in str(brief_a1.json())
+    assert "Client A run two: slow website" not in str(brief_a1.json())
+    assert "Client B run one: mobile issue" not in str(brief_a1.json())
+    assert client.get(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1}).json()["brief_id"]==brief_a1.json()["brief_id"]
+    assert client.get(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a2}).json()["brief_id"]==brief_a2.json()["brief_id"]
+
+    personalized_a1=client.post(f"/api/agency/leads/{company_a}/personalize",params={"work_run_id":run_a1})
+    personalized_a2=client.post(f"/api/agency/leads/{company_a}/personalize",params={"work_run_id":run_a2})
+    personalized_b1=client.post(f"/api/agency/leads/{company_b}/personalize",params={"work_run_id":run_b1})
+    assert personalized_a1.status_code==200
+    assert personalized_a2.status_code==200
+    assert personalized_b1.status_code==200
+    assert personalized_a1.json()["work_run_id"]==run_a1
+    assert "booking" in personalized_a1.json()["service_recommendation"].lower()
+    assert "slow" in personalized_a2.json()["service_recommendation"].lower()
+
+    artifacts_a1=client.get(f"/api/agency/work-runs/{run_a1}/artifacts").json()["items"]
+    artifacts_a2=client.get(f"/api/agency/work-runs/{run_a2}/artifacts").json()["items"]
+    artifacts_b1=client.get(f"/api/agency/work-runs/{run_b1}/artifacts").json()["items"]
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_a1)
+    assert any(x["artifact_type"]=="message" for x in artifacts_a1)
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_a2)
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_b1)
+    assert all(x["run_id"]==run_a1 for x in artifacts_a1)
+    message=next(x for x in artifacts_a1 if x["artifact_type"]=="message")
+    assert message["content"]["recipient_prospect_id"]==contact_id
+    assert message["content"]["recipient_email"]=="alex@existing.example"
+    assert "Client A run two" not in message["content"]["body"]
+    assert "Client B run one" not in str(artifacts_a1)
+
+    assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"completed"}).status_code==200
+    assert add_fact(company_a,run_a1,"late_fact","Should be blocked after close").status_code==409
