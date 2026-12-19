@@ -264,4 +264,11 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each release, and [follow @
 
 Sellbird is licensed under the [GNU Affero General Public License v3.0](LICENSE). Harvey releases up to 0.3.x were released under MIT, and that code keeps its MIT notice in [NOTICE](NOTICE).
 
+Recommended integrations (optional):
+- [TrulyInbox](https://trulyinbox.com/?via=sellbird) — mailbox warm-up.
+- [Reoon](https://www.reoon.com/email-verifier/) — email verification.
+- [ZeroBounce](https://www.zerobounce.net/members/signup) — catch-all email verification.
+- [DataForSEO](https://app.dataforseo.com/register) — business discovery and search data.
+- [Hunter](https://hunter.io/users/sign_up) — company-domain contact discovery.
+
 TrulyInbox links in this project are affiliate links: the maintainer may earn a commission, at no extra cost to you.
