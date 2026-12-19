@@ -86,7 +86,7 @@ async def run_prospecting(
     config,
     provider: str | None = None,
     queries=None,
-    max_spend: float = 1.0,
+    max_spend: float = 0.0,
     profile: bool = True,
     profile_limit: int = 200,
     dry_run: bool = False,
