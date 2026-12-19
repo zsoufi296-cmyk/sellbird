@@ -2733,6 +2733,101 @@ class StateManager:
                 row = await cursor.fetchone()
                 return dict(row) if row else None
 
+    async def validate_agency_outbox_item(self, item: dict) -> tuple[bool, str]:
+        """Fail closed for an agency email unless every client/run/artifact link matches."""
+        fields = (
+            "agency_client_id", "agency_project_id", "agency_client_service_id",
+            "agency_run_id", "agency_message_artifact_id",
+        )
+        values = [str(item.get(field) or "").strip() for field in fields]
+        if not any(values):
+            return True, ""  # Ordinary Sellbird outreach has no agency context.
+        if not all(values):
+            return False, "agency message is missing one or more ownership identifiers"
+        if item.get("approved_by") != "you":
+            return False, "agency client messages require explicit human approval"
+        if not str(item.get("prospect_id") or "").strip():
+            return False, "agency client messages must be linked to a verified contact"
+        try:
+            async with self._connect() as db:
+                db.row_factory = aiosqlite.Row
+                row = await (await db.execute(
+                    """SELECT a.id,a.client_id,a.project_id,a.client_service_id,
+                              a.run_id,a.artifact_type,a.content_json,
+                              r.status AS run_status,r.client_id AS run_client_id,
+                              r.project_id AS run_project_id,
+                              r.client_service_id AS run_service_id
+                       FROM agency_run_artifacts a
+                       JOIN agency_work_runs r ON r.id=a.run_id
+                       JOIN agency_clients ac ON ac.id=r.client_id
+                       WHERE a.id=?""",
+                    (values[4],),
+                )).fetchone()
+                if not row:
+                    return False, "message artifact or its work run does not exist"
+                if (
+                    row["client_id"] != values[0]
+                    or row["project_id"] != values[1]
+                    or row["client_service_id"] != values[2]
+                    or row["run_id"] != values[3]
+                    or row["run_client_id"] != values[0]
+                    or row["run_project_id"] != values[1]
+                    or row["run_service_id"] != values[2]
+                    or row["artifact_type"] != "message"
+                ):
+                    return False, "message artifact belongs to a different client, project, service or run"
+                if row["run_status"] != "completed":
+                    return False, "the linked work run must be completed before a client message can be sent"
+                try:
+                    content = json.loads(row["content_json"])
+                except (TypeError, ValueError):
+                    return False, "saved message artifact is unreadable"
+                if not isinstance(content, dict):
+                    return False, "saved message artifact is not a valid object"
+                if (
+                    str(content.get("recipient_email") or "").strip().lower()
+                    != str(item.get("to_email") or "").strip().lower()
+                    or str(content.get("subject") or "") != str(item.get("subject") or "")
+                    or str(content.get("body") or "") != str(item.get("body") or "")
+                ):
+                    return False, "outbox recipient, subject or body no longer matches the approved message artifact"
+                attachment_ids = content.get("attachment_ids", [])
+                if (
+                    not isinstance(attachment_ids, list)
+                    or len(attachment_ids) > 20
+                    or len(set(attachment_ids)) != len(attachment_ids)
+                ):
+                    return False, "saved message attachment list is invalid"
+                for attachment_id in attachment_ids:
+                    if not isinstance(attachment_id, str):
+                        return False, "saved message attachment list contains an invalid identifier"
+                    attachment = await (await db.execute(
+                        """SELECT 1 FROM agency_run_artifacts
+                           WHERE id=? AND run_id=? AND client_id=? AND project_id=?
+                             AND client_service_id=? AND artifact_type='attachment'""",
+                        (attachment_id, values[3], values[0], values[1], values[2]),
+                    )).fetchone()
+                    if not attachment:
+                        return False, "an attached file is not part of the same client work run"
+                prospect = await (await db.execute(
+                    """SELECT p.email FROM prospects p
+                       JOIN agency_clients ac ON ac.company_id=p.company_id
+                       WHERE p.id=? AND ac.id=?""",
+                    (item.get("prospect_id"), values[0]),
+                )).fetchone()
+                if (
+                    not prospect
+                    or str(prospect["email"] or "").strip().lower()
+                    != str(item.get("to_email") or "").strip().lower()
+                ):
+                    return False, "recipient contact does not belong to this client or email address does not match"
+                return True, ""
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "Agency outbox validation failed closed: %s", exc
+            )
+            return False, "agency ownership validation could not be completed"
+
     _OUTBOX_COLUMNS = frozenset({
         "status", "error", "message_id", "thread_ref", "sent_at",
         "subject", "body", "send_at", "provider", "mailbox_id",
