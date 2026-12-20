@@ -474,6 +474,7 @@ async def assign_client_service(r:Request):
   return JSONResponse({"error":"client_id, project_id and service_id are required"},400)
  d=await dbopen()
  try:
+  await d.execute("BEGIN IMMEDIATE")
   if not await exists(d,"agency_clients",client_id):
    return JSONResponse({"error":"client not found"},404)
   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(project_id,))).fetchone()
@@ -529,6 +530,7 @@ async def create_work_run(r:Request):
   return JSONResponse({"error":"client, project, assigned service, title and a valid run_type are required"},400)
  d=await dbopen()
  try:
+  await d.execute("BEGIN IMMEDIATE")
   row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.service_id,s.active,v.active AS service_active
    FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id WHERE s.id=?""",(assignment_id,))).fetchone()
   if not row:return JSONResponse({"error":"service assignment not found"},404)
@@ -665,6 +667,7 @@ async def list_run_artifacts(run_id:str):
 async def update_work_run(run_id:str,r:Request):
  x=await r.json(); d=await dbopen()
  try:
+  await d.execute("BEGIN IMMEDIATE")
   old=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not old:return JSONResponse({"error":"work run not found"},404)
   status=clean(x.get("status",old["status"]),20)
