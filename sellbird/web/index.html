@@ -631,8 +631,8 @@
   <section class="sec">
     <h2>Draft proposals / quotations</h2>
     <div class="form-row">
-      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
-      <div class="form-group"><label class="form-label" for="proposal-project">Project (optional)</label><select class="form-input" id="proposal-project"><option value="">No project</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client" onchange="refreshAgencyDocumentProjects('proposal');loadAgencyRunFormOptions('proposal')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-project">Project (optional)</label><select class="form-input" id="proposal-project" onchange="loadAgencyRunFormOptions('proposal')"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
       <div class="form-group"><label class="form-label" for="proposal-run">Link to operation (optional)</label><select class="form-input" id="proposal-run"><option value="">No operation link</option></select></div>
     </div>
@@ -661,8 +661,8 @@
     <h2>Invoice drafts</h2>
     <p class="muted">Internal bookkeeping only. Saving or changing a status never sends an invoice or collects payment.</p>
     <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client"><option value="">Choose a client…</option></select></div>
-      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (optional)</label><select class="form-input" id="invoice-project"><option value="">No project</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client" onchange="refreshAgencyDocumentProjects('invoice');loadAgencyRunFormOptions('invoice')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (optional)</label><select class="form-input" id="invoice-project" onchange="loadAgencyRunFormOptions('invoice')"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-title">Invoice title</label><input class="form-input" id="invoice-title" maxlength="180" placeholder="Website delivery"></div>
       <div class="form-group"><label class="form-label" for="invoice-run">Link to operation (optional)</label><select class="form-input" id="invoice-run"><option value="">No operation link</option></select></div>
     </div>
@@ -685,8 +685,8 @@
     <h2>Internal contracts</h2>
     <p class="muted">Create and track contract records locally. Acceptance is recorded manually; this is not an e-signature service and nothing is sent to a client.</p>
     <div class="form-row">
-      <div class="form-group"><label class="form-label" for="contract-client">Client</label><select class="form-input" id="contract-client"><option value="">Choose a client…</option></select></div>
-      <div class="form-group"><label class="form-label" for="contract-project">Project (optional)</label><select class="form-input" id="contract-project"><option value="">No project</option></select></div>
+      <div class="form-group"><label class="form-label" for="contract-client">Client</label><select class="form-input" id="contract-client" onchange="refreshAgencyDocumentProjects('contract');loadAgencyRunFormOptions('contract')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="contract-project">Project (optional)</label><select class="form-input" id="contract-project" onchange="loadAgencyRunFormOptions('contract')"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="contract-title">Contract title</label><input class="form-input" id="contract-title" maxlength="180" placeholder="Website services agreement"></div>
       <div class="form-group"><label class="form-label" for="contract-amount">Amount (USD)</label><input class="form-input" id="contract-amount" type="number" min="0" step="0.01" placeholder="4500"></div>
       <div class="form-group"><label class="form-label" for="contract-run">Link to operation (optional)</label><select class="form-input" id="contract-run"><option value="">No operation link</option></select></div>
@@ -741,7 +741,7 @@
     <div class="form-row">
       <div class="form-group" style="flex:2">
         <label class="form-label" for="website-project">Delivery project</label>
-        <select class="form-input" id="website-project"><option value="">Loading projects…</option></select>
+        <select class="form-input" id="website-project" onchange="loadAgencyRunFormOptions('website')"><option value="">Loading projects…</option></select>
       </div>
       <div class="form-group" style="flex:2">
         <label class="form-label" for="website-name">Website name</label>
@@ -778,8 +778,8 @@
     <h2>Client asset library</h2>
     <p class="muted">Store logos, photos and PDFs locally under the selected client. Files are not publicly hosted or shared.</p>
     <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets()"><option value="">Choose a client…</option></select></div>
-      <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project filter (optional)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets()"><option value="">All projects</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets();loadAgencyRunFormOptions('asset')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project filter (optional)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets();loadAgencyRunFormOptions('asset')"><option value="">All projects</option></select></div>
       <div class="form-group"><label class="form-label" for="asset-run">Attach to operation (optional)</label><select class="form-input" id="asset-run"><option value="">No operation link</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-file">File (PNG, JPEG, WEBP or PDF; max 8 MB)</label><input class="form-input" id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
     </div>
