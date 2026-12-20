@@ -9,11 +9,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
+import sellbird.agency_advanced as advanced
 import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
 from sellbird.agents.research import ResearchAgent
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
+from sellbird.models.client import Client
+from sellbird.models.project import Project
+from sellbird.models.prospect import Prospect
 from sellbird.models.conversation import Conversation
 from sellbird.state import StateManager
 
@@ -34,6 +38,7 @@ def acquisition_env(tmp_path, monkeypatch):
     database = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
+    monkeypatch.setattr(advanced, "DB", database)
     monkeypatch.setattr(prospect_demos, "DB", database)
     monkeypatch.setattr(sales_pipeline, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
@@ -856,6 +861,16 @@ def test_html_audit_reports_mobile_seo_and_conversion_findings():
 
 
 def test_cohort_rules_are_saved_and_membership_snapshots_are_queryable(client, acquisition_env):
+    async def seed_existing_client():
+        state = StateManager(db_path=str(acquisition.DB))
+        await state.init_db()
+        company_id = await state.add_company(Company(
+            name="Already Onboarded Client", domain="already-client.example",
+            website="https://already-client.example", industry="Consulting"
+        ))
+        await state.add_client(Client(company_id=company_id, status="active"))
+    asyncio.run(seed_existing_client())
+
     created = client.post("/api/agency/cohorts", json={
         "name": "Consulting companies with websites",
         "description": "A reusable fictional test cohort",
@@ -1614,3 +1629,246 @@ def test_import_batch_does_not_erase_an_existing_provider_identity(client):
     assert response.status_code == 400
     assert "different external_id" in response.json()["error"]
     assert client.get("/api/agency/leads?q=Identity").json()["items"] == []
+
+
+def test_acquisition_evidence_research_audits_and_personalization_are_run_isolated(client, acquisition_env):
+    company_a=acquisition_env["company_id"]
+
+    async def seed_clients():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        await state.init_db()
+        client_a=await state.add_client(Client(company_id=company_a,status="active"))
+        project_a=await state.add_project(Project(client_id=client_a,name="Project A"))
+        company_b=await state.add_company(Company(
+            name="Other Fictional Studio",domain="other-existing.example",
+            website="https://other-existing.example",industry="Consulting",
+        ))
+        client_b=await state.add_client(Client(company_id=company_b,status="active"))
+        project_b=await state.add_project(Project(client_id=client_b,name="Project B"))
+        contact_id=await state.add_prospect(Prospect(
+            company_id=company_a,first_name="Alex",last_name="Example",
+            title="Operations Director",email="alex@existing.example",
+            email_status="guess",email_verified=False,
+        ))
+        return client_a,project_a,company_b,client_b,project_b,contact_id
+
+    client_a,project_a,company_b,client_b,project_b,contact_id=asyncio.run(seed_clients())
+
+    service=client.post("/api/agency/services",json={
+        "name":"Research and audit","category":"Research","price_minor":10000,"currency":"USD",
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    def assign(client_id,project_id):
+        response=client.post("/api/agency/client-services",json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert response.status_code==200,response.text
+        return response.json()["item"]["id"]
+
+    assignment_a=assign(client_a,project_a)
+    assignment_b=assign(client_b,project_b)
+
+    def create_run(client_id,project_id,assignment_id,title):
+        response=client.post("/api/agency/work-runs",json={
+            "client_id":client_id,"project_id":project_id,
+            "client_service_id":assignment_id,"run_type":"research","title":title,
+        })
+        assert response.status_code==200,response.text
+        return response.json()["run"]["id"]
+
+    run_a1=create_run(client_a,project_a,assignment_a,"Client A research one")
+    run_a2=create_run(client_a,project_a,assignment_a,"Client A research two")
+    run_b1=create_run(client_b,project_b,assignment_b,"Client B research one")
+    assert len({run_a1,run_a2,run_b1})==3
+    for run_id in (run_a1,run_a2,run_b1):
+        run_record=client.get("/api/agency/work-runs",params={
+            "client_id":client_a if run_id in {run_a1,run_a2} else client_b,
+        }).json()["items"]
+        matching=next(item for item in run_record if item["id"]==run_id)
+        assert matching["service_id"]==service_id
+
+    def add_fact(company_id,run_id,fact_type,value):
+        return client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "work_run_id":run_id,"fact_type":fact_type,"value_text":value,
+            "source_name":"operator_verified","evidence_url":"https://existing.example/research",
+            "confidence":0.99,
+        })
+
+    assert add_fact(company_a,run_a1,"booking_missing","Client A run one: booking flow missing").status_code==200
+    assert add_fact(company_a,run_a2,"slow_site","Client A run two: slow website").status_code==200
+    assert add_fact(company_b,run_b1,"poor_mobile","Client B run one: mobile issue").status_code==200
+
+    leaked=add_fact(company_a,run_b1,"booking_missing","Must not be stored")
+    assert leaked.status_code==400
+
+    observations_a1=client.get(
+        f"/api/agency/leads/{company_a}/observations",params={"work_run_id":run_a1}
+    ).json()["items"]
+    observations_a2=client.get(
+        f"/api/agency/leads/{company_a}/observations",params={"work_run_id":run_a2}
+    ).json()["items"]
+    observations_b1=client.get(
+        f"/api/agency/leads/{company_b}/observations",params={"work_run_id":run_b1}
+    ).json()["items"]
+    assert [x["value_text"] for x in observations_a1]==["Client A run one: booking flow missing"]
+    assert [x["value_text"] for x in observations_a2]==["Client A run two: slow website"]
+    assert [x["value_text"] for x in observations_b1]==["Client B run one: mobile issue"]
+
+    audit=client.post(f"/api/agency/leads/{company_a}/audits",json={
+        "work_run_id":run_a1,"website":"https://existing.example","score":42,
+        "summary":"Audit from run one",
+        "findings":[{"category":"conversion","severity":"high","title":"Booking missing","detail":"Not seen."}],
+        "evidence":[{"url":"https://existing.example/contact","description":"Contact page"}],
+    })
+    assert audit.status_code==200,audit.text
+    assert client.get(f"/api/agency/leads/{company_a}/audits",params={"work_run_id":run_a1}).json()["items"][0]["id"]==audit.json()["id"]
+    assert client.get(f"/api/agency/leads/{company_a}/audits",params={"work_run_id":run_a2}).json()["items"]==[]
+
+    evaluated_a1=client.post(f"/api/agency/leads/{company_a}/evaluate",params={"work_run_id":run_a1})
+    evaluated_a2=client.post(f"/api/agency/leads/{company_a}/evaluate",params={"work_run_id":run_a2})
+    assert evaluated_a1.status_code==200 and evaluated_a2.status_code==200
+    assert evaluated_a1.json()["score"]>evaluated_a2.json()["score"]
+    assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a1}).json()["items"][0]["id"]==evaluated_a1.json()["id"]
+    assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a2}).json()["items"][0]["id"]==evaluated_a2.json()["id"]
+
+    brief_a1=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1})
+    brief_a2=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a2})
+    brief_b1=client.post(f"/api/agency/leads/{company_b}/research",params={"work_run_id":run_b1})
+    assert brief_a1.status_code==200,brief_a1.text
+    assert brief_a2.status_code==200,brief_a2.text
+    assert brief_b1.status_code==200,brief_b1.text
+    assert brief_a1.json()["version"]!=brief_a2.json()["version"]
+    assert "Client A run one: booking flow missing" in str(brief_a1.json())
+    assert "Client A run two: slow website" not in str(brief_a1.json())
+    assert "Client B run one: mobile issue" not in str(brief_a1.json())
+    assert client.get(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1}).json()["brief_id"]==brief_a1.json()["brief_id"]
+    assert client.get(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a2}).json()["brief_id"]==brief_a2.json()["brief_id"]
+
+    personalized_a1=client.post(f"/api/agency/leads/{company_a}/personalize",params={"work_run_id":run_a1})
+    personalized_a2=client.post(f"/api/agency/leads/{company_a}/personalize",params={"work_run_id":run_a2})
+    personalized_b1=client.post(f"/api/agency/leads/{company_b}/personalize",params={"work_run_id":run_b1})
+    assert personalized_a1.status_code==200
+    assert personalized_a2.status_code==200
+    assert personalized_b1.status_code==200
+    assert personalized_a1.json()["work_run_id"]==run_a1
+    assert "booking" in personalized_a1.json()["service_recommendation"].lower()
+    assert "speed" in personalized_a2.json()["service_recommendation"].lower()
+
+    artifacts_a1=client.get(f"/api/agency/work-runs/{run_a1}/artifacts").json()["items"]
+    artifacts_a2=client.get(f"/api/agency/work-runs/{run_a2}/artifacts").json()["items"]
+    artifacts_b1=client.get(f"/api/agency/work-runs/{run_b1}/artifacts").json()["items"]
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_a1)
+    assert any(x["artifact_type"]=="message" for x in artifacts_a1)
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_a2)
+    assert any(x["artifact_type"]=="research_report" for x in artifacts_b1)
+    assert all(x["run_id"]==run_a1 for x in artifacts_a1)
+    assert all(x["service_id"]==service_id for x in artifacts_a1)
+    assert all(x["service_id"]==service_id for x in artifacts_a2)
+    assert all(x["service_id"]==service_id for x in artifacts_b1)
+    message=next(x for x in artifacts_a1 if x["artifact_type"]=="message")
+    assert message["content"]["recipient_prospect_id"]==contact_id
+    assert message["content"]["recipient_email"]=="alex@existing.example"
+    assert "Client A run two" not in message["content"]["body"]
+    manual_message=client.post(f"/api/agency/work-runs/{run_a1}/artifacts",json={
+        "artifact_type":"message","artifact_key":"manual-contact-email",
+        "content":{"recipient_email":"alex@existing.example","subject":"Manual client draft","body":"A manually prepared client message."},
+    })
+    assert manual_message.status_code==200,manual_message.text
+    assert "Client B run one" not in str(artifacts_a1)
+
+    assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"completed"}).status_code==200
+    assert add_fact(company_a,run_a1,"late_fact","Should be blocked after close").status_code==409
+
+    # A saved draft cannot be queued while the contact email is unverified.
+    queue_url=f"/api/agency/work-runs/{run_a1}/messages/{message['id']}/queue"
+    assert client.post(queue_url).status_code==409
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute(
+            "UPDATE prospects SET email_verified=1,email_status='verified' WHERE id=?",
+            (contact_id,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    queued=client.post(queue_url)
+    assert queued.status_code==200,queued.text
+    assert queued.json()["status"]=="pending_review"
+    assert "Nothing was sent" in queued.json()["message"]
+    manual_queue_url=f"/api/agency/work-runs/{run_a1}/messages/{manual_message.json()['id']}/queue"
+    manual_queued=client.post(manual_queue_url)
+    assert manual_queued.status_code==200,manual_queued.text
+    assert manual_queued.json()["status"]=="pending_review"
+    assert client.post(manual_queue_url).status_code==409
+    async def read_queued_service_id():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        return await state.get_outbox_item(queued.json()["outbox_id"])
+    queued_record=asyncio.run(read_queued_service_id())
+    assert queued_record["agency_service_id"]==service_id
+    async def read_manual_queued_message():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        return await state.get_outbox_item(manual_queued.json()["outbox_id"])
+    manual_queued_record=asyncio.run(read_manual_queued_message())
+    assert manual_queued_record["prospect_id"]==contact_id
+    assert manual_queued_record["agency_run_id"]==run_a1
+    assert client.post(queue_url).status_code==409
+
+    async def verify_outbox_human_approval():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        item=await state.get_outbox_item(queued.json()["outbox_id"])
+        before=await state.validate_agency_outbox_item(item)
+        approved=await state.approve_outbox(item["id"])
+        item=await state.get_outbox_item(item["id"])
+        after=await state.validate_agency_outbox_item(item)
+        tampered=await state.validate_agency_outbox_item({**item,"body":"Changed after approval"})
+        return before,approved,after,tampered
+    before,approved,after,tampered=asyncio.run(verify_outbox_human_approval())
+    assert before[0] is False
+    assert approved==1
+    assert after==(True,"")
+    assert tampered[0] is False
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute("UPDATE prospects SET email_verified=0,email_status='guess' WHERE id=?",(contact_id,))
+        connection.commit()
+    finally:
+        connection.close()
+    async def recheck_email_verification():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        item=await state.get_outbox_item(queued.json()["outbox_id"])
+        return await state.validate_agency_outbox_item(item)
+    assert asyncio.run(recheck_email_verification())[0] is False
+
+
+
+def test_agency_sender_fails_closed_when_run_ownership_validation_fails(monkeypatch):
+    """The native sender must enforce agency scope before it can send."""
+    from sellbird.agents import sender as sender_module
+
+    class State:
+        async def validate_agency_outbox_item(self, item):
+            return False, "client/run ownership mismatch"
+
+    async def no_sending_mode_sync(config, state):
+        return None
+
+    monkeypatch.setattr(sender_module, "sync_sending_mode", no_sending_mode_sync)
+    sender = object.__new__(sender_module.Sender)
+    sender.config = object()
+    sender.state = State()
+    item = {
+        "agency_client_id": "client-a",
+        "agency_project_id": "project-a",
+        "agency_client_service_id": "assignment-a",
+        "agency_service_id": "service-a",
+        "agency_run_id": "run-a",
+        "agency_message_artifact_id": "artifact-a",
+        "prospect_id": "prospect-a",
+    }
+
+    result = asyncio.run(sender._blocked(item, object(), allow_risky=False))
+
+    assert result == ("failed", "agency scope: client/run ownership mismatch")

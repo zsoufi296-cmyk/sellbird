@@ -1,5 +1,6 @@
 """Protected API tests for internal agency appointment planning."""
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,10 +33,14 @@ def calendar_env(tmp_path, monkeypatch):
         company = await state.add_company(Company(name="Calendar Test", domain="calendar.example"))
         client_id = await state.add_client(Client(company_id=company, status="active"))
         project_id = await state.add_project(Project(client_id=client_id, name="Website"))
-        return client_id, project_id
+        other_company = await state.add_company(Company(name="Other Calendar Client", domain="other-calendar.example"))
+        other_client_id = await state.add_client(Client(company_id=other_company, status="active"))
+        other_project_id = await state.add_project(Project(client_id=other_client_id, name="Other Website"))
+        return client_id, project_id, other_client_id, other_project_id
 
-    client_id, project_id = asyncio.run(seed())
-    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id}
+    client_id, project_id, other_client_id, other_project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id,
+            "other_client_id": other_client_id, "other_project_id": other_project_id}
 
 
 @pytest.fixture
@@ -84,6 +89,36 @@ def test_internal_appointment_conflict_and_status(client, calendar_env):
     assert client.patch(f"/api/agency/appointments/{appointment_id}", json={
         "status": "planned"
     }).status_code == 409
+
+
+def test_appointment_database_trigger_rejects_cross_client_project(client, calendar_env):
+    assert client.get("/api/agency/appointments").status_code == 200
+    connection=sqlite3.connect(calendar.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="appointment project must belong to its client"):
+            connection.execute(
+                """INSERT INTO agency_appointments
+                   (id,client_id,project_id,title,start_at,end_at,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?)""",
+                ("cross-client-appointment",calendar_env["client_id"],
+                 calendar_env["other_project_id"],"Invalid cross-client appointment",
+                 "2027-03-01T09:00:00+00:00","2027-03-01T10:00:00+00:00","now","now"),
+            )
+        connection.execute(
+            """INSERT INTO agency_appointments
+               (id,client_id,project_id,title,start_at,end_at,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("valid-appointment",calendar_env["client_id"],calendar_env["project_id"],
+             "Valid appointment","2027-03-01T09:00:00+00:00",
+             "2027-03-01T10:00:00+00:00","now","now"),
+        )
+        with pytest.raises(sqlite3.IntegrityError,match="appointment project must belong to its client"):
+            connection.execute(
+                "UPDATE agency_appointments SET project_id=? WHERE id=?",
+                (calendar_env["other_project_id"],"valid-appointment"),
+            )
+    finally:
+        connection.close()
 
 
 def test_appointment_requires_timezone_and_valid_interval(client, calendar_env):

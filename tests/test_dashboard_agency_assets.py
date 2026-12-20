@@ -1,5 +1,6 @@
 """Protected API tests for client-scoped local agency assets."""
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,6 +82,57 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
         "project_id": asset_env["other_project_id"],
     }, files={"file": ("wrong-owner.png", PNG, "image/png")})
     assert mismatch.status_code == 400
+
+
+def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 200
+    connection=sqlite3.connect(assets.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
+            connection.execute(
+                """INSERT INTO agency_assets
+                   (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("cross-client-asset",asset_env["client_id"],asset_env["other_project_id"],
+                 "bad.png","cross-client-asset.png","image/png",len(PNG),"0"*64,"now"),
+            )
+        connection.execute(
+            """INSERT INTO agency_assets
+               (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            ("valid-asset",asset_env["client_id"],asset_env["project_id"],
+             "valid.png","valid-asset.png","image/png",len(PNG),"0"*64,"now"),
+        )
+        with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
+            connection.execute(
+                "UPDATE agency_assets SET project_id=? WHERE id=?",
+                (asset_env["other_project_id"],"valid-asset"),
+            )
+    finally:
+        connection.close()
+
+
+def test_asset_download_rejects_modified_or_corrupt_content(client, asset_env):
+    uploaded = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"],
+        "project_id": asset_env["project_id"],
+    }, files={"file": ("brand-logo.png", PNG, "image/png")})
+    assert uploaded.status_code == 200
+    asset_id = uploaded.json()["asset"]["id"]
+
+    connection = sqlite3.connect(assets.DB)
+    try:
+        row = connection.execute(
+            "SELECT client_id,stored_name FROM agency_assets WHERE id=?", (asset_id,)
+        ).fetchone()
+    finally:
+        connection.close()
+    stored_path = assets._asset_root() / row[0] / row[1]
+    stored_path.write_bytes(PNG + b"tampered")
+
+    response = client.get(f"/api/agency/assets/{asset_id}/download")
+    assert response.status_code == 409
+    assert "integrity" in response.json()["message"].lower()
 
 
 def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env):

@@ -40,7 +40,7 @@ from sellbird.paths import PACKAGE_ROOT, PROJECT_ROOT, is_checkout  # noqa: E402
 from sellbird import storage  # noqa: E402
 from sellbird.pidfile import LOCK_FILE, loop_lock_held, pid_alive  # noqa: E402
 from sellbird.textio import read_user_text  # noqa: E402
-from sellbird.workspace_home import NotOnHosted, require_self_hosted, use_home  # noqa: E402
+from sellbird.workspace_home import NotOnHosted, current_home, require_self_hosted, use_home  # noqa: E402
 DB_PATH = PROJECT_ROOT / "data" / "sellbird.db"
 ENV_FILE = PROJECT_ROOT / ".env"
 CONFIG_FILE = PROJECT_ROOT / "sellbird.yaml"
@@ -59,7 +59,8 @@ def _resolve_config_file() -> Path:
     try:
         return Path(_find_config_file())
     except ConfigFileNotFoundError:
-        return CONFIG_FILE
+        home = current_home()
+        return home.config_file or (home.root / "sellbird.yaml")
 
 # No /docs, /redoc or /openapi.json: the API is for this UI only, and every
 # route except the static shell needs the token (see dashboard_auth).
@@ -72,7 +73,9 @@ AGENT_ACCESS_KEY = "agent_access"   # 'off' cuts the agent off; anything else is
 
 
 async def _agent_is_off() -> bool:
-    if not DB_PATH.exists():
+    # The active workspace may not be the checkout's default DB_PATH.
+    # Always read the setting from the same home as the request's StateManager.
+    if not current_home().db_path.exists():
         return False
     return (await _state().get_setting(AGENT_ACCESS_KEY) or "") == "off"
 
@@ -133,10 +136,11 @@ async def query_db(sql: str, params: tuple = ()) -> list[dict]:
     Never raises: a missing DB file, missing table, or malformed schema
     returns [] so no dashboard route can 500 on an empty install.
     """
-    if not DB_PATH.exists():
+    db_path = current_home().db_path
+    if not db_path.exists():
         return []
     try:
-        async with storage.connect(str(DB_PATH)) as db:
+        async with storage.connect(str(db_path)) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(sql, params) as cursor:
                 rows = await cursor.fetchall()
@@ -156,8 +160,9 @@ def _mask_key(key: str) -> str:
 def _read_env_file() -> dict[str, str]:
     """Read .env file and return as dict."""
     env_vars = {}
-    if ENV_FILE.exists():
-        for line in read_user_text(ENV_FILE).splitlines():
+    env_path = current_home().env_file
+    if env_path.exists():
+        for line in read_user_text(env_path).splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")
@@ -185,12 +190,13 @@ def _write_env_file(updates: dict[str, str]):
     result is owner-only (0600 on POSIX) whether .env existed or not. A
     symlinked .env is refused rather than replaced or followed.
     """
-    if ENV_FILE.is_symlink():
-        raise OSError(f"{ENV_FILE} is a symbolic link; edit it by hand.")
-    if ENV_FILE.exists() and not ENV_FILE.is_file():
-        raise OSError(f"{ENV_FILE} is not a regular file.")
-    lines = (read_user_text(ENV_FILE).splitlines()
-             if ENV_FILE.exists() else [])
+    env_path = current_home().env_file
+    if env_path.is_symlink():
+        raise OSError(f"{env_path} is a symbolic link; edit it by hand.")
+    if env_path.exists() and not env_path.is_file():
+        raise OSError(f"{env_path} is not a regular file.")
+    lines = (read_user_text(env_path).splitlines()
+             if env_path.exists() else [])
 
     out, written = [], set()
     for line in lines:
@@ -204,7 +210,8 @@ def _write_env_file(updates: dict[str, str]):
             out.append(line)
     out += [f"{k}={v}" for k, v in updates.items() if k not in written]
 
-    fd, tmp = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(ENV_FILE.parent))
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(env_path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             if os.name != "nt":
@@ -212,14 +219,14 @@ def _write_env_file(updates: dict[str, str]):
             f.write("\n".join(out) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, ENV_FILE)
+        os.replace(tmp, env_path)
     except BaseException:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
         raise
-    load_dotenv(str(ENV_FILE), override=True)
+    load_dotenv(str(env_path), override=True)
 
 
 def _check_sellbird_pid() -> int | None:
@@ -227,9 +234,10 @@ def _check_sellbird_pid() -> int | None:
     global _sellbird_process, _sellbird_started_at
     if _sellbird_process and _sellbird_process.poll() is None:
         return _sellbird_process.pid
-    if PID_FILE.exists():
+    pid_file = current_home().data_dir / "sellbird.pid"
+    if pid_file.exists():
         try:
-            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             pid = None
         # pid_alive, never os.kill(pid, 0): on Windows that terminates the loop.
@@ -238,7 +246,7 @@ def _check_sellbird_pid() -> int | None:
         if pid is not None and pid_alive(pid) and loop_lock_held(LOCK_FILE):
             return pid
         try:
-            PID_FILE.unlink(missing_ok=True)
+            pid_file.unlink(missing_ok=True)
         except OSError:
             pass
     return None
@@ -279,7 +287,7 @@ async def get_setup_status():
 
     # 2. Env file
     env_vars = _read_env_file()
-    env_exists = ENV_FILE.exists() and bool(env_vars)
+    env_exists = current_home().env_file.exists() and bool(env_vars)
     checks.append({
         "id": "env_file", "label": "Add your keys",
         "done": env_exists,
@@ -1448,8 +1456,9 @@ async def add_feedback(request: Request):
         return {"success": False, "message": "Comment is required."}
     feedback_id = uuid.uuid4().hex[:12]
     try:
-        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        async with storage.connect(str(DB_PATH)) as db:
+        db_path = current_home().db_path
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        async with storage.connect(str(db_path)) as db:
             # Ensure the table exists so feedback works even on a fresh install
             await db.execute(
                 """CREATE TABLE IF NOT EXISTS feedback (
@@ -1512,7 +1521,7 @@ async def start_sellbird():
                 "message": "Sellbird isn't set up yet. Run `sellbird setup` in a terminal first."}
 
     # Ensure data dir exists
-    (PROJECT_ROOT / "data").mkdir(parents=True, exist_ok=True)
+    current_home().data_dir.mkdir(parents=True, exist_ok=True)
 
     # The native Claude CLI installer puts claude in ~/.local/bin without
     # always adding it to PATH; the heartbeat can't think without it.
@@ -1522,7 +1531,7 @@ async def start_sellbird():
         env["PATH"] = str(local_bin) + os.pathsep + env.get("PATH", "")
 
     try:
-        log_handle = open(LOG_FILE, "a", encoding="utf-8")
+        log_handle = open(current_home().data_dir / "sellbird.log", "a", encoding="utf-8")
         try:
             _sellbird_process = subprocess.Popen(
                 [sys.executable, "-m", "sellbird", "run"],
@@ -1589,7 +1598,7 @@ async def stop_sellbird():
 
     _sellbird_process = None
     _sellbird_started_at = None
-    PID_FILE.unlink(missing_ok=True)
+    (current_home().data_dir / "sellbird.pid").unlink(missing_ok=True)
 
     return {"success": True}
 
@@ -1597,11 +1606,12 @@ async def stop_sellbird():
 @app.get("/api/sellbird/logs")
 async def get_sellbird_logs():
     """Get recent log lines."""
-    if not LOG_FILE.exists():
+    log_file = current_home().data_dir / "sellbird.log"
+    if not log_file.exists():
         return {"lines": []}
     try:
         # Tail only the last 64KB so a huge log file never blocks the UI
-        with open(LOG_FILE, "rb") as f:
+        with open(log_file, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 65536))
@@ -2014,7 +2024,7 @@ async def dismiss_lead(lead_id: str):
 def _load_dotenv_now() -> None:
     """Pick up keys added to .env since the dashboard started."""
     from dotenv import load_dotenv
-    load_dotenv(ENV_FILE, override=False)
+    load_dotenv(current_home().env_file, override=False)
 
 
 @app.get("/api/mentions")
@@ -3067,7 +3077,7 @@ async def record_prospect_meeting(prospect_id: str, request: Request):
 
 def _state():
     from sellbird.state import StateManager
-    return StateManager(db_path=str(DB_PATH))
+    return StateManager(db_path=str(current_home().db_path))
 
 
 # What a reviewer needs next to a draft to check its claims against the facts.
@@ -3362,10 +3372,11 @@ def _extra_inboxes_connected() -> bool:
     """Whether an inbox besides the main one is connected (sellbird inboxes):
     Sellbird sends from it even while the main mailbox isn't signed in."""
     import sqlite3
-    if not Path(DB_PATH).exists():
+    db_path = current_home().db_path
+    if not db_path.exists():
         return False
     try:
-        with sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True) as db:
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as db:
             row = db.execute("SELECT 1 FROM mailboxes WHERE state != 'retired' LIMIT 1").fetchone()
     except sqlite3.Error:
         return False   # no table yet: no extra inbox
@@ -3564,7 +3575,7 @@ async def export_prospects(all: bool = False, min_score: int = 0, email_status: 
     from sellbird.state import StateManager
     from sellbird.export import export_prospects_csv
 
-    state = StateManager(db_path=str(DB_PATH))
+    state = _state()
     try:
         await state.init_db()
         statuses = [s.strip() for s in email_status.split(",") if s.strip()] or None
@@ -4155,6 +4166,12 @@ async def estimate_discovery(request: Request):
 
         body = await request.json()
         provider = body.get("provider") or ""
+        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        if work_run_id:
+            from sellbird.agency_acquisition import validate_discovery_work_run
+            work_run_check = await validate_discovery_work_run(work_run_id)
+            if isinstance(work_run_check, JSONResponse):
+                return work_run_check
         if provider not in PROVIDERS:
             return JSONResponse({"error": f"unknown provider {provider!r}"},
                                 status_code=400)
@@ -4205,6 +4222,13 @@ async def start_discovery(request: Request):
         from sellbird.pipeline import run_prospecting
 
         body = await request.json()
+        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        if work_run_id:
+            from sellbird.agency_acquisition import validate_discovery_work_run
+            work_run_check = await validate_discovery_work_run(work_run_id)
+            if isinstance(work_run_check, JSONResponse):
+                return work_run_check
+
         provider = body.get("provider") or ""
         if provider not in PROVIDERS:
             return JSONResponse({"success": False,
@@ -4236,8 +4260,22 @@ async def start_discovery(request: Request):
                 # is free, and it is what makes the results worth anything.
                 result = await run_prospecting(state, config, provider, queries,
                                                max_spend=max_spend)
+                discovery_summary = dict(result.discover or {})
+                if work_run_id and discovery_summary.get("run_id"):
+                    try:
+                        from sellbird.agency_acquisition import attach_external_discovery_to_work_run
+                        linked = await attach_external_discovery_to_work_run(
+                            work_run_id, discovery_summary["run_id"],
+                            {**discovery_summary,"query":"; ".join(q.keyword() for q in queries)[:500],
+                             "provider":provider},
+                        )
+                        discovery_summary["client_work_run"] = linked
+                    except Exception as link_error:
+                        logger.exception("could not attach external discovery to client work run")
+                        result.errors.append(f"client work-run link: {link_error}")
                 _discovery_report = {
-                    **(result.discover or {}),
+                    **discovery_summary,
+                    "work_run_id": work_run_id,
                     "profiled_companies": result.profiled_companies,
                     "profile_observations": result.profile_observations,
                     "errors": result.errors,
@@ -4248,7 +4286,7 @@ async def start_discovery(request: Request):
 
         _discovery_report = None
         _discovery_task = asyncio.create_task(_go())
-        return {"success": True, "queries": len(queries)}
+        return {"success": True, "queries": len(queries), "work_run_id": work_run_id}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
 
@@ -5173,12 +5211,12 @@ def start_dashboard(host: str = "127.0.0.1", port: int = 5555):
         print("  Windows: the token file is protected by your folder's permissions,")
         print("  not POSIX file modes.\n")
     from sellbird import dashboard_instance
-    dashboard_instance.write(DB_PATH.parent, host=bind, port=port, instance=INSTANCE_ID)
+    dashboard_instance.write(current_home().data_dir, host=bind, port=port, instance=INSTANCE_ID)
     try:
         uvicorn.run(app, host=bind, port=port, log_level="warning",
                     proxy_headers=False, server_header=False, date_header=False)
     finally:
-        dashboard_instance.remove(DB_PATH.parent, instance=INSTANCE_ID)
+        dashboard_instance.remove(current_home().data_dir, instance=INSTANCE_ID)
 
 
 # Advanced agency workspace APIs: internal records only, no external side effects.

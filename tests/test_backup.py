@@ -65,6 +65,16 @@ def test_backup_uses_sqlite_snapshot_and_restores_state(tmp_path):
     db.close()
 
 
+
+def test_verify_rejects_oversized_manifest(tmp_path):
+    archive = tmp_path / "oversized-manifest.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
+        output.writestr("manifest.json", " " * (backup.MAX_MANIFEST_BYTES + 1))
+
+    with pytest.raises(backup.BackupError, match="manifest exceeds"):
+        backup.verify_backup(archive)
+
+
 def test_verify_rejects_path_traversal(tmp_path):
     archive = tmp_path / "malicious.zip"
     manifest = {

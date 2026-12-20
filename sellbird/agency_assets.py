@@ -9,8 +9,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from sellbird.paths import PROJECT_ROOT
+from sellbird.agency_storage import resolve_database_path
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 router = APIRouter(prefix="/api/agency", tags=["agency-assets"])
 
@@ -37,8 +43,9 @@ def _clean(value, limit=180):
 
 
 async def _db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    db = await aiosqlite.connect(DB, timeout=15)
+    db_path = _db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(db_path, timeout=15)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys=ON")
     await db.executescript("""
@@ -55,12 +62,26 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_assets_client
       ON agency_assets(client_id, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_insert
+    BEFORE INSERT ON agency_assets
+    WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'asset project must belong to its client'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_update
+    BEFORE UPDATE OF project_id,client_id ON agency_assets
+    WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'asset project must belong to its client'); END;
     """)
     return db
 
 
 def _asset_root():
-    return DB.parent / "agency-assets"
+    return _db_path().parent / "agency-assets"
 
 
 def _sniff(extension, content):
@@ -198,6 +219,18 @@ async def download_asset(asset_id: str):
         path = _asset_root() / row["client_id"] / row["stored_name"]
         if not path.is_file() or path.is_symlink():
             return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
+        # Verify the stored bytes before returning a client document. This
+        # detects disk corruption or an unexpected local modification rather
+        # than silently serving content that no longer matches its metadata.
+        content = path.read_bytes()
+        if (
+            len(content) != row["size_bytes"]
+            or hashlib.sha256(content).hexdigest() != row["sha256"]
+        ):
+            return JSONResponse(
+                {"success": False, "message": "Stored asset failed its integrity check."},
+                409,
+            )
         return FileResponse(
             path, media_type=row["media_type"],
             filename=row["original_name"], content_disposition_type="attachment"

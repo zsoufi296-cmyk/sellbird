@@ -13,8 +13,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from sellbird.paths import PROJECT_ROOT
+from sellbird.agency_storage import resolve_database_path
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router = APIRouter(prefix="/api/agency", tags=["agency-finance"])
 
 
@@ -31,8 +37,8 @@ def _clean(value, limit=500):
 
 
 def _date(value):
-    # Validate the complete supplied value; never truncate malformed suffixes.
-    value = str(value or "").strip()
+    # Validate the complete supplied value; never trim or truncate malformed input.
+    value = "" if value is None else str(value)
     if value:
         parsed = date.fromisoformat(value)
         if parsed.isoformat() != value:
@@ -51,8 +57,9 @@ def _minor(value):
 
 
 async def _db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    db = await aiosqlite.connect(DB, timeout=15)
+    db_path = _db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(db_path, timeout=15)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys=ON")
     await db.executescript("""
@@ -77,6 +84,20 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_client
       ON agency_invoices(client_id, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_project_insert
+    BEFORE INSERT ON agency_invoices
+    WHEN NEW.project_id IS NULL OR NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'invoice must reference a project belonging to its client'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_project_update
+    BEFORE UPDATE OF project_id,client_id ON agency_invoices
+    WHEN NEW.project_id IS NULL OR NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'invoice must reference a project belonging to its client'); END;
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_status
       ON agency_invoices(status, currency);
     """)
@@ -182,14 +203,15 @@ async def create_invoice(request: Request):
     try:
         if not await _exists(db, "agency_clients", client_id):
             return JSONResponse({"error": "client not found"}, 404)
-        if project_id:
-            row = await (await db.execute(
-                "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
-            )).fetchone()
-            if not row:
-                return JSONResponse({"error": "project not found"}, 404)
-            if row["client_id"] != client_id:
-                return JSONResponse({"error": "project does not belong to this client"}, 400)
+        if not project_id:
+            return JSONResponse({"error": "project_id is required for every invoice"}, 400)
+        row = await (await db.execute(
+            "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error": "project not found"}, 404)
+        if row["client_id"] != client_id:
+            return JSONResponse({"error": "project does not belong to this client"}, 400)
         if proposal_id:
             proposal_table = await (await db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"

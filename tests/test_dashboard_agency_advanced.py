@@ -1,9 +1,11 @@
 """Protected API tests for the advanced internal agency workspace."""
 import asyncio
+import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
 import sellbird.agency_advanced as advanced
+import sellbird.agency_acquisition as acquisition
 import sellbird.agency_assets as assets
 from sellbird.models.company import Company
 from sellbird.models.client import Client
@@ -120,6 +122,35 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     assert client.patch("/api/agency/milestones/missing",json={"status":"done"}).status_code==404
 
 
+def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_env):
+    # Initialize the proposal schema and its database-level ownership triggers.
+    assert client.get("/api/agency/proposals").status_code == 200
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="proposal project must belong to its client"):
+            connection.execute(
+                """INSERT INTO agency_proposals
+                   (id,client_id,project_id,title,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?)""",
+                ("cross-client-proposal",advanced_env["client_id"],
+                 advanced_env["other_project_id"],"Invalid cross-client proposal","now","now"),
+            )
+        connection.execute(
+            """INSERT INTO agency_proposals
+               (id,client_id,project_id,title,created_at,updated_at)
+               VALUES(?,?,?,?,?,?)""",
+            ("valid-proposal",advanced_env["client_id"],advanced_env["project_id"],
+             "Valid proposal","now","now"),
+        )
+        with pytest.raises(sqlite3.IntegrityError,match="proposal project must belong to its client"):
+            connection.execute(
+                "UPDATE agency_proposals SET project_id=? WHERE id=?",
+                (advanced_env["other_project_id"],"valid-proposal"),
+            )
+    finally:
+        connection.close()
+
+
 def test_contract_draft_review_manual_acceptance_and_immutability(client,advanced_env):
     created=client.post("/api/agency/contracts",json={
         "client_id":advanced_env["client_id"],
@@ -161,8 +192,28 @@ def test_contract_draft_review_manual_acceptance_and_immutability(client,advance
     assert (unchanged["accepted_by"],unchanged["acceptance_note"],unchanged["accepted_at"])==original_acceptance
     assert unchanged["status"]=="accepted"
 
+    # Database-level guard: bypassing the API must not rewrite or delete acceptance evidence.
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="accepted contracts are immutable"):
+            connection.execute(
+                "UPDATE agency_contracts SET accepted_by='Tampered' WHERE id=?",
+                (contract_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError,match="accepted contracts cannot be deleted"):
+            connection.execute("DELETE FROM agency_contracts WHERE id=?",(contract_id,))
+    finally:
+        connection.close()
+
 
 def test_contract_rejects_cross_client_projects_and_invalid_currency(client,advanced_env):
+    missing_project=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "title":"Missing project","amount_minor":100,
+    })
+    assert missing_project.status_code==400
+    assert "project" in missing_project.json()["error"]
+
     wrong=client.post("/api/agency/contracts",json={
         "client_id":advanced_env["client_id"],
         "project_id":advanced_env["other_project_id"],
@@ -223,7 +274,130 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     first_id=first.json()["run"]["id"]
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
-    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
+
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        company_id=connection.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    # Imported external discovery records belong only to the exact client work run.
+    discovered_a=client.post("/api/agency/leads/import",json={
+        "source":"test-provider","query":"specialist firms in Austin","work_run_id":first_id,
+        "leads":[{"name":"Run One Prospect","website":"https://run-one-prospect.example",
+                  "location":"Austin, TX","industry":"Professional services",
+                  "source_url":"https://provider.example/result/one"}],
+    })
+    assert discovered_a.status_code==200
+    assert discovered_a.json()["work_run_id"]==first_id
+    discovered_b=client.post("/api/agency/leads/import",json={
+        "source":"test-provider","query":"specialist firms in Boston","work_run_id":second_id,
+        "leads":[{"name":"Run Two Prospect","website":"https://run-two-prospect.example",
+                  "location":"Boston, MA","industry":"Professional services",
+                  "source_url":"https://provider.example/result/two"}],
+    })
+    assert discovered_b.status_code==200
+    discovery_artifacts_a=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
+    discovery_artifacts_b=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
+    discovery_report_a=next(item for item in discovery_artifacts_a if item["artifact_key"].startswith("discovery-"))
+    discovery_report_b=next(item for item in discovery_artifacts_b if item["artifact_key"].startswith("discovery-"))
+    assert discovery_report_a["content"]["brief"]["work_run_id"]==first_id
+    assert discovery_report_a["content"]["brief"]["companies"][0]["name"]=="Run One Prospect"
+    assert discovery_report_b["content"]["brief"]["work_run_id"]==second_id
+    assert discovery_report_b["content"]["brief"]["companies"][0]["name"]=="Run Two Prospect"
+
+    async def seed_core_discovery():
+        state=StateManager(db_path=str(advanced.DB))
+        await state.init_db()
+        from sellbird.signals import seed_signal_catalog
+        await seed_signal_catalog(state)
+        core_run_id=await state.start_run("discover",provider="test-provider")
+        await state.add_observation("FOUND_IN_SERP",company_id=company_id,
+                                    value_text="Acme appeared in a scoped provider search",
+                                    collector="test-provider",run_id=core_run_id)
+        return core_run_id
+    core_run_id=asyncio.run(seed_core_discovery())
+    attached=asyncio.run(acquisition.attach_external_discovery_to_work_run(
+        first_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market","new_companies":1}
+    ))
+    assert attached["work_run_id"]==first_id
+    assert attached["artifact_created"] is True
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        cost=connection.execute(
+            "SELECT provider,operation,amount_micros,source_run_id FROM agency_cost_events WHERE source_run_id=?",
+            (core_run_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    assert cost==("test-provider","external_discovery",0,core_run_id)
+    linked_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
+    linked_report=next(item for item in linked_artifacts if item["artifact_key"].startswith("external-discovery-"))
+    assert linked_report["content"]["brief"]["source_run_id"]==core_run_id
+    assert linked_report["content"]["brief"]["companies"][0]["name"]=="Acme"
+    repeated_link=asyncio.run(acquisition.attach_external_discovery_to_work_run(
+        first_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market"}
+    ))
+    assert repeated_link["already_linked"] is True
+    with pytest.raises(ValueError,match="already linked to a different client operation"):
+        asyncio.run(acquisition.attach_external_discovery_to_work_run(
+            second_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market"}
+        ))
+
+    first_discovery=client.get(f"/api/agency/leads?work_run_id={first_id}").json()["items"]
+    second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
+    assert [item["name"] for item in first_discovery]==["Run One Prospect"]
+    assert [item["name"] for item in second_discovery]==["Run Two Prospect"]
+    # The bulk export must use the same client exclusion as the interactive list.
+    exported_leads=client.get("/api/agency/leads/export.csv")
+    assert exported_leads.status_code==200
+    assert "Run One Prospect" in exported_leads.text
+    assert "Run Two Prospect" in exported_leads.text
+    assert "Acme" not in exported_leads.text
+    assert client.post("/api/agency/leads/import",json={
+        "source":"test-provider","work_run_id":"missing-run",
+        "leads":[{"name":"Orphan Prospect","website":"https://orphan-prospect.example"}],
+    }).status_code==404
+    assert client.post("/api/discover/run",json={
+        "provider":"osm","work_run_id":"missing-run",
+    }).status_code==404
+
+    # An empty research run cannot complete before its required report exists.
+    empty_run=create_run("Empty research run")
+    assert empty_run.status_code==200
+    empty_id=empty_run.json()["run"]["id"]
+    assert client.patch(f"/api/agency/work-runs/{empty_id}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{empty_id}",json={"status":"completed"}).status_code==409
+
+    for run_id,fact in ((first_id,"Run one private finding"),(second_id,"Run two private finding")):
+        observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "fact_type":"services","value_text":fact,"source_name":"Company website",
+            "evidence_url":"https://acme.example/services","confidence":0.95,
+            "work_run_id":run_id,
+        })
+        assert observation.status_code==200
+        brief=client.post(
+            f"/api/agency/leads/{company_id}/research?work_run_id={run_id}"
+        )
+        assert brief.status_code==200
+        assert brief.json()["work_run_id"]==run_id
+        assert fact in [item["value"] for item in brief.json()["verified_facts"]]
+
+    first_brief=client.get(
+        f"/api/agency/leads/{company_id}/research?work_run_id={first_id}"
+    ).json()
+    second_brief=client.get(
+        f"/api/agency/leads/{company_id}/research?work_run_id={second_id}"
+    ).json()
+    assert "Run one private finding" in [item["value"] for item in first_brief["verified_facts"]]
+    assert "Run two private finding" not in [item["value"] for item in first_brief["verified_facts"]]
+    assert "Run two private finding" in [item["value"] for item in second_brief["verified_facts"]]
+    assert "Run one private finding" not in [item["value"] for item in second_brief["verified_facts"]]
+
+    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==3
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
     uploaded=client.post("/api/agency/assets",data={
@@ -232,8 +406,6 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert uploaded.status_code==200
     asset_id=uploaded.json()["asset"]["id"]
 
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
     attachment=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"attachment","artifact_key":"brief-image","record_id":asset_id,
     })
@@ -242,7 +414,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     foreign_attachment=client.post(f"/api/agency/work-runs/{second_id}/artifacts",json={
         "artifact_type":"attachment","artifact_key":"foreign-attachment","record_id":asset_id,
     })
-    assert foreign_attachment.status_code==400
+    assert foreign_attachment.status_code==409
 
     report=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"research_report","artifact_key":"final-report",
@@ -270,12 +442,21 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     })
     assert plain_message.status_code==200
 
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
+    closed_discovery=asyncio.run(acquisition.validate_discovery_work_run(first_id))
+    assert closed_discovery.status_code==409
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
     assert {x["artifact_type"] for x in first_artifacts}=={"attachment","research_report","message"}
-    assert second_artifacts==[]
+    assert {x["artifact_type"] for x in second_artifacts}=={"research_report"}
+    assert all(x["run_id"]==first_id for x in first_artifacts)
+    assert all(x["run_id"]==second_id for x in second_artifacts)
+    second_brief_artifact=next(item for item in second_artifacts if item["artifact_key"].startswith("research-brief-v"))
+    second_report=second_brief_artifact["content"]["brief"]["verified_facts"]
+    assert "Run two private finding" in [item["value"] for item in second_report]
+    assert "Run one private finding" not in [item["value"] for item in second_report]
     saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
     assert saved_message["content"]["status"]=="draft"
     assert "A client-specific draft" in saved_message["content"]["body"]
@@ -283,7 +464,16 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
 
-    from sellbird.state import StateManager
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            "UPDATE prospects SET email_verified=1,email_status='verified' WHERE id=?",
+            (advanced_env["prospect_id"],),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
         common={
@@ -294,6 +484,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
             "agency_client_id":advanced_env["client_id"],
             "agency_project_id":advanced_env["project_id"],
             "agency_client_service_id":assignment_a_id,
+            "agency_service_id":service_id,
             "agency_run_id":first_id,
         }
         with_attachment_id=await state.add_outbox_item(

@@ -88,7 +88,8 @@ def test_invoice_draft_and_finance_summary(client, finance_env):
 
 def test_invoice_validation_and_client_project_ownership(client, finance_env):
     base = {
-        "client_id": finance_env["client_id"], "title": "Invalid test",
+        "client_id": finance_env["client_id"], "project_id": finance_env["project_id"],
+        "title": "Invalid test",
         "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
     }
     assert client.post("/api/agency/invoices", json={**base, "items": []}).status_code == 400
@@ -106,9 +107,26 @@ def test_invoice_validation_and_client_project_ownership(client, finance_env):
     assert client.get("/api/agency/invoices?status=unknown").status_code == 400
 
 
+def test_invoice_requires_a_project_belonging_to_the_client(client, finance_env):
+    base = {
+        "client_id": finance_env["client_id"],
+        "title": "Project-scoped invoice",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    }
+    missing = client.post("/api/agency/invoices", json=base)
+    assert missing.status_code == 400
+    assert "project_id is required" in missing.json()["error"]
+
+    wrong_project = client.post("/api/agency/invoices", json={
+        **base, "project_id": "not-this-clients-project",
+    })
+    assert wrong_project.status_code == 404
+
+
 def test_invoice_due_date_cannot_precede_issue_date(client, finance_env):
     response = client.post("/api/agency/invoices", json={
         "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
         "title": "Date validation",
         "issue_date": "2027-04-02",
         "due_date": "2027-04-01",
@@ -121,6 +139,7 @@ def test_invoice_due_date_cannot_precede_issue_date(client, finance_env):
 def test_invoice_cannot_skip_approval_or_reopen_void(client, finance_env):
     created = client.post("/api/agency/invoices", json={
         "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
         "title": "Lifecycle",
         "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
     }).json()
@@ -136,11 +155,15 @@ def test_invoice_cannot_skip_approval_or_reopen_void(client, finance_env):
     "2027-04-02extra",
     "2027-04-020",
     "2027-02-30",
+    " 2027-04-02",
+    "2027-04-02 ",
+    " ",
 ])
 @pytest.mark.parametrize("date_field", ["issue_date", "due_date"])
 def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env, bad_date, date_field):
     payload = {
         "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
         "title": "Strict date validation",
         "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
         date_field: bad_date,

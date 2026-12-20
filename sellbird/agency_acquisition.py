@@ -6,7 +6,9 @@ calls a paid provider. Discovery records are imported or entered by the operator
 """
 import csv
 import io
+import ipaddress
 import json
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -19,8 +21,14 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from sellbird.agents.research import ResearchAgent
 from sellbird.paths import PROJECT_ROOT
+from sellbird.agency_storage import resolve_database_path
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router = APIRouter(prefix="/api/agency", tags=["agency-acquisition"])
 
 MAX_BATCH = 100
@@ -77,13 +85,15 @@ def _http_url(value, required=False):
 
 
 async def _db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    db = await aiosqlite.connect(DB, timeout=15)
+    db_path = _db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(db_path, timeout=15)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys=ON")
     await db.executescript("""
     CREATE TABLE IF NOT EXISTS agency_discovery_runs (
       id TEXT PRIMARY KEY, source TEXT NOT NULL, query TEXT NOT NULL DEFAULT '',
+      work_run_id TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'completed', records_seen INTEGER NOT NULL DEFAULT 0,
       records_added INTEGER NOT NULL DEFAULT 0, records_updated INTEGER NOT NULL DEFAULT 0,
       started_at TEXT NOT NULL, completed_at TEXT NOT NULL
@@ -141,12 +151,40 @@ async def _db():
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       source TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '',
       external_id TEXT NOT NULL DEFAULT '', query TEXT NOT NULL DEFAULT '',
-      imported_at TEXT NOT NULL,
+      work_run_id TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL,
       UNIQUE(run_id, company_id)
     );
     CREATE INDEX IF NOT EXISTS idx_agency_run_items_company
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
+    # Additive, backward-compatible discovery ownership columns. Legacy global
+    # discovery history remains unscoped and is never silently assigned to a client run.
+    for table in ("agency_discovery_runs", "agency_discovery_run_items"):
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "work_run_id" not in columns:
+            await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_discovery_work_run ON agency_discovery_run_items(work_run_id, company_id, imported_at DESC)")
+
+    # Additive, backward-compatible run ownership columns. Legacy company-level
+    # records retain an empty work_run_id and are never silently assigned to a run.
+    run_owned_tables = (
+        "agency_company_observations", "agency_website_audits",
+        "agency_lead_decisions", "agency_personalization_drafts",
+        "agency_research_briefs",
+    )
+    for table in run_owned_tables:
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "work_run_id" not in columns:
+            try:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+            except aiosqlite.OperationalError:
+                # Another request may have completed the same additive migration.
+                columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+                if "work_run_id" not in columns:
+                    raise
+        await db.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_work_run ON {table}(work_run_id, company_id, created_at DESC)"
+        )
     cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
     if "source_run_id" not in cost_columns:
         try:
@@ -160,6 +198,148 @@ async def _db():
     return db
 
 
+async def _validate_work_run(db, work_run_id: str, company_id: str):
+    """Return a client-scoped run or None; reject missing/cross-company links."""
+    run_id = _clean(work_run_id, 64)
+    if not run_id:
+        return None
+    try:
+        row = await (await db.execute(
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.service_id,
+                      r.run_type,r.status,ac.company_id
+               FROM agency_work_runs r
+               JOIN agency_clients ac ON ac.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,),
+        )).fetchone()
+    except aiosqlite.OperationalError:
+        return JSONResponse({"error":"client work-run workspace is not initialized"},409)
+    if not row:
+        return JSONResponse({"error":"work run not found or is not linked to an agency client"},404)
+    if row["company_id"] != company_id:
+        return JSONResponse({"error":"work run belongs to a different company/client"},400)
+    return dict(row)
+
+
+def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
+    value = _clean(work_run_id, 64)
+    return (f" AND {column}=?", [value]) if value else ("", [])
+
+
+async def validate_discovery_work_run(work_run_id: str):
+    """Fail before any provider call unless this exact client operation is open."""
+    run_id = _clean(work_run_id, 64)
+    if not run_id:
+        return None
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            "SELECT id,status FROM agency_work_runs WHERE id=?", (run_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"work run not found"},404)
+        if row["status"] not in {"created","running"}:
+            return JSONResponse({"error":"work run is closed; external discovery cannot start"},409)
+        return dict(row)
+    finally:
+        await db.close()
+
+
+async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id: str,
+                                                report_data: dict):
+    """Persist one core collector run and its evidence as one client-owned report."""
+    work_run_id = _clean(work_run_id,64)
+    source_run_id = _clean(source_run_id,64)
+    if not work_run_id or not source_run_id:
+        raise ValueError("work_run_id and source_run_id are required")
+    db = await _db()
+    discovery_id = _id()
+    stamp = _now()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        work_run = await (await db.execute(
+            "SELECT id,client_id,project_id,client_service_id,service_id,status "
+            "FROM agency_work_runs WHERE id=?", (work_run_id,)
+        )).fetchone()
+        if not work_run:
+            raise ValueError("work run not found")
+        if work_run["status"] not in {"created","running"}:
+            raise ValueError("work run is closed; discovery results cannot be attached")
+        prior_link = await (await db.execute(
+            "SELECT run_id FROM agency_cost_events WHERE source_run_id=?", (source_run_id,)
+        )).fetchone()
+        if prior_link:
+            prior_discovery = await (await db.execute(
+                "SELECT id,work_run_id FROM agency_discovery_runs WHERE id=?", (prior_link["run_id"],)
+            )).fetchone()
+            if prior_discovery and prior_discovery["work_run_id"] == work_run_id:
+                return {"discovery_run_id":prior_discovery["id"],"work_run_id":work_run_id,
+                        "companies":0,"artifact_created":False,"already_linked":True}
+            raise ValueError("this provider discovery run is already linked to a different client operation")
+        rows = await (await db.execute(
+            """SELECT DISTINCT c.id,c.name,c.domain,c.website,c.description,c.industry,
+                      c.company_size,c.location,c.source,c.source_url,c.phone,c.external_id
+               FROM companies c JOIN observations o ON o.company_id=c.id
+               WHERE o.run_id=? ORDER BY c.name,c.id""",
+            (source_run_id,)
+        )).fetchall()
+        companies = [dict(row) for row in rows]
+        query = _clean(report_data.get("query"),500)
+        provider = _clean(report_data.get("provider"),80) or "unknown"
+        await db.execute(
+            """INSERT INTO agency_discovery_runs
+            (id,source,query,work_run_id,status,records_seen,records_added,records_updated,started_at,completed_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (discovery_id,provider,query,work_run_id,"completed",len(companies),
+             int(report_data.get("new_companies") or 0),int(report_data.get("known_companies") or 0),stamp,stamp)
+        )
+        try:
+            actual_cost = float(report_data.get("actual_cost") or 0.0)
+        except (TypeError,ValueError):
+            actual_cost = 0.0
+        if actual_cost < 0 or not math.isfinite(actual_cost):
+            raise ValueError("discovery report contains an invalid actual cost")
+        await db.execute(
+            """INSERT OR IGNORE INTO agency_cost_events
+            (run_id,provider,operation,currency,amount_micros,note,created_at,source_run_id)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (discovery_id,provider,"external_discovery","USD",int(round(actual_cost*1_000_000)),
+             "Linked to client work run "+work_run_id,stamp,source_run_id)
+        )
+        for company in companies:
+            await db.execute(
+                """INSERT OR IGNORE INTO agency_discovery_run_items
+                (id,run_id,company_id,source,source_url,external_id,query,work_run_id,imported_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (_id(),discovery_id,company["id"],provider,company.get("source_url") or "",
+                 company.get("external_id") or "",query,work_run_id,stamp)
+            )
+        brief = {
+            "title":"External discovery report","work_run_id":work_run_id,
+            "discovery_run_id":discovery_id,"source_run_id":source_run_id,
+            "query":query,"source":provider,"summary":report_data,
+            "companies":companies,
+            "note":"Provider discovery results linked to this exact client operation. No company was contacted.",
+        }
+        await db.execute(
+            """INSERT INTO agency_run_artifacts
+            (id,run_id,client_id,project_id,client_service_id,service_id,
+             artifact_type,artifact_key,record_id,content_json,created_at)
+            VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+            (_id(),work_run_id,work_run["client_id"],work_run["project_id"],
+             work_run["client_service_id"],work_run["service_id"],
+             "external-discovery-"+discovery_id,json.dumps({"brief":brief},ensure_ascii=False),stamp)
+        )
+        await db.commit()
+        return {"discovery_run_id":discovery_id,"work_run_id":work_run_id,
+                "companies":len(companies),"artifact_created":True}
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
 def _lead_dict(row):
     item = dict(row)
     return item
@@ -167,10 +347,15 @@ def _lead_dict(row):
 
 @router.get("/leads")
 async def list_global_leads(q: str = "", industry: str = "", location: str = "",
-                            source: str = "", limit: int = 100, offset: int = 0):
+                            source: str = "", work_run_id: str = "", limit: int = 100, offset: int = 0):
     db = await _db()
     try:
-        clauses, params = [], []
+        # Agency clients are already in the delivery workspace, not acquisition
+        # prospects. Keep them out of the global lead list even when a discovery
+        # provider observes the same company during a client-scoped research run.
+        clauses, params = [
+            "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+        ], []
         q = _clean(q, 160)
         if q:
             clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
@@ -180,6 +365,15 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
             if value:
                 clauses.append(f"{column} LIKE ?")
                 params.append("%" + value + "%")
+        work_run_id = _clean(work_run_id, 64)
+        if work_run_id:
+            run = await (await db.execute(
+                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+            )).fetchone()
+            if not run:
+                return JSONResponse({"error":"work run not found"},404)
+            clauses.append("EXISTS (SELECT 1 FROM agency_discovery_run_items dri WHERE dri.company_id=companies.id AND dri.work_run_id=?)")
+            params.append(work_run_id)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         limit = max(1, min(int(limit), 500))
         offset = max(0, min(int(offset), 1_000_000))
@@ -211,7 +405,11 @@ async def export_global_leads_csv(q: str = "", industry: str = "", location: str
     """Export company-level Global Leads only; formula-like cells are neutralized."""
     db = await _db()
     try:
-        clauses, params = [], []
+        # Match the interactive lead list: existing agency clients are not
+        # prospects and must not leak into a bulk acquisition export.
+        clauses, params = [
+            "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+        ], []
         q = _clean(q,160)
         if q:
             clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
@@ -331,7 +529,7 @@ async def create_global_lead_contact(company_id: str, request: Request):
 
     from sellbird.models.prospect import Prospect
     from sellbird.state import StateManager
-    state = StateManager(db_path=str(DB))
+    state = StateManager(db_path=str(_db_path()))
     await state.init_db()
     contact = Prospect(
         id=_id(), company_id=company_id, first_name=first_name, last_name=last_name,
@@ -441,6 +639,7 @@ async def import_global_leads(request: Request):
     payload = await request.json()
     records = payload.get("leads") if isinstance(payload, dict) else None
     source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
+    work_run_id = _clean(payload.get("work_run_id"), 64) if isinstance(payload, dict) else ""
     if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
         return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
 
@@ -452,12 +651,21 @@ async def import_global_leads(request: Request):
     batch_by_domain = {}
     batch_by_external_id = {}
     batch_by_name_location = {}
+    discovered_companies = []
     try:
         await db.execute("BEGIN IMMEDIATE")
+        if work_run_id:
+            work_run = await (await db.execute(
+                "SELECT id,client_id,project_id,client_service_id,service_id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+            )).fetchone()
+            if not work_run:
+                return JSONResponse({"error":"work run not found"},404)
+            if work_run["status"] not in {"created","running"}:
+                return JSONResponse({"error":"work run is closed; discovery results cannot be added"},409)
         await db.execute(
-            "INSERT INTO agency_discovery_runs(id,source,query,status,records_seen,started_at,completed_at) "
-            "VALUES(?,?,?,'running',?,?,?)",
-            (run_id, source or "manual_import", _clean(payload.get("query"), 500), len(records), stamp, stamp)
+            "INSERT INTO agency_discovery_runs(id,source,query,work_run_id,status,records_seen,started_at,completed_at) "
+            "VALUES(?,?,?,?,'running',?,?,?)",
+            (run_id, source or "manual_import", _clean(payload.get("query"), 500), work_run_id, len(records), stamp, stamp)
         )
         for record in records:
             if not isinstance(record, dict):
@@ -555,20 +763,47 @@ async def import_global_leads(request: Request):
             if external_id:
                 batch_by_external_id[external_id] = identity_row
             batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
+            discovered_companies.append({
+                "company_id":company_id,"name":name,"domain":domain,"website":website,
+                "industry":industry,"location":location,"source":record_source,
+                "source_url":source_url,"external_id":external_id,
+            })
             await db.execute(
                 """INSERT OR IGNORE INTO agency_discovery_run_items
-                (id,run_id,company_id,source,source_url,external_id,query,imported_at)
-                VALUES(?,?,?,?,?,?,?,?)""",
+                (id,run_id,company_id,source,source_url,external_id,query,work_run_id,imported_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
                 (_id(),run_id,company_id,record_source,source_url,external_id,
-                 _clean(payload.get("query"),500),_now())
+                 _clean(payload.get("query"),500),work_run_id,_now())
             )
         await db.execute(
             "UPDATE agency_discovery_runs SET status='completed',records_added=?,records_updated=?,completed_at=? WHERE id=?",
             (added, updated, _now(), run_id)
         )
+        if work_run_id:
+            report = {
+                "title":"External discovery report",
+                "query":_clean(payload.get("query"),500),
+                "source":source or "manual_import",
+                "discovery_run_id":run_id,
+                "work_run_id":work_run_id,
+                "records_seen":len(discovered_companies),
+                "records_added":added,
+                "records_updated":updated,
+                "companies":discovered_companies,
+                "note":"Imported discovery evidence for this work run only. No company was contacted.",
+            }
+            await db.execute(
+                """INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,service_id,
+                 artifact_type,artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+                (_id(),work_run_id,work_run["client_id"],work_run["project_id"],
+                 work_run["client_service_id"],work_run["service_id"],
+                 "discovery-"+run_id,json.dumps({"brief":report},ensure_ascii=False),stamp)
+            )
         await db.commit()
-        return {"run_id": run_id, "seen": len(records), "added": added, "updated": updated,
-                "message": "Imported into Global Leads. No company was contacted."}
+        return {"run_id": run_id, "work_run_id": work_run_id, "seen": len(records), "added": added, "updated": updated,
+                "message": "Imported into Global Leads and linked to this exact work run. No company was contacted." if work_run_id else "Imported into Global Leads. No company was contacted."}
     except (ValueError, TypeError) as exc:
         await db.rollback()
         return JSONResponse({"error": str(exc)}, 400)
@@ -577,11 +812,16 @@ async def import_global_leads(request: Request):
 
 
 @router.post("/leads/{company_id}/research")
-async def build_company_research_brief(company_id: str):
-    """Synthesize existing sourced observations and audits; no web or AI calls."""
+async def build_company_research_brief(company_id: str, work_run_id: str = ""):
+    """Build a versioned brief from this company and, when supplied, one exact work run."""
     db = await _db()
     try:
         await db.execute("BEGIN IMMEDIATE")
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
+        if run and run["status"] not in {"created", "running"}:
+            return JSONResponse({"error":"work run is closed; its research brief cannot be changed"},409)
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
                FROM companies WHERE id=?""",
@@ -590,26 +830,51 @@ async def build_company_research_brief(company_id: str):
         if not company:
             await db.rollback()
             return JSONResponse({"error":"company not found"},404)
-        agency_rows = await (await db.execute(
-            """SELECT fact_type,value_text,value_num,confidence,source_name,
-                      evidence_url AS source_url,observed_at
-               FROM agency_company_observations WHERE company_id=?""",
-            (company_id,)
-        )).fetchall()
-        core_rows = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,confidence,
-                      collector AS source_name,evidence_url AS source_url,observed_at
-               FROM observations WHERE company_id=? AND prospect_id=''""",
-            (company_id,)
-        )).fetchall()
-        audit = await (await db.execute(
-            """SELECT website,findings_json,created_at FROM agency_website_audits
-               WHERE company_id=? ORDER BY created_at DESC LIMIT 1""",
-            (company_id,)
-        )).fetchone()
+        if run:
+            agency_rows = await (await db.execute(
+                """SELECT fact_type,value_text,value_num,confidence,source_name,
+                          evidence_url AS source_url,observed_at
+                   FROM agency_company_observations
+                   WHERE company_id=? AND work_run_id=?
+                   ORDER BY observed_at DESC""",
+                (company_id, run["id"])
+            )).fetchall()
+            # Core Sellbird observations are deliberately excluded here: their
+            # run IDs belong to a different workflow and cannot be inferred to
+            # belong to this client delivery operation.
+            core_rows = []
+            audit = await (await db.execute(
+                """SELECT website,findings_json,created_at FROM agency_website_audits
+                   WHERE company_id=? AND work_run_id=?
+                   ORDER BY created_at DESC LIMIT 1""",
+                (company_id, run["id"])
+            )).fetchone()
+        else:
+            agency_rows = await (await db.execute(
+                """SELECT fact_type,value_text,value_num,confidence,source_name,
+                          evidence_url AS source_url,observed_at
+                   FROM agency_company_observations
+                   WHERE company_id=? AND work_run_id=''
+                   ORDER BY observed_at DESC""",
+                (company_id,)
+            )).fetchall()
+            core_rows = await (await db.execute(
+                """SELECT signal_code AS fact_type,value_text,value_num,confidence,
+                          collector AS source_name,evidence_url AS source_url,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id=''""",
+                (company_id,)
+            )).fetchall()
+            audit = await (await db.execute(
+                """SELECT website,findings_json,created_at FROM agency_website_audits
+                   WHERE company_id=? AND work_run_id=''
+                   ORDER BY created_at DESC LIMIT 1""",
+                (company_id,)
+            )).fetchone()
         contact_row = await (await db.execute(
             "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
         )).fetchone()
+        # Versions stay unique per company for the existing UNIQUE(company_id, version)
+        # constraint; each version still carries its exact work_run_id for retrieval.
         version_row = await (await db.execute(
             "SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs WHERE company_id=?",
             (company_id,)
@@ -625,11 +890,30 @@ async def build_company_research_brief(company_id: str):
         stamp = _now()
         await db.execute(
             """INSERT INTO agency_research_briefs
-            (id,company_id,version,brief_json,created_at) VALUES(?,?,?,?,?)""",
-            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp)
+            (id,company_id,version,brief_json,created_at,work_run_id)
+            VALUES(?,?,?,?,?,?)""",
+            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp,
+             run["id"] if run else "")
         )
+        if run:
+            artifact_id = _id()
+            artifact_content = json.dumps({
+                "research_brief_id":brief_id,"version":version,"brief":brief,
+                "review_status":"needs_operator_review",
+            },ensure_ascii=False,separators=(",",":"))
+            await db.execute(
+                """INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+                 artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+                (artifact_id,run["id"],run["client_id"],run["project_id"],
+                 run["client_service_id"],run["service_id"],f"research-brief-v{version}",artifact_content,stamp)
+            )
         await db.commit()
-        return {"brief_id":brief_id,"version":version,**brief}
+        return {"brief_id":brief_id,"version":version,"work_run_id":run["id"] if run else "",**brief}
+    except aiosqlite.IntegrityError as exc:
+        await db.rollback()
+        return JSONResponse({"error":"research brief could not be linked to the requested work run: "+str(exc)},409)
     except Exception:
         await db.rollback()
         raise
@@ -638,13 +922,17 @@ async def build_company_research_brief(company_id: str):
 
 
 @router.get("/leads/{company_id}/research")
-async def get_company_research_brief(company_id: str):
+async def get_company_research_brief(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
         row = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 1""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,work_run_id
+               FROM agency_research_briefs
+               WHERE company_id=? AND work_run_id=? ORDER BY version DESC LIMIT 1""",
+            (company_id, run["id"] if run else "")
         )).fetchone()
         if not row:
             return JSONResponse({"error":"research brief not found"},404)
@@ -652,13 +940,14 @@ async def get_company_research_brief(company_id: str):
             brief = json.loads(row["brief_json"])
         except (TypeError,ValueError):
             return JSONResponse({"error":"saved research brief is unreadable"},500)
-        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],
+                "work_run_id":row["work_run_id"],**brief}
     finally:
         await db.close()
 
 
 @router.get("/leads/{company_id}/research/versions")
-async def list_company_research_versions(company_id: str):
+async def list_company_research_versions(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
         company = await (await db.execute(
@@ -666,10 +955,13 @@ async def list_company_research_versions(company_id: str):
         )).fetchone()
         if not company:
             return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
         rows = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 50""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,work_run_id FROM agency_research_briefs
+               WHERE company_id=? AND work_run_id=? ORDER BY version DESC LIMIT 50""",
+            (company_id, run["id"] if run else "")
         )).fetchall()
         items = []
         for row in rows:
@@ -681,7 +973,7 @@ async def list_company_research_versions(company_id: str):
                 brief = {}
             items.append({
                 "brief_id":row["id"],"version":row["version"],
-                "created_at":row["created_at"],
+                "created_at":row["created_at"],"work_run_id":row["work_run_id"],
                 "summary":_clean(brief.get("summary"),500),
                 "audit_status":_clean(brief.get("audit_status"),24),
                 "verified_fact_count":len(brief.get("verified_facts") or []),
@@ -693,13 +985,16 @@ async def list_company_research_versions(company_id: str):
 
 
 @router.get("/leads/{company_id}/research/versions/{version}")
-async def get_company_research_version(company_id: str, version: int):
+async def get_company_research_version(company_id: str, version: int, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
         row = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? AND version=?""",
-            (company_id,version)
+            """SELECT id,version,brief_json,created_at,work_run_id FROM agency_research_briefs
+               WHERE company_id=? AND version=? AND work_run_id=?""",
+            (company_id,version,run["id"] if run else "")
         )).fetchone()
         if not row:
             return JSONResponse({"error":"research brief version not found"},404)
@@ -709,7 +1004,8 @@ async def get_company_research_version(company_id: str, version: int):
                 raise ValueError("saved research brief must be an object")
         except (TypeError,ValueError):
             return JSONResponse({"error":"saved research brief is unreadable"},500)
-        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],
+                "work_run_id":row["work_run_id"],**brief}
     finally:
         await db.close()
 
@@ -753,23 +1049,31 @@ async def list_lead_sources(company_id: str):
 
 
 @router.get("/leads/{company_id}/observations")
-async def list_observations(company_id: str):
+async def list_observations(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        company = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
+        if not company:
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 500",
-            (company_id,)
-        )).fetchall()
-        core_rows = await (await db.execute(
-            """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
-                      evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
-            (company_id,)
+            """SELECT * FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC LIMIT 500""",
+            (company_id, run["id"] if run else "")
         )).fetchall()
         items = [{**dict(row), "origin":"agency"} for row in rows]
-        items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
+        if not run:
+            core_rows = await (await db.execute(
+                """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
+                          evidence_url,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
+                (company_id,)
+            )).fetchall()
+            items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
         items.sort(key=lambda item: str(item.get("observed_at") or ""), reverse=True)
-        return {"items": items}
+        return {"items":items,"company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
@@ -794,23 +1098,32 @@ async def add_observation(company_id: str, request: Request):
         evidence_url = _http_url(payload.get("evidence_url"))
         observed_at = _clean(payload.get("observed_at"), 64) or _now()
         datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+        work_run_id = _clean(payload.get("work_run_id"),64)
     except (ValueError, TypeError) as exc:
-        return JSONResponse({"error": str(exc)}, 400)
+        return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         exists = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
         if not exists:
-            return JSONResponse({"error": "company not found"}, 404)
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db, work_run_id, company_id)
+        if isinstance(run, JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"observations cannot be added to a closed work run"},409)
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_company_observations
-            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
-            (item_id,company_id,fact_type,value_text,value_num,_clean(payload.get("source_name"),120),
-             evidence_url,confidence,observed_at,_now())
+            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,
+             observed_at,created_at,work_run_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (item_id,company_id,fact_type,value_text,value_num,source_name,
+             evidence_url,confidence,observed_at,_now(),run["id"] if run else "")
         )
         await db.commit()
-        return {"id": item_id, "success": True}
+        return {"id":item_id,"success":True,"company_id":company_id,
+                "work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
@@ -846,6 +1159,7 @@ async def save_website_audit(company_id: str, request: Request):
                 "captured_at": _clean(item.get("captured_at"), 64) or _now(),
             })
         website = _clean(payload.get("website"), 2048)
+        work_run_id = _clean(payload.get("work_run_id"),64)
         if website:
             _domain(website)
         else:
@@ -854,38 +1168,50 @@ async def save_website_audit(company_id: str, request: Request):
         return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,website,domain FROM companies WHERE id=?", (company_id,)
         )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"audits cannot be added to a closed work run"},409)
         registered_site = company["website"] or company["domain"] or ""
         if registered_site and _domain(registered_site) != _domain(website):
             return JSONResponse({"error":"audit website does not match the company's recorded domain"},400)
         audit_id = _id()
+        stamp = _now()
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'recorded',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,'recorded',?,?,?,?,?,?)""",
             (audit_id,company_id,website,int(score) if score is not None else None,
              json.dumps(normalized_findings,ensure_ascii=False),
              _clean(payload.get("summary"),4000),
-             json.dumps(normalized_evidence,ensure_ascii=False),_now())
+             json.dumps(normalized_evidence,ensure_ascii=False),stamp,run["id"] if run else "")
         )
         await db.commit()
-        return {"id": audit_id, "success": True, "status": "recorded",
-                "note": "Audit evidence recorded; this endpoint does not crawl or fetch the website."}
+        return {"id":audit_id,"success":True,"status":"recorded",
+                "work_run_id":run["id"] if run else "",
+                "note":"Audit evidence recorded; this endpoint does not crawl or fetch the website."}
     finally:
         await db.close()
 
 
 @router.get("/leads/{company_id}/audits")
-async def list_website_audits(company_id: str):
+async def list_website_audits(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_website_audits
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 100""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
         items = []
         for row in rows:
@@ -893,7 +1219,7 @@ async def list_website_audits(company_id: str):
             item["findings"] = json.loads(item.pop("findings_json"))
             item["evidence"] = json.loads(item.pop("evidence_json"))
             items.append(item)
-        return {"items": items}
+        return {"items":items,"company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
@@ -923,24 +1249,35 @@ def _observation_is_fresh(observed_at) -> bool:
 
 
 @router.post("/leads/{company_id}/evaluate")
-async def evaluate_lead(company_id: str):
+async def evaluate_lead(company_id: str, work_run_id: str = ""):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,name,website,industry,location FROM companies WHERE id=?", (company_id,)
         )).fetchone()
         if not company:
-            return JSONResponse({"error": "company not found"}, 404)
+            return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"evaluation is unavailable for a closed work run"},409)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,value_num,confidence,observed_at FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC",
-            (company_id,)
+            """SELECT fact_type,value_text,value_num,confidence,observed_at
+               FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
-            (company_id,)
-        )).fetchall()
+        if run:
+            core_observations = []
+        else:
+            core_observations = await (await db.execute(
+                """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
+                (company_id,)
+            )).fetchall()
         # Repeated scans/runs update the evidence timeline, not the score by
         # multiplying the same signal. Keep only the latest fact per code.
         latest_by_fact = {}
@@ -963,8 +1300,9 @@ async def evaluate_lead(company_id: str):
             if confidence >= 0.7:
                 credible_observations.append(item)
         audit = await (await db.execute(
-            "SELECT score,findings_json,created_at FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
-            (company_id,)
+            """SELECT score,findings_json,created_at FROM agency_website_audits
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         score, reasons = 0, []
         if company["website"]:
@@ -1029,12 +1367,15 @@ async def evaluate_lead(company_id: str):
             decision = "review"
         decision_id = _id()
         await db.execute(
-            "INSERT INTO agency_lead_decisions(id,company_id,decision,score,reasons_json,rules_version,created_at) VALUES(?,?,?,?,?,?,?)",
-            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),LEAD_RULES_VERSION,_now())
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),
+             LEAD_RULES_VERSION,_now(),run["id"] if run else "")
         )
         await db.commit()
-        return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
-                "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
+        return {"id":decision_id,"company_id":company_id,"work_run_id":run["id"] if run else "",
+                "decision":decision,"score":score,"reasons":reasons,"rules_version":LEAD_RULES_VERSION,
                 "fresh_observation_count":len(fresh_observations),
                 "stale_observation_count":stale_observation_count,
                 "note":"Decision is a recommendation for human review, not permission to contact the company."}
@@ -1043,14 +1384,19 @@ async def evaluate_lead(company_id: str):
 
 
 @router.get("/leads/{company_id}/decisions")
-async def list_lead_decisions(company_id: str):
+async def list_lead_decisions(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_lead_decisions WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 100""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows]}
+        return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows],
+                "company_id":company_id,"work_run_id":run["id"] if run else ""}
     finally:
         await db.close()
 
@@ -1625,7 +1971,7 @@ def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
 
 
 @router.post("/leads/{company_id}/scan")
-async def scan_company_website(company_id: str):
+async def scan_company_website(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
         company = await (await db.execute(
@@ -1633,6 +1979,11 @@ async def scan_company_website(company_id: str):
         )).fetchone()
         if not company:
             return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"website scans cannot be started for a closed work run"},409)
         raw_url = _clean(company["website"] or company["domain"],2048)
         if not raw_url:
             return JSONResponse({"error":"company has no recorded website"},400)
@@ -1649,16 +2000,23 @@ async def scan_company_website(company_id: str):
 
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"work run was closed before the scan could be saved"},409)
         audit_id = _id()
         evidence = report.pop("evidence")
         skipped_pages = report.pop("skipped_pages")
+        stamp = _now()
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'scanned',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,'scanned',?,?,?,?,?,?)""",
             (audit_id,company_id,report["pages"][0]["url"],report["score"],
              json.dumps(report["findings"],ensure_ascii=False),report["summary"],
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),stamp,run["id"] if run else "")
         )
         metrics = report["metrics"]
         observations = [
@@ -1671,13 +2029,15 @@ async def scan_company_website(company_id: str):
         for fact_type,value,confidence in observations:
             await db.execute(
                 """INSERT INTO agency_company_observations
-                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,
+                 observed_at,created_at,work_run_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (_id(),company_id,fact_type,value,"safe_public_site_scanner",
-                 report["pages"][0]["url"],confidence,_now(),_now())
+                 report["pages"][0]["url"],confidence,stamp,stamp,run["id"] if run else "")
             )
         await db.commit()
-        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+        return {"audit_id":audit_id,"company_id":company_id,
+                "work_run_id":run["id"] if run else "","status":"scanned",
                 "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
                 "skipped_pages":skipped_pages,
                 "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
@@ -1722,7 +2082,11 @@ async def _ensure_cohorts(db):
 def _cohort_where(rules):
     if not isinstance(rules, list) or len(rules) > 20:
         raise ValueError("rules must be a list containing at most 20 conditions")
-    clauses, params = [], []
+    # Cohorts feed prospecting, so companies already onboarded as clients
+    # must never be included in a prospect audience.
+    clauses, params = [
+        "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+    ], []
     for rule in rules:
         if not isinstance(rule, dict):
             raise ValueError("each cohort rule must be an object")
@@ -1880,33 +2244,46 @@ async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
 # Human-review personalization draft endpoints follow the saved-cohort API above.
 
 @router.post("/leads/{company_id}/personalize")
-async def create_lead_personalization(company_id: str):
+async def create_lead_personalization(company_id: str, work_run_id: str = ""):
     """Create editable local drafts from recorded evidence; never sends anything."""
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
             (company_id,)
         )).fetchone()
         if not company:
             return JSONResponse({"error":"company not found"},404)
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
+        if run and run["status"] not in {"created","running"}:
+            return JSONResponse({"error":"personalization cannot be created for a closed work run"},409)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,evidence_url,confidence,observed_at "
-            "FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 30",
-            (company_id,)
+            """SELECT fact_type,value_text,evidence_url,confidence,observed_at
+               FROM agency_company_observations
+               WHERE company_id=? AND work_run_id=? ORDER BY observed_at DESC LIMIT 30""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        core_observations = await (await db.execute(
-            """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
-            (company_id,)
-        )).fetchall()
+        if run:
+            core_observations = []
+        else:
+            core_observations = await (await db.execute(
+                """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
+                   FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
+                (company_id,)
+            )).fetchall()
         audit = await (await db.execute(
-            "SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT score,summary,findings_json,evidence_json,created_at
+               FROM agency_website_audits WHERE company_id=? AND work_run_id=?
+               ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         decision = await (await db.execute(
-            "SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 1""",
+            (company_id,run["id"] if run else "")
         )).fetchone()
         facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
         # Keep every fact in the evidence ledger, but only let reasonably
@@ -1921,8 +2298,12 @@ async def create_lead_personalization(company_id: str):
             recommendations.append("CRM and appointment-booking workflow")
         elif "booking_link_not_detected" in actionable_types:
             recommendations.append("Assess whether appointment booking would improve the customer journey")
-        if {"poor_mobile","slow_site","website_audit_score"} & actionable_types:
-            recommendations.append("Responsive website redesign and conversion optimization")
+        if "slow_site" in actionable_types:
+            recommendations.append("Website speed optimization and performance improvements")
+        if "poor_mobile" in actionable_types:
+            recommendations.append("Responsive website redesign and mobile conversion optimization")
+        if "website_audit_score" in actionable_types and not {"poor_mobile","slow_site"} & actionable_types:
+            recommendations.append("Website quality and conversion optimization")
         if {"weak_conversion","no_contact_form"} & actionable_types:
             recommendations.append("Lead-capture forms and CRM follow-up")
         elif "contact_path_not_detected" in actionable_types:
@@ -1966,14 +2347,51 @@ async def create_lead_personalization(company_id: str):
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_personalization_drafts
-            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",
+            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at,work_run_id)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
             (item_id,company_id,service,report,message,followup,
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),_now(),run["id"] if run else "")
         )
+        if run:
+            stamp = _now()
+            bundle_content = json.dumps({
+                "personalization_id":item_id,"service_recommendation":service,
+                "report_text":report,"message_draft":message,"follow_up_draft":followup,
+                "evidence":evidence,"review_status":"needs_operator_review",
+            },ensure_ascii=False,separators=(",",":"))
+            await db.execute(
+                """INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+                 artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+                (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
+                 run["service_id"],"personalization-"+item_id,bundle_content,stamp)
+            )
+            # Only create a send-shaped draft when a contact belonging to this
+            # company has a usable email. It remains a local draft, never queued.
+            recipient = await (await db.execute(
+                """SELECT id,email FROM prospects WHERE company_id=? AND trim(email)!=''
+                   ORDER BY email_verified DESC,updated_at DESC LIMIT 1""",
+                (company_id,)
+            )).fetchone()
+            if recipient:
+                message_content = json.dumps({
+                    "recipient_email":recipient["email"],"recipient_prospect_id":recipient["id"],
+                    "subject":f"A researched idea for {company_name}",
+                    "body":message,"status":"draft","attachment_ids":[],
+                },ensure_ascii=False,separators=(",",":"))
+                await db.execute(
+                    """INSERT INTO agency_run_artifacts
+                    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+                     artifact_key,record_id,content_json,created_at)
+                    VALUES(?,?,?,?,?,?,'message',?,'',?,?)""",
+                    (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
+                     run["service_id"],"personalized-message-"+item_id,message_content,stamp)
+                )
         await db.commit()
         return {
-            "id":item_id,"company_id":company_id,"service_recommendation":service,
+            "id":item_id,"company_id":company_id,"work_run_id":run["id"] if run else "",
+            "service_recommendation":service,
             "report_text":report,"message_draft":message,"follow_up_draft":followup,
             "evidence":evidence,"decision":dict(decision) if decision else None,
             "note":"Saved as editable drafts only. Nothing was sent and no prospect was contacted."
@@ -1983,13 +2401,117 @@ async def create_lead_personalization(company_id: str):
 
 
 @router.get("/leads/{company_id}/personalizations")
-async def list_lead_personalizations(company_id: str):
+async def list_lead_personalizations(company_id: str, work_run_id: str = ""):
     db = await _db()
     try:
+        run = await _validate_work_run(db,work_run_id,company_id)
+        if isinstance(run,JSONResponse):
+            return run
         rows = await (await db.execute(
-            "SELECT * FROM agency_personalization_drafts WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
-            (company_id,)
+            """SELECT * FROM agency_personalization_drafts
+               WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 50""",
+            (company_id,run["id"] if run else "")
         )).fetchall()
-        return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows]}
+        return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows],
+                "company_id":company_id,"work_run_id":run["id"] if run else ""}
+    finally:
+        await db.close()
+
+
+@router.post("/work-runs/{run_id}/messages/{artifact_id}/queue")
+async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
+    """Place one completed-run message artifact into the native outbox for human review."""
+    db = await _db()
+    try:
+        run = await (await db.execute(
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.service_id,r.status,
+                      ac.company_id
+               FROM agency_work_runs r JOIN agency_clients ac ON ac.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,)
+        )).fetchone()
+        if not run:
+            return JSONResponse({"error":"work run not found"},404)
+        if run["status"] != "completed":
+            return JSONResponse({"error":"a client message can only be queued after its work run is completed"},409)
+        artifact = await (await db.execute(
+            """SELECT content_json FROM agency_run_artifacts
+               WHERE id=? AND run_id=? AND client_id=? AND project_id=?
+                 AND client_service_id=? AND service_id=? AND artifact_type='message'""",
+            (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"])
+        )).fetchone()
+        if not artifact:
+            return JSONResponse({"error":"message artifact does not belong to this exact client work run"},404)
+        try:
+            content = json.loads(artifact["content_json"])
+        except (TypeError,ValueError):
+            return JSONResponse({"error":"saved message artifact is unreadable"},500)
+        if not isinstance(content,dict):
+            return JSONResponse({"error":"saved message artifact is invalid"},500)
+        recipient = _clean(content.get("recipient_email"),254).lower()
+        subject = _clean(content.get("subject"),250)
+        body = content.get("body")
+        prospect_id = _clean(content.get("recipient_prospect_id"),64)
+        attachments = content.get("attachment_ids",[])
+        if not recipient or not subject or not isinstance(body,str) or not body.strip():
+            return JSONResponse({"error":"message requires a recipient, subject and body"},400)
+        if attachments:
+            return JSONResponse({"error":"email attachment delivery is not implemented yet; remove attachments before queueing"},409)
+        if prospect_id:
+            prospect = await (await db.execute(
+                """SELECT id,email,email_verified,email_status FROM prospects
+                   WHERE id=? AND company_id=?""",
+                (prospect_id,run["company_id"])
+            )).fetchone()
+        else:
+            # Manual drafts may carry only an email address. Resolve it strictly
+            # inside this client's company; never search the global contact list.
+            matches = await (await db.execute(
+                """SELECT id,email,email_verified,email_status FROM prospects
+                   WHERE company_id=? AND lower(trim(email))=? ORDER BY id LIMIT 2""",
+                (run["company_id"],recipient)
+            )).fetchall()
+            prospect = matches[0] if len(matches)==1 else None
+        if not prospect:
+            return JSONResponse({"error":"recipient email does not resolve to exactly one contact belonging to this client"},400)
+        prospect_id = prospect["id"]
+        if str(prospect["email"] or "").strip().lower() != recipient:
+            return JSONResponse({"error":"message recipient email does not match the linked contact"},400)
+        if not prospect["email_verified"]:
+            return JSONResponse({"error":"recipient email must be verified before it can enter the send queue"},409)
+        if str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}:
+            return JSONResponse({"error":"recipient email status must be verified before queueing"},409)
+        existing = await (await db.execute(
+            "SELECT id,status FROM outbox WHERE agency_message_artifact_id=?",
+            (artifact_id,)
+        )).fetchone()
+        if existing:
+            return JSONResponse({"error":"this message artifact has already been queued","outbox_id":existing["id"],"status":existing["status"]},409)
+        from sellbird.state import StateManager
+        state = StateManager(db_path=str(_db_path()))
+        await state.init_db()
+        outbox_id = await state.add_outbox_item(
+            prospect_id=prospect_id,
+            to_email=recipient,
+            subject=subject,
+            body=body,
+            send_at=_now(),
+            status="pending_review",
+            kind="reply",
+            approved_by="",
+            agency_client_id=run["client_id"],
+            agency_project_id=run["project_id"],
+            agency_client_service_id=run["client_service_id"],
+            agency_service_id=run["service_id"],
+            agency_run_id=run_id,
+            agency_message_artifact_id=artifact_id,
+        )
+        if not outbox_id:
+            return JSONResponse({"error":"message is already queued or could not be staged"},409)
+        return {
+            "success":True,"outbox_id":outbox_id,"status":"pending_review",
+            "message":"Queued for human approval only. Nothing was sent.",
+            "work_run_id":run_id,"message_artifact_id":artifact_id,
+        }
     finally:
         await db.close()

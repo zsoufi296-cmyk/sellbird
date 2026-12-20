@@ -8,7 +8,13 @@ import aiosqlite
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sellbird.paths import PROJECT_ROOT
-DB=PROJECT_ROOT/"data"/"sellbird.db"  # overridden by dashboard home in tests or configured installs
+from sellbird.agency_storage import resolve_database_path
+DB=PROJECT_ROOT/"data"/"sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
 def ident(): return uuid.uuid4().hex[:12]
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -24,13 +30,25 @@ def minor_units(value):
  except (InvalidOperation,TypeError,ValueError) as e:
   raise ValueError(str(e) or "price_minor must be an integer")
 async def dbopen():
- DB.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(DB,timeout=15); d.row_factory=aiosqlite.Row
+ db_path = _db_path(); db_path.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(db_path,timeout=15); d.row_factory=aiosqlite.Row
  await d.execute("PRAGMA foreign_keys=ON")
  await d.executescript("""
  CREATE TABLE IF NOT EXISTS agency_milestones(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES agency_projects(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',due_date TEXT DEFAULT '',status TEXT DEFAULT 'pending',sort_order INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
  CREATE INDEX IF NOT EXISTS idx_milestone_project ON agency_milestones(project_id,sort_order);
  CREATE TABLE IF NOT EXISTS agency_services(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT DEFAULT '',category TEXT DEFAULT '',currency TEXT DEFAULT 'USD',price_minor INTEGER DEFAULT 0,billing_type TEXT DEFAULT 'one_time',active INTEGER DEFAULT 1,created_at TEXT,updated_at TEXT);
  CREATE TABLE IF NOT EXISTS agency_proposals(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id),project_id TEXT REFERENCES agency_projects(id),title TEXT NOT NULL,status TEXT DEFAULT 'draft',currency TEXT DEFAULT 'USD',total_minor INTEGER DEFAULT 0,items_json TEXT DEFAULT '[]',notes TEXT DEFAULT '',valid_until TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
+ CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_insert
+ BEFORE INSERT ON agency_proposals
+ WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'proposal project must belong to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_update
+ BEFORE UPDATE OF project_id,client_id ON agency_proposals
+ WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'proposal project must belong to its client'); END;
  CREATE TABLE IF NOT EXISTS agency_onboarding_items(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',status TEXT DEFAULT 'todo',sort_order INTEGER DEFAULT 0,completed_at TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
  CREATE INDEX IF NOT EXISTS idx_onboarding_client ON agency_onboarding_items(client_id,sort_order);
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_projects_id_client ON agency_projects(id,client_id);
@@ -43,6 +61,7 @@ async def dbopen():
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(id,client_id,project_id),
+  UNIQUE(id,client_id,project_id,service_id),
   FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id) ON DELETE CASCADE
  );
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_service
@@ -54,6 +73,7 @@ async def dbopen():
   client_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
   client_service_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
   run_type TEXT NOT NULL CHECK(run_type IN ('research','website','automation','delivery','other')),
   title TEXT NOT NULL,
   query TEXT NOT NULL DEFAULT '',
@@ -64,9 +84,10 @@ async def dbopen():
   started_at TEXT NOT NULL DEFAULT '',
   completed_at TEXT NOT NULL DEFAULT '',
   UNIQUE(id,client_id,project_id,client_service_id),
+  UNIQUE(id,client_id,project_id,client_service_id,service_id),
   FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id),
-  FOREIGN KEY(client_service_id,client_id,project_id)
-   REFERENCES agency_client_services(id,client_id,project_id)
+  FOREIGN KEY(client_service_id,client_id,project_id,service_id)
+   REFERENCES agency_client_services(id,client_id,project_id,service_id)
  );
  CREATE INDEX IF NOT EXISTS idx_agency_work_runs_client
   ON agency_work_runs(client_id,project_id,created_at DESC);
@@ -78,6 +99,7 @@ async def dbopen():
   client_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
   client_service_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
   artifact_type TEXT NOT NULL CHECK(artifact_type IN
    ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
   artifact_key TEXT NOT NULL,
@@ -85,8 +107,8 @@ async def dbopen():
   content_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
   UNIQUE(run_id,artifact_type,artifact_key),
-  FOREIGN KEY(run_id,client_id,project_id,client_service_id)
-   REFERENCES agency_work_runs(id,client_id,project_id,client_service_id) ON DELETE CASCADE
+  FOREIGN KEY(run_id,client_id,project_id,client_service_id,service_id)
+   REFERENCES agency_work_runs(id,client_id,project_id,client_service_id,service_id) ON DELETE CASCADE
  );
  CREATE INDEX IF NOT EXISTS idx_agency_run_artifacts_client
   ON agency_run_artifacts(client_id,project_id,run_id,created_at);
@@ -101,6 +123,75 @@ async def dbopen():
    AND s.project_id=NEW.project_id AND s.active=1 AND v.active=1
  )
  BEGIN SELECT RAISE(ABORT,'work run must use an active service assigned to its client and project'); END;
+ """)
+ # Backward-compatible ownership migration for databases created by earlier builds.
+ run_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
+ if "service_id" not in run_columns:
+  try:
+   await d.execute("ALTER TABLE agency_work_runs ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  except aiosqlite.OperationalError:
+   run_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
+   if "service_id" not in run_columns: raise
+ await d.execute("""UPDATE agency_work_runs SET service_id=COALESCE((
+   SELECT service_id FROM agency_client_services s
+   WHERE s.id=agency_work_runs.client_service_id
+     AND s.client_id=agency_work_runs.client_id
+     AND s.project_id=agency_work_runs.project_id
+ ),'') WHERE service_id=''""")
+ artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
+ if "service_id" not in artifact_columns:
+  try:
+   await d.execute("ALTER TABLE agency_run_artifacts ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  except aiosqlite.OperationalError:
+   artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
+   if "service_id" not in artifact_columns: raise
+ await d.execute("""UPDATE agency_run_artifacts SET service_id=COALESCE((
+   SELECT service_id FROM agency_work_runs r
+   WHERE r.id=agency_run_artifacts.run_id
+     AND r.client_id=agency_run_artifacts.client_id
+     AND r.project_id=agency_run_artifacts.project_id
+     AND r.client_service_id=agency_run_artifacts.client_service_id
+ ),'') WHERE service_id=''""")
+ await d.executescript("""
+ CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_services_full_identity
+  ON agency_client_services(id,client_id,project_id,service_id);
+ CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_work_runs_full_identity
+  ON agency_work_runs(id,client_id,project_id,client_service_id,service_id);
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_runs_service_identity_insert
+ BEFORE INSERT ON agency_work_runs
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_client_services cs JOIN agency_services s ON s.id=cs.service_id
+  WHERE cs.id=NEW.client_service_id AND cs.client_id=NEW.client_id
+   AND cs.project_id=NEW.project_id AND cs.service_id=NEW.service_id
+   AND cs.active=1 AND s.active=1
+ )
+ BEGIN SELECT RAISE(ABORT,'run service_id must match the active client service assignment'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_runs_service_identity_update
+ BEFORE UPDATE OF client_id,project_id,client_service_id,service_id ON agency_work_runs
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_client_services cs JOIN agency_services s ON s.id=cs.service_id
+  WHERE cs.id=NEW.client_service_id AND cs.client_id=NEW.client_id
+   AND cs.project_id=NEW.project_id AND cs.service_id=NEW.service_id
+ )
+ BEGIN SELECT RAISE(ABORT,'run service_id must match the client service assignment'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_identity_insert
+ BEFORE INSERT ON agency_run_artifacts
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_work_runs r
+  WHERE r.id=NEW.run_id AND r.client_id=NEW.client_id
+   AND r.project_id=NEW.project_id AND r.client_service_id=NEW.client_service_id
+   AND r.service_id=NEW.service_id
+ )
+ BEGIN SELECT RAISE(ABORT,'artifact service_id must match the linked work run'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_identity_update
+ BEFORE UPDATE OF run_id,client_id,project_id,client_service_id,service_id ON agency_run_artifacts
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_work_runs r
+  WHERE r.id=NEW.run_id AND r.client_id=NEW.client_id
+   AND r.project_id=NEW.project_id AND r.client_service_id=NEW.client_service_id
+   AND r.service_id=NEW.service_id
+ )
+ BEGIN SELECT RAISE(ABORT,'artifact service_id must match the linked work run'); END;
  """)
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
@@ -293,6 +384,28 @@ async def _ensure_contracts(d):
  );
  CREATE INDEX IF NOT EXISTS idx_agency_contract_client
  ON agency_contracts(client_id,created_at DESC);
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_project_insert
+ BEFORE INSERT ON agency_contracts
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
+  SELECT 1 FROM agency_projects p
+  WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract must reference a project belonging to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_project_update
+ BEFORE UPDATE OF project_id,client_id ON agency_contracts
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
+  SELECT 1 FROM agency_projects p
+  WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract must reference a project belonging to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_accepted_immutable
+ BEFORE UPDATE ON agency_contracts
+ WHEN OLD.status='accepted'
+ BEGIN SELECT RAISE(ABORT,'accepted contracts are immutable'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_accepted_no_delete
+ BEFORE DELETE ON agency_contracts
+ WHEN OLD.status='accepted'
+ BEGIN SELECT RAISE(ABORT,'accepted contracts cannot be deleted'); END;
  """)
 
 @router.get("/contracts")
@@ -314,8 +427,8 @@ async def create_contract(r:Request):
  title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
  try: amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
- if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
-  return JSONResponse({"error":"client, title and three-letter currency are required"},400)
+ if not c or not p or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
+  return JSONResponse({"error":"client, project, title and three-letter currency are required"},400)
  d=await dbopen()
  try:
   await _ensure_contracts(d)
@@ -401,6 +514,7 @@ async def assign_client_service(r:Request):
   return JSONResponse({"error":"client_id, project_id and service_id are required"},400)
  d=await dbopen()
  try:
+  await d.execute("BEGIN IMMEDIATE")
   if not await exists(d,"agency_clients",client_id):
    return JSONResponse({"error":"client not found"},404)
   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(project_id,))).fetchone()
@@ -456,7 +570,8 @@ async def create_work_run(r:Request):
   return JSONResponse({"error":"client, project, assigned service, title and a valid run_type are required"},400)
  d=await dbopen()
  try:
-  row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.active,v.active AS service_active
+  await d.execute("BEGIN IMMEDIATE")
+  row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.service_id,s.active,v.active AS service_active
    FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id WHERE s.id=?""",(assignment_id,))).fetchone()
   if not row:return JSONResponse({"error":"service assignment not found"},404)
   if row["client_id"]!=client_id or row["project_id"]!=project_id:
@@ -466,9 +581,9 @@ async def create_work_run(r:Request):
   run_id=ident(); stamp=now()
   try:
    await d.execute("""INSERT INTO agency_work_runs
-    (id,client_id,project_id,client_service_id,run_type,title,query,status,input_json,created_at)
-    VALUES(?,?,?,?,?,?,?,'created',?,?)""",
-    (run_id,client_id,project_id,assignment_id,run_type,title,query,
+    (id,client_id,project_id,client_service_id,service_id,run_type,title,query,status,input_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,'created',?,?)""",
+    (run_id,client_id,project_id,assignment_id,row["service_id"],run_type,title,query,
      json.dumps(source_input,ensure_ascii=False),stamp))
   except aiosqlite.IntegrityError as e:
    return JSONResponse({"error":"work run ownership validation failed"},400)
@@ -547,20 +662,22 @@ async def create_run_artifact(run_id:str,r:Request):
    for attachment_id in content.get("attachment_ids",[]):
     attachment=await (await d.execute("""SELECT id FROM agency_run_artifacts
      WHERE id=? AND run_id=? AND client_id=? AND project_id=?
-      AND client_service_id=? AND artifact_type='attachment'""",
-     (attachment_id,run_id,run["client_id"],run["project_id"],run["client_service_id"]))).fetchone()
+      AND client_service_id=? AND service_id=? AND artifact_type='attachment'""",
+     (attachment_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"]))).fetchone()
     if not attachment:
      return JSONResponse({"error":"every message attachment must be an attachment artifact from this exact run"},400)
   valid,reason=await _validate_run_record(d,run,artifact_type,record_id)
-  if not valid:return JSONResponse({"error":reason},400)
+  if not valid:
+   status_code=409 if "already linked to a different work run" in reason else 400
+   return JSONResponse({"error":reason},status_code)
   key=clean(x.get("artifact_key"),120) or ident()
   artifact_id=ident()
   try:
    await d.execute("""INSERT INTO agency_run_artifacts
-    (id,run_id,client_id,project_id,client_service_id,artifact_type,artifact_key,record_id,content_json,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?)""",
+    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,artifact_key,record_id,content_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
     (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],
-     artifact_type,key,record_id,content_json,now()))
+     run["service_id"],artifact_type,key,record_id,content_json,now()))
   except aiosqlite.IntegrityError:
    return JSONResponse({"error":"artifact key already exists for this run and type, or run ownership validation failed"},409)
   await d.commit()
@@ -573,11 +690,11 @@ async def create_run_artifact(run_id:str,r:Request):
 async def list_run_artifacts(run_id:str):
  d=await dbopen()
  try:
-  run=await (await d.execute("SELECT id,client_id,project_id,client_service_id FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  run=await (await d.execute("SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not run:return JSONResponse({"error":"work run not found"},404)
   rows=await (await d.execute("""SELECT * FROM agency_run_artifacts
-    WHERE run_id=? AND client_id=? AND project_id=? AND client_service_id=?
-    ORDER BY created_at,id""",(run_id,run["client_id"],run["project_id"],run["client_service_id"]))).fetchall()
+    WHERE run_id=? AND client_id=? AND project_id=? AND client_service_id=? AND service_id=?
+    ORDER BY created_at,id""",(run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"]))).fetchall()
   items=[]
   for row in rows:
    item=dict(row)
@@ -592,6 +709,7 @@ async def list_run_artifacts(run_id:str):
 async def update_work_run(run_id:str,r:Request):
  x=await r.json(); d=await dbopen()
  try:
+  await d.execute("BEGIN IMMEDIATE")
   old=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not old:return JSONResponse({"error":"work run not found"},404)
   status=clean(x.get("status",old["status"]),20)
