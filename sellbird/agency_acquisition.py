@@ -1198,7 +1198,7 @@ async def save_website_audit(company_id: str, request: Request):
                 "captured_at": _clean(item.get("captured_at"), 64) or _now(),
             })
         website = _clean(payload.get("website"), 2048)
-        work_run_id = _clean(payload.get("work_run_id"),64)
+        work_run_id = _strict_work_run_id(payload.get("work_run_id"))
         if website:
             _domain(website)
         else:
