@@ -2082,7 +2082,11 @@ async def _ensure_cohorts(db):
 def _cohort_where(rules):
     if not isinstance(rules, list) or len(rules) > 20:
         raise ValueError("rules must be a list containing at most 20 conditions")
-    clauses, params = [], []
+    # Cohorts feed prospecting, so companies already onboarded as clients
+    # must never be included in a prospect audience.
+    clauses, params = [
+        "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+    ], []
     for rule in rules:
         if not isinstance(rule, dict):
             raise ValueError("each cohort rule must be an object")
