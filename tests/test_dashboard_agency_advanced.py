@@ -322,3 +322,92 @@ def test_milestones_reject_noncanonical_dates(client,advanced_env,bad_date):
         "project_id":advanced_env["project_id"],"title":"Bad date","due_date":bad_date,
     })
     assert response.status_code==400
+
+
+
+def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
+    from sellbird import agency_advanced as module
+    import sqlite3
+
+    async def seed_and_rebuild():
+        db = await module.dbopen()
+        service_id = "legacy-service"
+        await db.execute(
+            """INSERT INTO agency_services
+               (id,name,description,category,currency,price_minor,billing_type,active,created_at,updated_at)
+               VALUES(?,?, '', 'Research','USD',1000,'one_time',1,'2026-12-20','2026-12-20')""",
+            (service_id, "Legacy migration service"),
+        )
+        assignment_id = "legacy-assignment"
+        await db.execute(
+            """INSERT INTO agency_client_services
+               (id,client_id,project_id,service_id,active,created_at,updated_at)
+               VALUES(?,?,?, ?,1,'2026-12-20','2026-12-20')""",
+            (assignment_id, advanced_env["client_id"], advanced_env["project_id"], service_id),
+        )
+        run_id = "legacy-migration-run"
+        await db.execute(
+            """INSERT INTO agency_work_runs
+               (id,client_id,subject_company_id,project_id,client_service_id,service_id,
+                run_type,title,status,input_json,created_at)
+               VALUES(?,?,?,?,?,?,'research','Legacy migration','created','{}','2026-12-20')""",
+            (run_id, advanced_env["client_id"], "", advanced_env["project_id"], assignment_id, service_id),
+        )
+        await db.execute(
+            "UPDATE agency_work_runs SET subject_company_id=(SELECT company_id FROM agency_clients WHERE id=?) WHERE id=?",
+            (advanced_env["client_id"], run_id),
+        )
+        await db.commit()
+        await db.execute("DROP TABLE agency_run_artifacts")
+        await db.executescript("""
+            CREATE TABLE agency_run_artifacts (
+              id TEXT PRIMARY KEY,
+              run_id TEXT NOT NULL,
+              client_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              client_service_id TEXT NOT NULL,
+              artifact_type TEXT NOT NULL CHECK(artifact_type IN
+                ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
+              artifact_key TEXT NOT NULL,
+              record_id TEXT NOT NULL DEFAULT '',
+              content_json TEXT NOT NULL DEFAULT '{}',
+              created_at TEXT NOT NULL,
+              UNIQUE(run_id,artifact_type,artifact_key),
+              FOREIGN KEY(run_id,client_id,project_id,client_service_id)
+                REFERENCES agency_work_runs(id,client_id,project_id,client_service_id) ON DELETE CASCADE
+            );
+        """)
+        await db.execute(
+            """INSERT INTO agency_run_artifacts
+               (id,run_id,client_id,project_id,client_service_id,artifact_type,artifact_key,record_id,content_json,created_at)
+               VALUES('legacy-artifact',?,?,?,?, 'research_report','old-report','','{"kept":true}','2026-12-20')""",
+            (run_id, advanced_env["client_id"], advanced_env["project_id"], assignment_id),
+        )
+        await db.commit()
+        await db.close()
+
+        upgraded = await module.dbopen()
+        rows = await (await upgraded.execute(
+            "SELECT * FROM agency_run_artifacts WHERE run_id=?", (run_id,)
+        )).fetchall()
+        columns = {row[1] for row in await (await upgraded.execute(
+            "PRAGMA table_info(agency_run_artifacts)"
+        )).fetchall()}
+        await upgraded.execute(
+            """INSERT INTO agency_run_artifacts
+               (id,run_id,client_id,project_id,client_service_id,service_id,
+                artifact_type,artifact_key,record_id,content_json,created_at)
+               VALUES(?,?,?,?,?,?,'research_brief','new-brief','','{}','2026-12-20')""",
+            ("new-artifact",run_id,advanced_env["client_id"],advanced_env["project_id"],assignment_id,service_id),
+        )
+        await upgraded.commit()
+        fk_errors = await (await upgraded.execute("PRAGMA foreign_key_check")).fetchall()
+        await upgraded.close()
+        return rows, columns, fk_errors
+
+    rows, columns, fk_errors = asyncio.run(seed_and_rebuild())
+    assert len(rows) == 1
+    assert rows[0]["id"] == "legacy-artifact"
+    assert rows[0]["service_id"] == "legacy-service"
+    assert "service_id" in columns
+    assert fk_errors == []
