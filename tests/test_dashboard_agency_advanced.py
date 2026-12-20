@@ -242,7 +242,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     foreign_attachment=client.post(f"/api/agency/work-runs/{second_id}/artifacts",json={
         "artifact_type":"attachment","artifact_key":"foreign-attachment","record_id":asset_id,
     })
-    assert foreign_attachment.status_code==400
+    assert foreign_attachment.status_code==409
 
     report=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"research_report","artifact_key":"final-report",
