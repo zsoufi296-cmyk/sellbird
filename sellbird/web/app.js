@@ -6841,10 +6841,10 @@ function resetAgencyLineItems(containerId){
  const el=document.getElementById(containerId);el.innerHTML=agencyLineRow();
 }
 async function addAgencyProposal(){
- const client_id=document.getElementById('proposal-client').value,title=document.getElementById('proposal-title').value.trim();
+ const client_id=document.getElementById('proposal-client').value,project_id=document.getElementById('proposal-project').value,title=document.getElementById('proposal-title').value.trim();
  const items=readAgencyLineItems('proposal-lines');
- if(!client_id||!title||!items){showToast('Complete client, title and every proposal line item.','error');return;}
- const r=await api('/api/agency/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('proposal-project').value||null,title,currency:'USD',valid_until:document.getElementById('proposal-valid').value,notes:document.getElementById('proposal-notes').value,items})});
+ if(!client_id||!project_id||!title||!items){showToast('Choose a client and project, then complete the title and every proposal line item.','error');return;}
+ const r=await api('/api/agency/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,title,currency:'USD',valid_until:document.getElementById('proposal-valid').value,notes:document.getElementById('proposal-notes').value,items})});
  if(!r||!r.id){showToast(failMsg(r,'Could not save proposal.'),'error');return;}
  document.getElementById('proposal-title').value='';document.getElementById('proposal-notes').value='';document.getElementById('proposal-valid').value='';
  resetAgencyLineItems('proposal-lines');showToast('Multi-line proposal draft saved locally. Nothing was sent.','success');loadAgencyOperations();
@@ -6863,15 +6863,15 @@ async function loadAgencyAssets(){
  el.innerHTML='<div class="table-card"><table><thead><tr><th>File</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>'+r.items.map(a=>'<tr><td><b>'+escHtml(a.original_name)+'</b><div class="muted">'+escHtml(a.created_at||'')+'</div></td><td>'+escHtml(a.media_type)+'</td><td>'+escHtml((a.size_bytes/1024).toFixed(1))+' KB</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="downloadAgencyAsset('+jsq(a.id)+')">Download</button></td></tr>').join('')+'</tbody></table></div>';
 }
 async function uploadAgencyAsset(){
- const clientId=document.getElementById('asset-client').value,fileInput=document.getElementById('asset-file'),file=fileInput.files&&fileInput.files[0];
- if(!clientId||!file){showToast('Choose a client and a file first.','error');return;}
+ const clientId=document.getElementById('asset-client').value,projectId=document.getElementById('asset-project').value,fileInput=document.getElementById('asset-file'),file=fileInput.files&&fileInput.files[0];
+ if(!clientId||!projectId||!file){showToast('Choose a client, project and file first.','error');return;}
  if(file.size>8*1024*1024){showToast('File exceeds the 8 MB limit.','error');return;}
- const data=new FormData();data.append('client_id',clientId);data.append('project_id',document.getElementById('asset-project').value);data.append('file',file);
+ const data=new FormData();data.append('client_id',clientId);data.append('project_id',projectId);data.append('file',file);
  const button=document.getElementById('asset-upload');button.disabled=true;
  const r=await api('/api/agency/assets',{method:'POST',body:data});
  button.disabled=false;
  if(!r||!r.success){showToast(failMsg(r,'Could not upload asset.'),'error');return;}
- fileInput.value='';showToast('Asset saved in this client’s local library.','success');loadAgencyAssets();
+ fileInput.value='';showToast('Asset saved in this project’s private library.','success');loadAgencyAssets();
 }
 async function downloadAgencyAsset(id){
  try{
