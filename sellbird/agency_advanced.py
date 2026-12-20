@@ -398,6 +398,22 @@ async def _ensure_contracts(d):
   WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
  )
  BEGIN SELECT RAISE(ABORT,'contract must reference a project belonging to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_proposal_project_insert
+ BEFORE INSERT ON agency_contracts
+ WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM agency_proposals p
+  WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+   AND p.project_id=NEW.project_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract proposal must belong to the same client project'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_proposal_project_update
+ BEFORE UPDATE OF proposal_id,project_id,client_id ON agency_contracts
+ WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+  SELECT 1 FROM agency_proposals p
+  WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+   AND p.project_id=NEW.project_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract proposal must belong to the same client project'); END;
  CREATE TRIGGER IF NOT EXISTS trg_agency_contract_accepted_immutable
  BEFORE UPDATE ON agency_contracts
  WHEN OLD.status='accepted'
