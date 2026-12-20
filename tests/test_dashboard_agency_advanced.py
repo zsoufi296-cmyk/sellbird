@@ -613,7 +613,6 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
 
     run_a=create_run("Website demo A")
     run_b=create_run("Website demo B")
-    company_id=StateManager(db_path=str(advanced.DB_PATH)).get_company_id if False else None
     connection=sqlite3.connect(advanced.DB)
     try:
         company_id=connection.execute(
