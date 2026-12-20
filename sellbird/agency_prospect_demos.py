@@ -110,6 +110,11 @@ async def _db():
             AND c.company_id=NEW.company_id
         )
         BEGIN SELECT RAISE(ABORT,'prospect demo must belong to the exact client project and work run'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_scope_immutable
+        BEFORE UPDATE OF company_id,project_id,work_run_id ON agency_prospect_demos
+        WHEN OLD.company_id!=NEW.company_id OR OLD.project_id!=NEW.project_id
+          OR OLD.work_run_id!=NEW.work_run_id
+        BEGIN SELECT RAISE(ABORT,'prospect demo client, project and work run identity is immutable'); END;
         """)
     await db.commit()
     return db
