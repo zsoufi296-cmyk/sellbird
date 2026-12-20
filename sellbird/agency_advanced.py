@@ -372,6 +372,28 @@ async def _ensure_contracts(d):
  );
  CREATE INDEX IF NOT EXISTS idx_agency_contract_client
  ON agency_contracts(client_id,created_at DESC);
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_project_insert
+ BEFORE INSERT ON agency_contracts
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
+  SELECT 1 FROM agency_projects p
+  WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract must reference a project belonging to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_project_update
+ BEFORE UPDATE OF project_id,client_id ON agency_contracts
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
+  SELECT 1 FROM agency_projects p
+  WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+ )
+ BEGIN SELECT RAISE(ABORT,'contract must reference a project belonging to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_accepted_immutable
+ BEFORE UPDATE ON agency_contracts
+ WHEN OLD.status='accepted'
+ BEGIN SELECT RAISE(ABORT,'accepted contracts are immutable'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_contract_accepted_no_delete
+ BEFORE DELETE ON agency_contracts
+ WHEN OLD.status='accepted'
+ BEGIN SELECT RAISE(ABORT,'accepted contracts cannot be deleted'); END;
  """)
 
 @router.get("/contracts")
