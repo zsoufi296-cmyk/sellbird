@@ -59,7 +59,8 @@ def _resolve_config_file() -> Path:
     try:
         return Path(_find_config_file())
     except ConfigFileNotFoundError:
-        return CONFIG_FILE
+        home = current_home()
+        return home.config_file or (home.root / "sellbird.yaml")
 
 # No /docs, /redoc or /openapi.json: the API is for this UI only, and every
 # route except the static shell needs the token (see dashboard_auth).
@@ -159,8 +160,9 @@ def _mask_key(key: str) -> str:
 def _read_env_file() -> dict[str, str]:
     """Read .env file and return as dict."""
     env_vars = {}
-    if ENV_FILE.exists():
-        for line in read_user_text(ENV_FILE).splitlines():
+    env_path = current_home().env_file
+    if env_path.exists():
+        for line in read_user_text(env_path).splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 key, _, value = line.partition("=")
@@ -188,12 +190,13 @@ def _write_env_file(updates: dict[str, str]):
     result is owner-only (0600 on POSIX) whether .env existed or not. A
     symlinked .env is refused rather than replaced or followed.
     """
-    if ENV_FILE.is_symlink():
-        raise OSError(f"{ENV_FILE} is a symbolic link; edit it by hand.")
-    if ENV_FILE.exists() and not ENV_FILE.is_file():
-        raise OSError(f"{ENV_FILE} is not a regular file.")
-    lines = (read_user_text(ENV_FILE).splitlines()
-             if ENV_FILE.exists() else [])
+    env_path = current_home().env_file
+    if env_path.is_symlink():
+        raise OSError(f"{env_path} is a symbolic link; edit it by hand.")
+    if env_path.exists() and not env_path.is_file():
+        raise OSError(f"{env_path} is not a regular file.")
+    lines = (read_user_text(env_path).splitlines()
+             if env_path.exists() else [])
 
     out, written = [], set()
     for line in lines:
@@ -207,7 +210,8 @@ def _write_env_file(updates: dict[str, str]):
             out.append(line)
     out += [f"{k}={v}" for k, v in updates.items() if k not in written]
 
-    fd, tmp = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(ENV_FILE.parent))
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".env.", suffix=".tmp", dir=str(env_path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             if os.name != "nt":
@@ -215,14 +219,14 @@ def _write_env_file(updates: dict[str, str]):
             f.write("\n".join(out) + "\n")
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, ENV_FILE)
+        os.replace(tmp, env_path)
     except BaseException:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
         raise
-    load_dotenv(str(ENV_FILE), override=True)
+    load_dotenv(str(env_path), override=True)
 
 
 def _check_sellbird_pid() -> int | None:
@@ -282,7 +286,7 @@ async def get_setup_status():
 
     # 2. Env file
     env_vars = _read_env_file()
-    env_exists = ENV_FILE.exists() and bool(env_vars)
+    env_exists = current_home().env_file.exists() and bool(env_vars)
     checks.append({
         "id": "env_file", "label": "Add your keys",
         "done": env_exists,
@@ -2018,7 +2022,7 @@ async def dismiss_lead(lead_id: str):
 def _load_dotenv_now() -> None:
     """Pick up keys added to .env since the dashboard started."""
     from dotenv import load_dotenv
-    load_dotenv(ENV_FILE, override=False)
+    load_dotenv(current_home().env_file, override=False)
 
 
 @app.get("/api/mentions")
