@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 FORMAT_VERSION = 1
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 MAX_FILE_BYTES = 1024 * 1024 * 1024
 MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024
@@ -97,6 +98,28 @@ def _sqlite_snapshot(source: Path, destination: Path) -> None:
         src.close()
 
 
+
+def _read_manifest(archive: zipfile.ZipFile) -> dict:
+    """Read a bounded manifest from an untrusted ZIP archive."""
+    try:
+        info = archive.getinfo("manifest.json")
+    except KeyError as exc:
+        raise BackupError("backup has no manifest") from exc
+    if info.file_size > MAX_MANIFEST_BYTES:
+        raise BackupError("backup manifest exceeds the allowed size limit")
+    with archive.open(info, "r") as source:
+        raw = source.read(MAX_MANIFEST_BYTES + 1)
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise BackupError("backup manifest exceeds the allowed size limit")
+    try:
+        manifest = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise BackupError(f"backup manifest is invalid: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise BackupError("backup manifest must be a JSON object")
+    return manifest
+
+
 def create_backup(root: str | Path, output: str | Path | None = None) -> dict:
     """Create an atomic ZIP backup and return its path, file count and size."""
     root = Path(root).expanduser().resolve()
@@ -138,10 +161,12 @@ def create_backup(root: str | Path, output: str | Path | None = None) -> dict:
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "files": records,
                 }
-                archive.writestr(
-                    "manifest.json",
-                    json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2),
-                )
+                manifest_bytes = json.dumps(
+                    manifest, ensure_ascii=False, sort_keys=True, indent=2
+                ).encode("utf-8")
+                if len(manifest_bytes) > MAX_MANIFEST_BYTES:
+                    raise BackupError("backup manifest exceeds the allowed size limit")
+                archive.writestr("manifest.json", manifest_bytes)
         os.replace(temporary, output)
         try:
             os.chmod(output, 0o600)
@@ -161,9 +186,7 @@ def verify_backup(archive_path: str | Path) -> dict:
             names = archive.namelist()
             if len(names) != len(set(names)) or "manifest.json" not in names:
                 raise BackupError("backup has duplicate entries or no manifest")
-            manifest = json.loads(archive.read("manifest.json"))
-            if not isinstance(manifest, dict):
-                raise BackupError("backup manifest must be a JSON object")
+            manifest = _read_manifest(archive)
             if (
                 manifest.get("format") != "sellbird-backup"
                 or manifest.get("version") != FORMAT_VERSION
@@ -255,7 +278,7 @@ def restore_backup(root: str | Path, archive_path: str | Path) -> dict:
     with tempfile.TemporaryDirectory(prefix="sellbird-restore-") as scratch:
         staging = Path(scratch)
         with zipfile.ZipFile(archive_path, "r") as archive:
-            manifest = json.loads(archive.read("manifest.json"))
+            manifest = _read_manifest(archive)
             for item in manifest["files"]:
                 relative = item["path"]
                 target = _target_path(root, relative)
