@@ -8,6 +8,7 @@ import csv
 import io
 import ipaddress
 import json
+import math
 import re
 import uuid
 from datetime import datetime, timezone
@@ -285,7 +286,7 @@ async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id:
             actual_cost = float(report_data.get("actual_cost") or 0.0)
         except (TypeError,ValueError):
             actual_cost = 0.0
-        if actual_cost < 0 or not __import__("math").isfinite(actual_cost):
+        if actual_cost < 0 or not math.isfinite(actual_cost):
             raise ValueError("discovery report contains an invalid actual cost")
         await db.execute(
             """INSERT OR IGNORE INTO agency_cost_events
