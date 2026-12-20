@@ -1872,3 +1872,35 @@ def test_agency_sender_fails_closed_when_run_ownership_validation_fails(monkeypa
     result = asyncio.run(sender._blocked(item, object(), allow_risky=False))
 
     assert result == ("failed", "agency scope: client/run ownership mismatch")
+
+
+
+@pytest.mark.parametrize("bad_id", ["x" * 65, " run-1", "run/1"])
+def test_agency_routes_reject_malformed_work_run_ids(client, acquisition_env, bad_id):
+    company_id = acquisition_env["company_id"]
+
+    listed = client.get("/api/agency/leads", params={"work_run_id": bad_id})
+    assert listed.status_code == 400
+
+    imported = client.post("/api/agency/leads/import", json={
+        "work_run_id": bad_id,
+        "leads": [{"name": "Isolated Example", "website": "https://isolated.example"}],
+    })
+    assert imported.status_code == 400
+
+    observation = client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "services",
+        "value_text": "Property advisory",
+        "source_name": "Company website",
+        "evidence_url": "https://existing.example/services",
+        "work_run_id": bad_id,
+    })
+    assert observation.status_code == 400
+
+    audit = client.post(f"/api/agency/leads/{company_id}/audits", json={
+        "website": "https://existing.example",
+        "findings": [],
+        "evidence": [],
+        "work_run_id": bad_id,
+    })
+    assert audit.status_code == 400
