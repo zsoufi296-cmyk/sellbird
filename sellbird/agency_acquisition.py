@@ -1807,6 +1807,7 @@ async def scan_company_website(company_id: str, work_run_id: str = ""):
 
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         run = await _validate_work_run(db,work_run_id,company_id)
         if isinstance(run,JSONResponse):
             return run
