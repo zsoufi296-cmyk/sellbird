@@ -137,7 +137,8 @@ async def _db():
       provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD', amount_micros INTEGER NOT NULL,
       note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
-      source_run_id TEXT NOT NULL DEFAULT ''
+      source_run_id TEXT NOT NULL DEFAULT '',
+      work_run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS agency_discovery_run_items (
       id TEXT PRIMARY KEY,
@@ -152,6 +153,13 @@ async def _db():
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
     cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+    if "work_run_id" not in cost_columns:
+        try:
+            await db.execute("ALTER TABLE agency_cost_events ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+        except aiosqlite.OperationalError:
+            cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+            if "work_run_id" not in cost_columns:
+                raise
     if "source_run_id" not in cost_columns:
         try:
             await db.execute("ALTER TABLE agency_cost_events ADD COLUMN source_run_id TEXT NOT NULL DEFAULT ''")
@@ -1189,19 +1197,32 @@ async def record_discovery_cost(request: Request):
         if not operation:
             raise ValueError("operation is required")
         run_id = _clean(payload.get("run_id"),64)
+        work_run_id = _clean(payload.get("work_run_id"),64)
     except (ValueError,TypeError,InvalidOperation) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         if run_id and not await (await db.execute("SELECT id FROM agency_discovery_runs WHERE id=?",(run_id,))).fetchone():
             return JSONResponse({"error":"discovery run not found"},404)
+        if work_run_id:
+            work_run = await (await db.execute(
+                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+            )).fetchone()
+            if not work_run:
+                return JSONResponse({"error":"client work run not found"},404)
+            if work_run["status"] not in {"created","running"}:
+                return JSONResponse({"error":"costs cannot be added to a closed client work run"},409)
         item_id = _id()
         await db.execute(
-            "INSERT INTO agency_cost_events(id,run_id,provider,operation,currency,amount_micros,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-            (item_id,run_id or None,_clean(payload.get("provider","manual"),80),operation,currency,micros,_clean(payload.get("note"),500),_now())
+            """INSERT INTO agency_cost_events
+               (id,run_id,provider,operation,currency,amount_micros,note,created_at,work_run_id)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (item_id,run_id or None,_clean(payload.get("provider","manual"),80),operation,
+             currency,micros,_clean(payload.get("note"),500),_now(),work_run_id)
         )
         await db.commit()
-        return {"id":item_id,"amount":str(amount),"currency":currency,"success":True}
+        return {"id":item_id,"amount":str(amount),"currency":currency,
+                "work_run_id":work_run_id,"success":True}
     finally:
         await db.close()
 
@@ -2138,5 +2159,34 @@ async def list_lead_personalizations(company_id: str, run_id: str = ""):
             (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.get("/work-runs/{run_id}/costs")
+async def list_client_work_run_costs(run_id: str):
+    db = await _db()
+    try:
+        run = await (await db.execute(
+            "SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",
+            (run_id,),
+        )).fetchone()
+        if not run:
+            return JSONResponse({"error":"client work run not found"},404)
+        rows = await (await db.execute(
+            """SELECT id,provider,operation,currency,amount_micros,note,created_at
+               FROM agency_cost_events WHERE work_run_id=? ORDER BY created_at,id""",
+            (run_id,),
+        )).fetchall()
+        totals = await (await db.execute(
+            """SELECT currency,COUNT(*) AS event_count,SUM(amount_micros) AS amount_micros
+               FROM agency_cost_events WHERE work_run_id=? GROUP BY currency ORDER BY currency""",
+            (run_id,),
+        )).fetchall()
+        return {
+            "run_id":run_id,
+            "items":[{**dict(row),"amount":str(Decimal(row["amount_micros"])/Decimal(1_000_000))} for row in rows],
+            "totals":[{**dict(row),"amount":str(Decimal(row["amount_micros"] or 0)/Decimal(1_000_000))} for row in totals],
+        }
     finally:
         await db.close()
