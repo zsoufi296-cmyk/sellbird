@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
 import sellbird.agency_advanced as advanced
+import sellbird.agency_acquisition as acquisition
 import sellbird.agency_assets as assets
 from sellbird.models.company import Company
 from sellbird.models.client import Client
@@ -269,6 +270,28 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert discovery_report_a["content"]["brief"]["companies"][0]["name"]=="Run One Prospect"
     assert discovery_report_b["content"]["brief"]["work_run_id"]==second_id
     assert discovery_report_b["content"]["brief"]["companies"][0]["name"]=="Run Two Prospect"
+
+    async def seed_core_discovery():
+        state=StateManager(db_path=str(advanced.DB))
+        await state.init_db()
+        from sellbird.signals import seed_signal_catalog
+        await seed_signal_catalog(state)
+        core_run_id=await state.start_run("discover",provider="test-provider")
+        await state.add_observation("FOUND_IN_SERP",company_id=company_id,
+                                    value_text="Acme appeared in a scoped provider search",
+                                    collector="test-provider",run_id=core_run_id)
+        return core_run_id
+    core_run_id=asyncio.run(seed_core_discovery())
+    attached=asyncio.run(acquisition.attach_external_discovery_to_work_run(
+        first_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market","new_companies":1}
+    ))
+    assert attached["work_run_id"]==first_id
+    assert attached["artifact_created"] is True
+    linked_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
+    linked_report=next(item for item in linked_artifacts if item["artifact_key"].startswith("external-discovery-"))
+    assert linked_report["content"]["brief"]["source_run_id"]==core_run_id
+    assert linked_report["content"]["brief"]["companies"][0]["name"]=="Acme"
+
     first_discovery=client.get(f"/api/agency/leads?work_run_id={first_id}").json()["items"]
     second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
     assert [item["name"] for item in first_discovery]==["Run One Prospect"]
@@ -362,6 +385,8 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert plain_message.status_code==200
 
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
+    closed_discovery=asyncio.run(acquisition.validate_discovery_work_run(first_id))
+    assert closed_discovery.status_code==409
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
