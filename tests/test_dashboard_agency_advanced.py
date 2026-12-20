@@ -303,11 +303,14 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     from sellbird.state import StateManager
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
+        approved=await state.approve_outbox(queued.json()["outbox_item_id"])
         item=await state.get_outbox_item(queued.json()["outbox_item_id"])
         valid=await state.validate_agency_outbox_item(item)
         mismatched=await state.validate_agency_outbox_item({**item,"subject":"Changed after approval"})
-        return valid,mismatched,item
-    valid,mismatched,queued_item=asyncio.run(queue_and_validate())
+        return approved,valid,mismatched,item
+    approved,valid,mismatched,queued_item=asyncio.run(queue_and_validate())
+    assert approved==1
+    assert queued_item["approved_by"]=="you"
     assert queued_item["agency_service_id"]==service_id
     assert valid==(True,"")
     assert mismatched[0] is False
