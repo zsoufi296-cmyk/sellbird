@@ -1744,7 +1744,7 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert personalized_b1.status_code==200
     assert personalized_a1.json()["work_run_id"]==run_a1
     assert "booking" in personalized_a1.json()["service_recommendation"].lower()
-    assert "slow" in personalized_a2.json()["service_recommendation"].lower()
+    assert "speed" in personalized_a2.json()["service_recommendation"].lower()
 
     artifacts_a1=client.get(f"/api/agency/work-runs/{run_a1}/artifacts").json()["items"]
     artifacts_a2=client.get(f"/api/agency/work-runs/{run_a2}/artifacts").json()["items"]
