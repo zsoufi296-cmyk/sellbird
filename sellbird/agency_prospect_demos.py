@@ -6,6 +6,7 @@ represented as an official website of the prospect.
 import asyncio
 import html
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -38,6 +39,13 @@ def _now():
 def _clean(value, limit=1000):
     return " ".join(str(value or "").split())[:limit]
 
+def _strict_work_run_id(value):
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or len(value) > 64 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError("work_run_id must be a valid string of at most 64 characters")
+    return value
+
 
 async def _db():
     db_path = _db_path()
@@ -49,6 +57,8 @@ async def _db():
     CREATE TABLE IF NOT EXISTS agency_prospect_demos (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      project_id TEXT NOT NULL DEFAULT '',
+      work_run_id TEXT NOT NULL DEFAULT '',
       name TEXT NOT NULL,
       model TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'draft',
@@ -59,6 +69,8 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_company
       ON agency_prospect_demos(company_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run
+      ON agency_prospect_demos(work_run_id, company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_prospect_demo_versions (
       id TEXT PRIMARY KEY,
       demo_id TEXT NOT NULL REFERENCES agency_prospect_demos(id) ON DELETE CASCADE,
@@ -69,6 +81,39 @@ async def _db():
       UNIQUE(demo_id, version)
     );
     """)
+    columns = {row["name"] for row in await (await db.execute(
+        "PRAGMA table_info(agency_prospect_demos)"
+    )).fetchall()}
+    if "project_id" not in columns:
+        await db.execute("ALTER TABLE agency_prospect_demos ADD COLUMN project_id TEXT NOT NULL DEFAULT ''")
+    if "work_run_id" not in columns:
+        await db.execute("ALTER TABLE agency_prospect_demos ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run ON agency_prospect_demos(work_run_id,company_id,created_at DESC)")
+    run_table = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
+    )).fetchone()
+    if run_table:
+        await db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_insert
+        BEFORE INSERT ON agency_prospect_demos
+        WHEN NEW.work_run_id!='' AND NOT EXISTS(
+          SELECT 1 FROM agency_work_runs r
+          JOIN agency_clients c ON c.id=r.client_id
+          WHERE r.id=NEW.work_run_id AND r.project_id=NEW.project_id
+            AND c.company_id=NEW.company_id
+        )
+        BEGIN SELECT RAISE(ABORT,'prospect demo must belong to the exact client project and work run'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_update
+        BEFORE UPDATE OF company_id,project_id,work_run_id ON agency_prospect_demos
+        WHEN NEW.work_run_id!='' AND NOT EXISTS(
+          SELECT 1 FROM agency_work_runs r
+          JOIN agency_clients c ON c.id=r.client_id
+          WHERE r.id=NEW.work_run_id AND r.project_id=NEW.project_id
+            AND c.company_id=NEW.company_id
+        )
+        BEGIN SELECT RAISE(ABORT,'prospect demo must belong to the exact client project and work run'); END;
+        """)
+    await db.commit()
     return db
 
 
@@ -183,6 +228,10 @@ async def generate_prospect_demo(company_id: str, request: Request):
         payload = {}
     if not isinstance(payload, dict):
         return JSONResponse({"error": "request body must be an object"}, 400)
+    try:
+        work_run_id = _strict_work_run_id(payload.get("work_run_id"))
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
         company = await (await db.execute(
@@ -191,6 +240,24 @@ async def generate_prospect_demo(company_id: str, request: Request):
         )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
+        client_link = await (await db.execute(
+            "SELECT id FROM agency_clients WHERE company_id=? ORDER BY created_at LIMIT 1",
+            (company_id,)
+        )).fetchone()
+        run = None
+        if work_run_id:
+            run = await (await db.execute(
+                "SELECT id,client_id,project_id,status FROM agency_work_runs WHERE id=?",
+                (work_run_id,)
+            )).fetchone()
+            if not run:
+                return JSONResponse({"error": "work run not found"}, 404)
+            if not client_link or run["client_id"] != client_link["id"]:
+                return JSONResponse({"error": "work run does not belong to this company's client"}, 400)
+            if run["status"] not in {"created", "running"}:
+                return JSONResponse({"error": "website demos cannot be added to a closed work run"}, 409)
+        elif client_link:
+            return JSONResponse({"error": "work_run_id is required for a client-specific website demo"}, 400)
         services = payload.get("services", [])
         if not isinstance(services, list) or not 1 <= len(services) <= 8:
             return JSONResponse({"error": "provide 1 to 8 verified business services"}, 400)
@@ -231,9 +298,10 @@ async def generate_prospect_demo(company_id: str, request: Request):
         name = f"{brief['business_name']} · Concept demo"
         await db.execute(
             """INSERT INTO agency_prospect_demos
-            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at)
-            VALUES(?,?,?,?, 'draft',1,?,?,?)""",
-            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp)
+            (id,company_id,project_id,work_run_id,name,model,status,current_version,brief_json,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,'draft',1,?,?,?)""",
+            (demo_id,company_id,run["project_id"] if run else "",work_run_id,name,model,
+             json.dumps(brief,ensure_ascii=False),stamp,stamp)
         )
         await db.execute(
             """INSERT INTO agency_prospect_demo_versions
@@ -243,7 +311,7 @@ async def generate_prospect_demo(company_id: str, request: Request):
         )
         await db.commit()
         return {
-            "success": True, "demo": {"id":demo_id,"company_id":company_id,"name":name,
+            "success": True, "demo": {"id":demo_id,"company_id":company_id,"project_id":run["project_id"] if run else "", "work_run_id":work_run_id,"name":name,
                 "model":model,"status":"draft","current_version":1,"created_at":stamp},
             "version": {"id":version_id,"version":1},
             "note":"Private local concept draft only. No hosting, publication, contact or external AI call occurred."
@@ -253,13 +321,32 @@ async def generate_prospect_demo(company_id: str, request: Request):
 
 
 @router.get("/leads/{company_id}/demos")
-async def list_prospect_demos(company_id: str):
+async def list_prospect_demos(company_id: str, work_run_id: str = ""):
+    try:
+        work_run_id = _strict_work_run_id(work_run_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
-        rows = await (await db.execute(
-            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at "
-            "FROM agency_prospect_demos WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
+        client_link = await (await db.execute(
+            "SELECT id FROM agency_clients WHERE company_id=? ORDER BY created_at LIMIT 1",
             (company_id,)
+        )).fetchone()
+        if client_link:
+            if not work_run_id:
+                return JSONResponse({"error": "work_run_id is required to list client-specific website demos"}, 400)
+            run = await (await db.execute(
+                "SELECT id,client_id,project_id FROM agency_work_runs WHERE id=?",
+                (work_run_id,)
+            )).fetchone()
+            if not run or run["client_id"] != client_link["id"]:
+                return JSONResponse({"error": "work run does not belong to this company's client"}, 400)
+        elif work_run_id:
+            return JSONResponse({"error": "global prospect demos cannot be listed under a client work run"}, 400)
+        rows = await (await db.execute(
+            "SELECT id,company_id,project_id,work_run_id,name,model,status,current_version,created_at,updated_at "
+            "FROM agency_prospect_demos WHERE company_id=? AND work_run_id=? ORDER BY created_at DESC LIMIT 50",
+            (company_id,work_run_id)
         )).fetchall()
         return {"items":[dict(row) for row in rows]}
     finally:
