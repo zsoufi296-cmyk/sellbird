@@ -449,6 +449,17 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "content":{"title":"Acme report","findings":["Verified item"],"company":"Client A"},
     })
     assert report.status_code==200
+
+    oversized_subject=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message",
+        "content":{"recipient_email":"client@example.com","subject":"S"*251,"body":"Draft"},
+    })
+    assert oversized_subject.status_code==400
+    oversized_body=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message",
+        "content":{"recipient_email":"client@example.com","subject":"Draft","body":"B"*30001},
+    })
+    assert oversized_body.status_code==400
     message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","artifact_key":"intro-email",
         "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft.","attachment_ids":[attachment_id]},
