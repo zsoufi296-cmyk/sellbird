@@ -72,6 +72,29 @@ async def _db():
             if "run_id" not in columns:
                 raise
     await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run ON agency_prospect_demos(run_id,company_id,created_at DESC)")
+    work_runs = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
+    )).fetchone()
+    if work_runs:
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_scope
+            BEFORE INSERT ON agency_prospect_demos
+            WHEN NEW.run_id!='' AND NOT EXISTS(
+                SELECT 1 FROM agency_work_runs r
+                JOIN agency_clients c ON c.id=r.client_id
+                WHERE r.id=NEW.run_id AND r.subject_company_id=NEW.company_id
+                  AND c.company_id=NEW.company_id
+                  AND r.run_type IN ('website','delivery')
+                  AND r.status IN ('created','running')
+            )
+            BEGIN SELECT RAISE(ABORT,'prospect demo must belong to an open website or delivery run for this company'); END
+        """)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_immutable
+            BEFORE UPDATE OF company_id,run_id ON agency_prospect_demos
+            WHEN OLD.company_id!=NEW.company_id OR OLD.run_id!=NEW.run_id
+            BEGIN SELECT RAISE(ABORT,'prospect demo ownership is immutable'); END
+        """)
     await db.commit()
     return db
 
