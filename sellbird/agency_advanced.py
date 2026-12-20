@@ -753,7 +753,7 @@ async def update_work_run(run_id:str,r:Request):
   if not old:return JSONResponse({"error":"work run not found"},404)
   status=clean(x.get("status",old["status"]),20)
   transitions={"created":{"created","running","failed","cancelled"},
-               "running":{"running","completed","failed","cancelled"},
+               "running":{"completed","failed","cancelled"},
                "completed":{"completed"},"failed":{"failed"},"cancelled":{"cancelled"}}
   if status not in transitions.get(old["status"],set()):
    return JSONResponse({"error":f"work run cannot transition from {old['status']} to {status}"},400)
@@ -821,6 +821,19 @@ async def queue_agency_message_for_approval(run_id: str, artifact_id: str):
   )).fetchone()
   if existing:
    return JSONResponse({"error":"this message artifact has already been queued","outbox_item_id":existing["id"],"status":existing["status"]},409)
+  prior_contact_message=await (await d.execute(
+   """SELECT id,status FROM outbox
+      WHERE agency_client_id=? AND prospect_id=?
+       AND status IN ('pending_review','approved','sending','sent')
+      ORDER BY created_at DESC LIMIT 1""",
+   (row["run_client_id"],recipient_id)
+  )).fetchone()
+  if prior_contact_message:
+   return JSONResponse({
+    "error":"this client contact already has a queued or sent agency message; review that item before creating another",
+    "outbox_item_id":prior_contact_message["id"],
+    "status":prior_contact_message["status"],
+   },409)
   from sellbird.state import StateManager
   state=StateManager(db_path=str(DB))
   await state.init_db()
