@@ -72,7 +72,9 @@ AGENT_ACCESS_KEY = "agent_access"   # 'off' cuts the agent off; anything else is
 
 
 async def _agent_is_off() -> bool:
-    if not DB_PATH.exists():
+    # The active workspace may not be the checkout's default DB_PATH.
+    # Always read the setting from the same home as the request's StateManager.
+    if not current_home().db_path.exists():
         return False
     return (await _state().get_setting(AGENT_ACCESS_KEY) or "") == "off"
 
