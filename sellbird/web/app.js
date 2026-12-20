@@ -1345,6 +1345,7 @@ function discoverBody() {
       return Number.isFinite(cap) ? Math.max(0, cap) : 0;
     })(),
     preset: (document.getElementById('disc-preset') || {}).value || '',
+    work_run_id: document.getElementById('agency-acq-work-run')?.value || '',
   };
 }
 
