@@ -60,10 +60,11 @@ and the installed-wheel check have passed.
 
 The `tests` workflow is stored at `.github/workflows/tests.yml` in the
 repository root. It runs for pull requests, pushes to `main`, and can be
-started manually from the Actions page with the branch selector set to
-`work/calendar-foundation`. The development branch is tested through its
-pull-request event to avoid running the same six-job matrix twice on every
-commit.
+started manually from the Actions page. For a feature change, select the
+current feature branch or the exact pull-request head being reviewed; do not
+assume an older development branch still exists after its pull request merges.
+The development branch is tested through its pull-request event to avoid
+running the same six-job matrix twice on every commit.
 
 If no run appears after a push or pull-request update:
 
