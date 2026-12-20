@@ -2550,7 +2550,7 @@ async function loadAgencyWebsites() {
   }
   const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
   fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
-  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'All projects');
+  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'Choose a project…');
   projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
     projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
       '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
@@ -6542,7 +6542,7 @@ async function loadAgencyOperations() {
   fillSelect('task-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('proposal-project',projects,p=>p.name,'No project');
+  fillSelect('proposal-project',projects,p=>p.name,'Choose a project…');
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   refreshAgencyInvoiceProjectOptions();
@@ -6551,7 +6551,7 @@ async function loadAgencyOperations() {
   fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('asset-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('asset-project',projects,p=>p.name+' — '+p.company_name,'No project');
+  fillSelect('asset-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
