@@ -32,7 +32,11 @@ project, task and website workspace.
 
 All routes use the dashboard's existing authentication middleware. They store data in
 the existing SQLite database and do not send messages, publish websites, collect
-payments, or book appointments. Dashboard screens and API tests are present, but these endpoints have not yet been runtime-tested in this environment.
+payments, or book appointments. The client work-run model and exact artifact
+linking are documented in `docs/agency-work-runs.md`. Run-aware proposal,
+invoice and contract drafts are attached to the selected operation. The
+additional integration tests are authored and must pass the current PR's CI
+matrix before this integration can be merged.
 
 ## Dashboard screens
 
