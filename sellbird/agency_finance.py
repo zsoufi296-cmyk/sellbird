@@ -223,6 +223,14 @@ async def create_invoice(request: Request):
                 return JSONResponse({"error": "proposal belongs to a different project"}, 400)
             if row["currency"] != currency:
                 return JSONResponse({"error": "proposal currency does not match invoice currency"}, 400)
+            if run_context:
+                proposal_run = await (await db.execute(
+                    """SELECT run_id FROM agency_run_artifacts
+                       WHERE artifact_type='proposal' AND record_id=?""",
+                    (proposal_id,),
+                )).fetchone()
+                if not proposal_run or proposal_run["run_id"] != run_id:
+                    return JSONResponse({"error":"proposal is not attached to this exact work run"},400)
 
         invoice_id = _id()
         stamp = _now()
