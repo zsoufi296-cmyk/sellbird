@@ -365,9 +365,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "provider":"osm","work_run_id":"missing-run",
     }).status_code==404
 
-    # A research run cannot complete before its required report exists.
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
+    # An empty research run cannot complete before its required report exists.
+    empty_run=create_run("Empty research run")
+    assert empty_run.status_code==200
+    empty_id=empty_run.json()["run"]["id"]
+    assert client.patch(f"/api/agency/work-runs/{empty_id}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{empty_id}",json={"status":"completed"}).status_code==409
 
     for run_id,fact in ((first_id,"Run one private finding"),(second_id,"Run two private finding")):
         observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
@@ -394,7 +397,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert "Run two private finding" in [item["value"] for item in second_brief["verified_facts"]]
     assert "Run one private finding" not in [item["value"] for item in second_brief["verified_facts"]]
 
-    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
+    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==3
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
     uploaded=client.post("/api/agency/assets",data={
