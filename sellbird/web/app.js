@@ -6666,7 +6666,7 @@ function renderAgencyWorkRuns(items){
   if(open&&companyId&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='buildAgencyRunResearch(${runArg},${companyArg})'>Build research brief</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='evaluateAgencyRun(${runArg},${companyArg})'>Evaluate</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='personalizeAgencyRun(${runArg},${companyArg})'>Create drafts</button>`);
-   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='generateAgencyProspectDemoForRun(${runArg},${companyArg})'>Generate private website demo</button>`);
+   if(open&&companyId&&run.run_type==='website') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='generateAgencyProspectDemoForRun(${runArg},${companyArg})'>Generate private website demo</button>`);
   if(open&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunReport(${runArg})'>Add manual report</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunMessageDraft(${runArg})'>Draft message</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='linkAgencyRunDeliverable(${runArg})'>Link deliverable</button>`);
