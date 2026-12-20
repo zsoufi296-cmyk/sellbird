@@ -64,6 +64,23 @@ def client(acquisition_env):
         yield test
 
 
+
+
+def test_company_without_domain_or_provider_id_deduplicates_by_name_and_location(acquisition_env):
+    async def add_companies():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        first,second,different_location=await asyncio.gather(
+            state.add_company(Company(name="Independent Advisory",location="London")),
+            state.add_company(Company(name="independent advisory",location=" london ")),
+            state.add_company(Company(name="Independent Advisory",location="Manchester")),
+        )
+        return first,second,different_location
+
+    first,second,different_location=asyncio.run(add_companies())
+    assert first==second
+    assert different_location!=first
+
+
 def test_research_agent_only_promotes_fresh_high_confidence_source_linked_facts():
     now = datetime(2026,12,19,tzinfo=timezone.utc)
     observations = [
