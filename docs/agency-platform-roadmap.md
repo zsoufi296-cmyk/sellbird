@@ -53,6 +53,14 @@ validated production release:
 - **Client and project foundation:** agency client records linked to existing
   companies; delivery projects linked to clients; protected APIs and dashboard
   management.
+- **Client work runs and artifact isolation:** each operation has a unique
+  run ID tied to one agency client, project and assigned service. Research
+  briefs, evaluations, personalization drafts, bounded website audits, website
+  drafts, proposals, invoices, contracts and uploaded files can be attached to
+  that exact run. Database constraints reject cross-client, cross-project and
+  cross-run links, including reusing one linked record across separate runs.
+  The run-aware APIs and dashboard selectors are implemented; the current
+  branch's CI validation is still pending.
 - **Delivery execution:** project tasks, milestones, due dates, priorities,
   blockers and per-client onboarding checklists.
 - **Commercial foundation:** reusable service catalogue, internal proposal
@@ -79,18 +87,20 @@ validated production release:
 - **Tests and documentation:** dedicated API tests and implementation notes
   have been added for the new agency modules.
 
-**Validation still outstanding:** the Python test suite has not been run, no
-GitHub Actions run has been observed for the current pull request, and the
-GrapesJS/JSZip browser bundles have not yet been installed or exercised in a
-real browser. Local Ollama generation is covered with a stubbed test only; no
-real model call has been run. Do not treat these modules as production-ready
-until those checks pass.
+**Validation status:** the earlier PR #1 foundation passed the six-job
+GitHub Actions matrix on Ubuntu, macOS and Windows with Python 3.11 and 3.12.
+The new client-run integration work is on a separate pull request and must pass
+the same matrix before merge. The visual website editor still needs real-browser
+QA with the pinned GrapesJS/JSZip bundles. Local Ollama generation is tested
+with a stub; no live model call has been run. This is not a production release.
 
 The next major gaps are a secure client review portal and version-bound
-approvals, printable proposal/invoice documents, calendar-provider availability
-adapters, automation templates, role-based client/staff access, richer financial
-and profitability reporting, and isolated hosting/domain deployment with
-explicit approval and rollback. No external communications, calendar bookings,
+approvals, formal document generation, calendar-provider availability adapters,
+automation templates, role-based client/staff access, richer financial and
+profitability reporting, retention/deletion workflows, and isolated hosting/
+domain deployment with explicit approval and rollback. The current mail
+provider interface is plain-text only, so messages with attachments are blocked
+rather than sent without files. No external communications, calendar bookings,
 website publishing, payment processing or autopilot have been enabled.
 
 ## AI Business System acquisition direction
