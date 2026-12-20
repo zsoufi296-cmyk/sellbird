@@ -119,7 +119,8 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     })
     assert mismatch.status_code==400
     missing=client.post("/api/agency/proposals",json={
-        "client_id":advanced_env["client_id"],"title":"Unknown service",
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "title":"Unknown service",
         "items":[{"description":"Work","unit_price_minor":100,"service_id":"missing"}],
     })
     assert missing.status_code==404
