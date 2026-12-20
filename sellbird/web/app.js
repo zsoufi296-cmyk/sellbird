@@ -6854,10 +6854,9 @@ async function updateAgencyProposal(id,status){
  if(!r||!r.success){showToast(failMsg(r,'Could not update proposal.'),'error');}loadAgencyOperations();
 }
 async function loadAgencyAssets(){
- const clientId=document.getElementById('asset-client').value,el=document.getElementById('agency-assets-list');
- if(!clientId){el.innerHTML=emptyState(icon('image'),'Choose a client','Select a client to view its private asset library.');return;}
- const projectId=document.getElementById('asset-project').value;
- const r=await api('/api/agency/assets?client_id='+encodeURIComponent(clientId)+(projectId?'&project_id='+encodeURIComponent(projectId):''));
+ const clientId=document.getElementById('asset-client').value,projectId=document.getElementById('asset-project').value,el=document.getElementById('agency-assets-list');
+ if(!clientId||!projectId){el.innerHTML=emptyState(icon('image'),'Choose a client and project','Select one project to view only its private assets.');return;}
+ const r=await api('/api/agency/assets?client_id='+encodeURIComponent(clientId)+'&project_id='+encodeURIComponent(projectId));
  if(!r||!Array.isArray(r.items)){el.innerHTML=offlineState();return;}
  if(!r.items.length){el.innerHTML=emptyState(icon('image'),'No assets yet','Upload a logo, image or PDF for this client.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>File</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>'+r.items.map(a=>'<tr><td><b>'+escHtml(a.original_name)+'</b><div class="muted">'+escHtml(a.created_at||'')+'</div></td><td>'+escHtml(a.media_type)+'</td><td>'+escHtml((a.size_bytes/1024).toFixed(1))+' KB</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="downloadAgencyAsset('+jsq(a.id)+')">Download</button></td></tr>').join('')+'</tbody></table></div>';
