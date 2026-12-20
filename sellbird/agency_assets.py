@@ -62,6 +62,20 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_assets_client
       ON agency_assets(client_id, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_insert
+    BEFORE INSERT ON agency_assets
+    WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'asset project must belong to its client'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_update
+    BEFORE UPDATE OF project_id,client_id ON agency_assets
+    WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'asset project must belong to its client'); END;
     """)
     return db
 
