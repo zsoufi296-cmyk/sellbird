@@ -458,6 +458,7 @@ async def add_proposal(r:Request):
   for line in normalized:
    service_id=clean(line.get("service_id"),64)
    if service_id:
+    if not p:return JSONResponse({"error":"a project is required when proposal lines are tied to catalogue services"},400)
     service=await (await d.execute("SELECT id,currency,active FROM agency_services WHERE id=?",(service_id,))).fetchone()
     if not service:return JSONResponse({"error":"proposal references an unknown service"},404)
     if not service["active"]:return JSONResponse({"error":"inactive services cannot be added to new proposals"},400)
