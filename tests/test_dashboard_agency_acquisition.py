@@ -1832,3 +1832,58 @@ def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquis
         "project_data": {"pages": [{"name": "Home", "component": {"tagName": "main"}}]},
     })
     assert late_revision.status_code == 409
+
+
+
+def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, acquisition_env):
+    service = client.post("/api/agency/services", json={
+        "name": "Metered research", "category": "Research",
+        "currency": "USD", "price_minor": 100,
+    })
+    assert service.status_code == 200
+    service_id = service.json()["item"]["id"]
+
+    def make_run(client_id, project_id, title):
+        assignment = client.post("/api/agency/client-services", json={
+            "client_id": client_id, "project_id": project_id, "service_id": service_id,
+        })
+        assert assignment.status_code == 200
+        response = client.post("/api/agency/work-runs", json={
+            "client_id": client_id, "project_id": project_id,
+            "client_service_id": assignment.json()["item"]["id"],
+            "run_type": "other", "title": title,
+        })
+        assert response.status_code == 200
+        return response.json()["run"]["id"]
+
+    run_a = make_run(acquisition_env["client_id"], acquisition_env["project_id"], "Client A cost run")
+    run_b = make_run(acquisition_env["other_client_id"], acquisition_env["other_project_id"], "Client B cost run")
+
+    a_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "public research", "provider": "manual",
+        "amount": "0.0025", "currency": "USD", "work_run_id": run_a,
+    })
+    b_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "local processing", "provider": "manual",
+        "amount": "0.007", "currency": "EUR", "work_run_id": run_b,
+    })
+    assert a_cost.status_code == 200 and b_cost.status_code == 200
+
+    a_ledger = client.get(f"/api/agency/work-runs/{run_a}/costs")
+    b_ledger = client.get(f"/api/agency/work-runs/{run_b}/costs")
+    assert a_ledger.status_code == 200 and b_ledger.status_code == 200
+    assert [item["id"] for item in a_ledger.json()["items"]] == [a_cost.json()["id"]]
+    assert [item["id"] for item in b_ledger.json()["items"]] == [b_cost.json()["id"]]
+    assert a_ledger.json()["totals"] == [{
+        "currency": "USD", "event_count": 1, "amount_micros": 2500, "amount": "0.0025"
+    }]
+    assert b_ledger.json()["totals"] == [{
+        "currency": "EUR", "event_count": 1, "amount_micros": 7000, "amount": "0.007"
+    }]
+
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "running"}).status_code == 200
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "completed"}).status_code == 200
+    closed_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "late cost", "amount": "1", "currency": "USD", "work_run_id": run_a,
+    })
+    assert closed_cost.status_code == 409
