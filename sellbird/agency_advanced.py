@@ -286,6 +286,21 @@ async def dbopen():
   )
   BEGIN SELECT RAISE(ABORT,'closed work runs cannot receive new artifacts'); END
  """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_identity_immutable
+  BEFORE UPDATE OF client_id,subject_company_id,project_id,client_service_id,service_id ON agency_work_runs
+  BEGIN SELECT RAISE(ABORT,'work run client, project and service identity is immutable'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_client_service_identity_immutable
+  BEFORE UPDATE OF client_id,project_id,service_id ON agency_client_services
+  BEGIN SELECT RAISE(ABORT,'client service identity is immutable'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_immutable
+  BEFORE UPDATE ON agency_run_artifacts
+  BEGIN SELECT RAISE(ABORT,'run artifacts are immutable; append a new version instead'); END
+ """)
  await d.commit()
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
