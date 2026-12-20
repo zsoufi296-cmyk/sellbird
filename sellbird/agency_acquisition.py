@@ -208,23 +208,39 @@ async def _db():
             "agency_lead_decisions", "agency_personalization_drafts",
             "agency_research_briefs",
         ):
+            scope_predicate = """NOT EXISTS(
+                SELECT 1 FROM agency_work_runs r
+                JOIN agency_clients c ON c.id=r.client_id
+                WHERE r.id=NEW.run_id
+                  AND r.subject_company_id=NEW.company_id
+                  AND c.company_id=NEW.company_id
+                  AND r.run_type IN ('research','website')
+                  AND r.status IN ('created','running')
+            )"""
             await db.execute(f"""
                 CREATE TRIGGER IF NOT EXISTS trg_{table}_run_scope
                 BEFORE INSERT ON {table}
-                WHEN NEW.run_id!='' AND NOT EXISTS(
-                    SELECT 1 FROM agency_work_runs r
-                    JOIN agency_clients c ON c.id=r.client_id
-                    WHERE r.id=NEW.run_id
-                      AND r.subject_company_id=NEW.company_id
-                      AND c.company_id=NEW.company_id
-                      AND r.run_type IN ('research','website')
-                      AND r.status IN ('created','running')
-                )
+                WHEN NEW.run_id!='' AND {scope_predicate}
+                BEGIN SELECT RAISE(ABORT,'research evidence must belong to an open work run for this company'); END
+            """)
+            await db.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS trg_{table}_run_scope_update
+                BEFORE UPDATE OF run_id,company_id ON {table}
+                WHEN NEW.run_id!='' AND {scope_predicate}
                 BEGIN SELECT RAISE(ABORT,'research evidence must belong to an open work run for this company'); END
             """)
         await db.execute("""
             CREATE TRIGGER IF NOT EXISTS trg_agency_cost_work_run_open
             BEFORE INSERT ON agency_cost_events
+            WHEN NEW.work_run_id!='' AND NOT EXISTS(
+                SELECT 1 FROM agency_work_runs
+                WHERE id=NEW.work_run_id AND status IN ('created','running')
+            )
+            BEGIN SELECT RAISE(ABORT,'client work-run costs can only be recorded while the run is open'); END
+        """)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_cost_work_run_open_update
+            BEFORE UPDATE OF work_run_id ON agency_cost_events
             WHEN NEW.work_run_id!='' AND NOT EXISTS(
                 SELECT 1 FROM agency_work_runs
                 WHERE id=NEW.work_run_id AND status IN ('created','running')
