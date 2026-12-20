@@ -627,7 +627,9 @@ async def create_run_artifact(run_id:str,r:Request):
     if not attachment:
      return JSONResponse({"error":"every message attachment must be an attachment artifact from this exact run"},400)
   valid,reason=await _validate_run_record(d,run,artifact_type,record_id)
-  if not valid:return JSONResponse({"error":reason},400)
+  if not valid:
+   status_code=409 if "already linked to a different work run" in reason else 400
+   return JSONResponse({"error":reason},status_code)
   key=clean(x.get("artifact_key"),120) or ident()
   artifact_id=ident()
   try:
