@@ -1,5 +1,6 @@
 """Protected API tests for the advanced internal agency workspace."""
 import asyncio
+import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
@@ -282,6 +283,16 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
+
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            "UPDATE prospects SET email_verified=1,email_status='verified' WHERE id=?",
+            (advanced_env["prospect_id"],),
+        )
+        connection.commit()
+    finally:
+        connection.close()
 
     from sellbird.state import StateManager
     async def queue_and_validate():
