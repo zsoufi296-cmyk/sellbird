@@ -184,3 +184,23 @@ def test_dashboard_core_discovery_state_uses_the_active_workspace_database(tmp_p
     home = Home.for_root(tmp_path / "active-workspace", mode="hosted")
     with use_home(home):
         assert dash._state().db_path == str(home.db_path)
+
+
+@pytest.mark.asyncio
+async def test_agent_access_off_setting_uses_active_workspace_database(monkeypatch, tmp_path):
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="hosted")
+    home.db_path.parent.mkdir(parents=True)
+    home.db_path.touch()
+    # The checkout's default DB must not exist for this regression to be meaningful.
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "unrelated-default" / "sellbird.db")
+
+    class WorkspaceState:
+        async def get_setting(self, key):
+            assert key == dash.AGENT_ACCESS_KEY
+            return "off"
+
+    monkeypatch.setattr(dash, "_state", lambda: WorkspaceState())
+    with use_home(home):
+        assert await dash._agent_is_off() is True
