@@ -219,6 +219,18 @@ async def download_asset(asset_id: str):
         path = _asset_root() / row["client_id"] / row["stored_name"]
         if not path.is_file() or path.is_symlink():
             return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
+        # Verify the stored bytes before returning a client document. This
+        # detects disk corruption or an unexpected local modification rather
+        # than silently serving content that no longer matches its metadata.
+        content = path.read_bytes()
+        if (
+            len(content) != row["size_bytes"]
+            or hashlib.sha256(content).hexdigest() != row["sha256"]
+        ):
+            return JSONResponse(
+                {"success": False, "message": "Stored asset failed its integrity check."},
+                409,
+            )
         return FileResponse(
             path, media_type=row["media_type"],
             filename=row["original_name"], content_disposition_type="attachment"
