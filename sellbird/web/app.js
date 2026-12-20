@@ -6589,9 +6589,7 @@ async function loadAgencyRunWorkspace(){
  if(!runs||!Array.isArray(runs.items)||!assignments||!Array.isArray(assignments.items)){
   list.innerHTML=offlineState();return;
  }
- const visibleRuns=runs.items.slice(0,50);
- const runArtifacts=await Promise.all(visibleRuns.map(run=>api('/api/agency/work-runs/'+encodeURIComponent(run.id)+'/artifacts')));
- const runsWithArtifacts=visibleRuns.map((run,index)=>({...run,artifacts:Array.isArray(runArtifacts[index]?.items)?runArtifacts[index].items:[]}));
+ const runsWithArtifacts=runs.items.slice(0,100);
  const previousAssignment=document.getElementById('run-assignment')?.value||'';
  const projectNames=new Map(_agencyOps.projects.map(p=>[p.id,p.name]));
  fillSelect('run-assignment',assignments.items,a=>a.service_name+' — '+(projectNames.get(a.project_id)||'Project'),'Choose an assigned service…');
@@ -6609,12 +6607,12 @@ function renderAgencyWorkRuns(items){
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Operation</th><th>Service / project</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+
  items.map(run=>{
   const open=['created','running'].includes(run.status);
-  const messageArtifact=(run.artifacts||[]).filter(item=>item.artifact_type==='message').slice(-1)[0];
+  const messageArtifactId=run.latest_message_artifact_id||'';
   const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'running\\')">Start</button> ':'')+
    (open&&run.run_type==='research'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyResearchPipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Build research package</button> ':'')+
    (open&&run.run_type==='website'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyWebsitePipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Scan and audit website</button> ':'')+
    (['created','running','completed'].includes(run.status)?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
-   (run.status==='completed'&&messageArtifact?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifact.id)+')">Queue message for approval</button> ':'')+
+   (run.status==='completed'&&messageArtifactId?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifactId)+')">Queue message for approval</button> ':'')+
    (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button> ':'');
   return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
  }).join('')+'</tbody></table></div>';
