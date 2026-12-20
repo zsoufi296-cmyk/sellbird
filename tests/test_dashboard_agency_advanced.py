@@ -510,7 +510,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert "Run one private finding" not in [item["value"] for item in second_report]
     saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
     assert saved_message["content"]["status"]=="draft"
-    assert "A client-specific draft" in saved_message["content"]["body"]
+    assert "A separate client-specific draft." == saved_message["content"]["body"]
     assert client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
