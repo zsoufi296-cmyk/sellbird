@@ -698,7 +698,9 @@ async def create_run_artifact(run_id:str,r:Request):
    return JSONResponse({"error":"attachment_ids must be a list of at most 20 artifact IDs"},400)
   if len(set(attachment_ids))!=len(attachment_ids):
    return JSONResponse({"error":"duplicate message attachment IDs are not allowed"},400)
-  content={**content,"recipient_email":recipient,"subject":subject,"body":body[:30000],"attachment_ids":attachment_ids,"status":"draft"}
+  content={**content,"recipient_email":recipient,"recipient_prospect_id":clean(content.get("recipient_prospect_id"),64),
+           "subject":subject,"body":body.strip()[:30000],
+           "attachment_ids":attachment_ids,"status":"draft"}
   content_json=json.dumps(content,ensure_ascii=False,separators=(",",":"))
  d=await dbopen()
  try:
