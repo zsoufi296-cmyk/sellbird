@@ -52,3 +52,13 @@ def test_invoice_and_contract_forms_require_a_project_owned_by_selected_client()
     assert "const project_id=document.getElementById('invoice-project').value;" in javascript
     assert "const project_id=document.getElementById('contract-project').value;" in javascript
     assert "if(!client_id||!project_id" in javascript
+
+
+def test_discovery_import_can_be_scoped_to_an_open_client_operation():
+    html = (ROOT / "sellbird" / "web" / "index.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+
+    assert 'id="agency-acq-work-run"' in html
+    assert "work_run_id: document.getElementById('agency-acq-work-run')?.value || ''" in javascript
+    assert "runs.items.filter(run=>['created','running'].includes(run.status))" in javascript
+    assert "fillSelect('agency-acq-work-run'" in javascript
