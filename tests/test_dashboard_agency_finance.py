@@ -147,3 +147,75 @@ def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env,
     }
     response = client.post("/api/agency/invoices", json=payload)
     assert response.status_code == 400
+
+
+
+def test_invoice_service_lines_require_project_assignment_and_match_proposal(client, finance_env):
+    service_a = client.post("/api/agency/services", json={
+        "name": "Website delivery", "category": "Web",
+        "currency": "USD", "price_minor": 10000,
+    })
+    service_b = client.post("/api/agency/services", json={
+        "name": "CRM automation", "category": "Automation",
+        "currency": "USD", "price_minor": 20000,
+    })
+    assert service_a.status_code == 200 and service_b.status_code == 200
+    service_a_id = service_a.json()["item"]["id"]
+    service_b_id = service_b.json()["item"]["id"]
+
+    for service_id in (service_a_id, service_b_id):
+        assigned = client.post("/api/agency/client-services", json={
+            "client_id": finance_env["client_id"],
+            "project_id": finance_env["project_id"],
+            "service_id": service_id,
+        })
+        assert assigned.status_code == 200
+
+    proposal = client.post("/api/agency/proposals", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "title": "Website service proposal",
+        "currency": "USD",
+        "items": [{
+            "description": "Website delivery", "quantity": 1,
+            "unit_price_minor": 10000, "service_id": service_a_id,
+        }],
+    })
+    assert proposal.status_code == 200
+
+    no_project = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "title": "Missing project for service",
+        "items": [{
+            "description": "Website delivery", "quantity": 1,
+            "unit_price_minor": 10000, "service_id": service_a_id,
+        }],
+    })
+    assert no_project.status_code == 400
+
+    mismatch = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "proposal_id": proposal.json()["id"],
+        "title": "Wrong service on invoice",
+        "currency": "USD",
+        "items": [{
+            "description": "CRM automation", "quantity": 1,
+            "unit_price_minor": 20000, "service_id": service_b_id,
+        }],
+    })
+    assert mismatch.status_code == 400
+    assert "linked proposal services" in mismatch.json()["error"]
+
+    correct = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "proposal_id": proposal.json()["id"],
+        "title": "Matching service invoice",
+        "currency": "USD",
+        "items": [{
+            "description": "Website delivery", "quantity": 1,
+            "unit_price_minor": 10000, "service_id": service_a_id,
+        }],
+    })
+    assert correct.status_code == 200
