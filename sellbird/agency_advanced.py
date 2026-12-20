@@ -563,7 +563,16 @@ async def list_work_runs(client_id:str,project_id:str="",client_service_id:str="
   if project_id: clauses.append("project_id=?"); params.append(project_id)
   if client_service_id: clauses.append("client_service_id=?"); params.append(client_service_id)
   rows=await (await d.execute(
-   "SELECT * FROM agency_work_runs WHERE "+" AND ".join(clauses)+" ORDER BY created_at DESC,id",
+   """SELECT r.*,
+      (SELECT a.id FROM agency_run_artifacts a
+       WHERE a.run_id=r.id AND a.client_id=r.client_id AND a.project_id=r.project_id
+        AND a.client_service_id=r.client_service_id AND a.service_id=r.service_id
+        AND a.artifact_type='message'
+       ORDER BY a.created_at DESC,a.id DESC LIMIT 1) AS latest_message_artifact_id
+      FROM agency_work_runs r WHERE """+" AND ".join(
+        clause.replace("client_id=","r.client_id=").replace("project_id=","r.project_id=").replace("client_service_id=","r.client_service_id=")
+        for clause in clauses
+      )+" ORDER BY r.created_at DESC,r.id",
    tuple(params))).fetchall()
   return {"items":[dict(x) for x in rows],"total":len(rows)}
  finally: await d.close()
