@@ -346,16 +346,17 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
             (assignment_id, advanced_env["client_id"], advanced_env["project_id"], service_id),
         )
         run_id = "legacy-migration-run"
+        client_row = await (await db.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        )).fetchone()
         await db.execute(
             """INSERT INTO agency_work_runs
                (id,client_id,subject_company_id,project_id,client_service_id,service_id,
                 run_type,title,status,input_json,created_at)
                VALUES(?,?,?,?,?,?,'research','Legacy migration','created','{}','2026-12-20')""",
-            (run_id, advanced_env["client_id"], "", advanced_env["project_id"], assignment_id, service_id),
-        )
-        await db.execute(
-            "UPDATE agency_work_runs SET subject_company_id=(SELECT company_id FROM agency_clients WHERE id=?) WHERE id=?",
-            (advanced_env["client_id"], run_id),
+            (run_id, advanced_env["client_id"], client_row["company_id"],
+             advanced_env["project_id"], assignment_id, service_id),
         )
         await db.commit()
         await db.execute("DROP TABLE agency_run_artifacts")
