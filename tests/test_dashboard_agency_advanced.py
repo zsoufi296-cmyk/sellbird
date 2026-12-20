@@ -71,6 +71,10 @@ def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     })
     assert wrong_project.status_code==400
 
+    assignment=client.post("/api/agency/client-services",json={
+        "client_id":client_id,"project_id":project,"service_id":sid
+    })
+    assert assignment.status_code==200
     proposal=client.post("/api/agency/proposals",json={
         "client_id":client_id,"project_id":project,"title":"Website proposal",
         "items":[{"description":"Design and build","quantity":2,"unit_price_minor":150000,"service_id":sid}]
