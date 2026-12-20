@@ -6609,7 +6609,7 @@ function renderAgencyWorkRuns(items){
  items.map(run=>{
   const open=['created','running'].includes(run.status);
   const messageArtifactId=run.latest_message_artifact_id||'';
-  const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'running\\')">Start</button> ':'')+
+  const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'running\')">Start</button> ':'')+
    (open&&run.run_type==='research'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyResearchPipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Build research package</button> ':'')+
    (open&&run.run_type==='website'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyWebsitePipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Scan and audit website</button> ':'')+
    (['created','running','completed'].includes(run.status)?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
@@ -6834,7 +6834,7 @@ function agencyLineRow(){
  '<div class="form-group" style="flex:2"><label class="form-label">Catalogue service</label><select class="form-input" data-line-service>'+agencyLineServiceOptions()+'</select></div>'+
  '<div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>'+
  '<div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>'+
- '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\\'.agency-line-row\\').remove()">Remove</button></div>';
+ '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\'.agency-line-row\').remove()">Remove</button></div>';
 }
 function addAgencyProposalLine(){document.getElementById('proposal-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
 function addAgencyInvoiceLine(){document.getElementById('invoice-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
