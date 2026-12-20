@@ -94,9 +94,6 @@ async def dbopen():
  );
  CREATE INDEX IF NOT EXISTS idx_agency_run_artifacts_client
   ON agency_run_artifacts(client_id,project_id,run_id,created_at);
- CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_run_artifact_record
-  ON agency_run_artifacts(artifact_type,record_id)
-  WHERE record_id != '';
  """)
  # Additive compatibility columns for databases created before the explicit
  # subject-company/service fields existed.
