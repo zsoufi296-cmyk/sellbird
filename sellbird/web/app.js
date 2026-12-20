@@ -7465,7 +7465,7 @@ async function addAgencyAcquisitionObservation() {
     return;
   }
   showToast('Evidence-backed observation saved.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 async function evaluateAgencyAcquisitionLead() {
@@ -7480,7 +7480,7 @@ async function evaluateAgencyAcquisitionLead() {
   const reasons = (result.reasons || []).map(item =>
     item.rule + ': ' + item.points + ' points — ' + item.evidence).join('\n');
   showToast('Decision: ' + result.decision.toUpperCase() + ' · score ' + result.score + '/100', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
   const panel = document.getElementById('agency-acq-company-detail');
   const resultBox = document.createElement('pre');
   resultBox.className = 'card';
@@ -7503,7 +7503,7 @@ async function scanAgencyAcquisitionWebsite() {
     return;
   }
   showToast('Website scan completed · score ' + result.score + '/100', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
   const target = document.getElementById('agency-acq-company-detail');
   const card = document.createElement('div');
   card.className = 'card';
@@ -7779,7 +7779,7 @@ async function syncAgencySalesPipelineFromContacts() {
     return;
   }
   showToast(result.synced ? 'CRM stage advanced to ' + (result.stage || '').replace(/_/g, ' ') : (result.note || 'No CRM change needed.'), 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 
