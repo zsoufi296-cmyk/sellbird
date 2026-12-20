@@ -134,6 +134,9 @@ async def dbopen():
  # by the earlier work-run foundation. CREATE TABLE IF NOT EXISTS alone does
  # not update SQLite CHECK constraints, so preserve every existing row while
  # rebuilding this child table when the old allowed-value list is detected.
+ # Discard an orphaned staging table left by an interrupted migration;
+ # the authoritative source remains agency_run_artifacts until the swap commits.
+ await d.execute("DROP TABLE IF EXISTS agency_run_artifacts__new")
  schema_row=await (await d.execute(
   "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
  )).fetchone()
