@@ -708,3 +708,63 @@ async def update_work_run(run_id:str,r:Request):
   await d.commit()
   return {"success":True,"status":status,"started_at":started_at,"completed_at":completed_at}
  finally: await d.close()
+
+
+@router.post("/work-runs/{run_id}/messages/{artifact_id}/queue")
+async def queue_agency_message_for_approval(run_id: str, artifact_id: str):
+ d=await dbopen()
+ try:
+  row=await (await d.execute("""SELECT a.*,r.status AS run_status,r.service_id AS run_service_id,
+       r.subject_company_id,r.client_id AS run_client_id,r.project_id AS run_project_id,
+       r.client_service_id AS run_client_service_id
+       FROM agency_run_artifacts a JOIN agency_work_runs r ON r.id=a.run_id
+       WHERE a.id=? AND a.run_id=?""",(artifact_id,run_id))).fetchone()
+  if not row:return JSONResponse({"error":"message artifact not found in this work run"},404)
+  if row["artifact_type"]!="message":
+   return JSONResponse({"error":"only a message artifact can be queued"},400)
+  if row["run_status"]!="completed":
+   return JSONResponse({"error":"complete the exact work run before queuing its client message"},409)
+  try: content=json.loads(row["content_json"])
+  except (TypeError,ValueError):return JSONResponse({"error":"saved message draft is unreadable"},400)
+  if not isinstance(content,dict):return JSONResponse({"error":"saved message draft is invalid"},400)
+  if content.get("attachment_ids"):
+   return JSONResponse({"error":"the configured mail provider supports text-only messages; remove attachments before queueing"},400)
+  recipient_id=clean(content.get("recipient_prospect_id"),64)
+  recipient_email=clean(content.get("recipient_email"),254).lower()
+  subject=clean(content.get("subject"),250)
+  body=content.get("body")
+  if not recipient_id or not recipient_email or not subject or not isinstance(body,str) or not body.strip():
+   return JSONResponse({"error":"message draft must name a saved contact, verified recipient email, subject and body"},400)
+  prospect=await (await d.execute("""SELECT p.id,p.email,p.email_verified,p.email_status
+      FROM prospects p JOIN agency_clients c ON c.company_id=p.company_id
+      WHERE p.id=? AND c.id=? AND c.company_id=?""",
+      (recipient_id,row["run_client_id"],row["subject_company_id"]))).fetchone()
+  if not prospect:
+   return JSONResponse({"error":"recipient contact is not part of this client's company"},400)
+  if str(prospect["email"] or "").strip().lower()!=recipient_email:
+   return JSONResponse({"error":"message recipient email does not match the saved contact"},400)
+  if not bool(prospect["email_verified"]) or str(prospect["email_status"] or "").lower()!="verified":
+   return JSONResponse({"error":"recipient contact email must be verified before it can enter the approval outbox"},400)
+  existing=await (await d.execute(
+   "SELECT id,status FROM outbox WHERE agency_message_artifact_id=?",(artifact_id,)
+  )).fetchone()
+  if existing:
+   return JSONResponse({"error":"this message artifact has already been queued","outbox_item_id":existing["id"],"status":existing["status"]},409)
+  from sellbird.state import StateManager
+  state=StateManager(db_path=str(DB))
+  await state.init_db()
+  item_id=await state.add_outbox_item(
+   prospect_id=recipient_id,to_email=recipient_email,subject=subject,body=body.strip(),
+   send_at=now(),status="pending_review",kind="sequence",approved_by="",
+   agency_client_id=row["run_client_id"],agency_project_id=row["run_project_id"],
+   agency_client_service_id=row["run_client_service_id"],
+   agency_service_id=row["run_service_id"],agency_run_id=run_id,
+   agency_message_artifact_id=artifact_id,
+  )
+  if not item_id:
+   return JSONResponse({"error":"message artifact was already queued or could not be queued"},409)
+  item=await state.get_outbox_item(item_id)
+  return {"success":True,"outbox_item_id":item_id,"status":item["status"],
+          "approved_by":item.get("approved_by",""),
+          "message":"Queued for human approval only. Nothing was sent."}
+ finally: await d.close()
