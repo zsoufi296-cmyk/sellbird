@@ -601,6 +601,41 @@ def test_interrupted_artifact_table_swap_restores_staged_rows(advanced_env):
 
     async def simulate_interrupted_swap():
         db = await module.dbopen()
+        service_id = "recovery-service"
+        await db.execute(
+            """INSERT INTO agency_services
+               (id,name,description,category,currency,price_minor,billing_type,active,created_at,updated_at)
+               VALUES(?,?, '', 'Research','USD',1000,'one_time',1,'2026-12-20','2026-12-20')""",
+            (service_id,"Recovery test service"),
+        )
+        assignment_id = "recovery-assignment"
+        await db.execute(
+            """INSERT INTO agency_client_services
+               (id,client_id,project_id,service_id,active,created_at,updated_at)
+               VALUES(?,?,?, ?,1,'2026-12-20','2026-12-20')""",
+            (assignment_id,advanced_env["client_id"],advanced_env["project_id"],service_id),
+        )
+        client_row = await (await db.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        )).fetchone()
+        run_id = "recovery-run"
+        await db.execute(
+            """INSERT INTO agency_work_runs
+               (id,client_id,subject_company_id,project_id,client_service_id,service_id,
+                run_type,title,status,input_json,created_at)
+               VALUES(?,?,?,?,?,?,'research','Recovery test','created','{}','2026-12-20')""",
+            (run_id,advanced_env["client_id"],client_row["company_id"],
+             advanced_env["project_id"],assignment_id,service_id),
+        )
+        await db.execute(
+            """INSERT INTO agency_run_artifacts
+               (id,run_id,client_id,project_id,client_service_id,service_id,
+                artifact_type,artifact_key,record_id,content_json,created_at)
+               VALUES(?,?,?,?,?,?,'research_report','recovery-report','','{"preserved":true}','2026-12-20')""",
+            ("recovery-artifact",run_id,advanced_env["client_id"],advanced_env["project_id"],assignment_id,service_id),
+        )
+        await db.commit()
         await db.execute("""
             CREATE TABLE agency_run_artifacts__new AS
             SELECT * FROM agency_run_artifacts
@@ -619,14 +654,19 @@ def test_interrupted_artifact_table_swap_restores_staged_rows(advanced_env):
         staging = await (await recovered.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts__new'"
         )).fetchone()
+        preserved = await (await recovered.execute(
+            "SELECT content_json,service_id FROM agency_run_artifacts WHERE id='recovery-artifact'"
+        )).fetchone()
         integrity = await (await recovered.execute("PRAGMA integrity_check")).fetchone()
         await recovered.close()
-        return staged_count,restored_count,staging,integrity[0]
+        return staged_count,restored_count,staging,integrity[0],preserved
 
-    staged_count,restored_count,staging,integrity=asyncio.run(simulate_interrupted_swap())
-    assert staged_count==restored_count
+    staged_count,restored_count,staging,integrity,preserved=asyncio.run(simulate_interrupted_swap())
+    assert staged_count==restored_count==1
     assert staging is None
     assert integrity=="ok"
+    assert preserved["service_id"]=="recovery-service"
+    assert preserved["content_json"]=='{"preserved":true}'
 
 
 def test_client_contact_listing_exposes_email_verification_state(client,advanced_env):
