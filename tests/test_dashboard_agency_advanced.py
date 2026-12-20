@@ -245,6 +245,10 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    # A research run cannot complete before its required report exists.
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
+
     connection=sqlite3.connect(advanced.DB)
     try:
         company_id=connection.execute(
@@ -288,8 +292,6 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert uploaded.status_code==200
     asset_id=uploaded.json()["asset"]["id"]
 
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
-    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
     attachment=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"attachment","artifact_key":"brief-image","record_id":asset_id,
     })
