@@ -235,3 +235,37 @@ def test_extra_inboxes_are_checked_in_active_workspace(monkeypatch, tmp_path):
 
     with use_home(home):
         assert dash._extra_inboxes_connected() is True
+
+
+def test_dashboard_env_file_helpers_use_active_workspace(monkeypatch, tmp_path):
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="hosted")
+    home.root.mkdir(parents=True)
+    default_env = tmp_path / "unrelated-default.env"
+    default_env.write_text("DEFAULT_ONLY=keep\n", encoding="utf-8")
+    monkeypatch.setattr(dash, "ENV_FILE", default_env)
+    monkeypatch.delenv("SELLBIRD_WORKSPACE_TEST_KEY", raising=False)
+
+    home.env_file.write_text("EXISTING=preserve\n", encoding="utf-8")
+    with use_home(home):
+        assert dash._read_env_file() == {"EXISTING": "preserve"}
+        dash._write_env_file({"SELLBIRD_WORKSPACE_TEST_KEY": "workspace-secret"})
+
+    assert "SELLBIRD_WORKSPACE_TEST_KEY=workspace-secret" in home.env_file.read_text(encoding="utf-8")
+    assert default_env.read_text(encoding="utf-8") == "DEFAULT_ONLY=keep\n"
+    assert __import__("os").environ["SELLBIRD_WORKSPACE_TEST_KEY"] == "workspace-secret"
+
+
+def test_dashboard_config_fallback_uses_active_workspace(monkeypatch, tmp_path):
+    import sellbird.config as config
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="hosted")
+
+    def missing_config():
+        raise config.ConfigFileNotFoundError("missing")
+
+    monkeypatch.setattr(config, "_find_config_file", missing_config)
+    with use_home(home):
+        assert dash._resolve_config_file() == home.config_file
