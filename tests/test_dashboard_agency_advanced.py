@@ -29,7 +29,7 @@ def advanced_env(tmp_path,monkeypatch):
         project_id=await state.add_project(Project(client_id=client_id,name="Website build"))
         prospect_id=await state.add_prospect(Prospect(
             company_id=company,first_name="Client",last_name="Contact",
-            email="client@example.com",title="Owner",status="new",
+            email="client@example.com",title="Owner",status="new",email_verified=True,email_status="verified",
         ))
         other_company=await state.add_company(Company(name="Other Client",domain="other.example"))
         other_client_id=await state.add_client(Client(company_id=other_company,status="active"))
@@ -251,7 +251,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert report.status_code==200
     message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","artifact_key":"intro-email",
-        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft.","attachment_ids":[attachment_id]},
+        "content":{"recipient_email":"client@example.com","recipient_prospect_id":advanced_env["prospect_id"],"subject":"Research summary","body":"A client-specific draft.","attachment_ids":[attachment_id]},
     })
     assert message.status_code==200
     wrong_attachment=client.post(f"/api/agency/work-runs/{second_id}/artifacts",json={
@@ -266,7 +266,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert duplicate.status_code==409
     plain_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","artifact_key":"plain-email",
-        "content":{"recipient_email":"client@example.com","subject":"Research summary","body":"A client-specific draft."},
+        "content":{"recipient_email":"client@example.com","recipient_prospect_id":advanced_env["prospect_id"],"subject":"Research summary","body":"A client-specific draft."},
     })
     assert plain_message.status_code==200
 
@@ -294,6 +294,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
             "agency_client_id":advanced_env["client_id"],
             "agency_project_id":advanced_env["project_id"],
             "agency_client_service_id":assignment_a_id,
+            "agency_service_id":service_id,
             "agency_run_id":first_id,
         }
         with_attachment_id=await state.add_outbox_item(
