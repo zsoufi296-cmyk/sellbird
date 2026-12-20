@@ -39,16 +39,16 @@ async def dbopen():
  CREATE TABLE IF NOT EXISTS agency_proposals(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id),project_id TEXT REFERENCES agency_projects(id),title TEXT NOT NULL,status TEXT DEFAULT 'draft',currency TEXT DEFAULT 'USD',total_minor INTEGER DEFAULT 0,items_json TEXT DEFAULT '[]',notes TEXT DEFAULT '',valid_until TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
  CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_insert
  BEFORE INSERT ON agency_proposals
- WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
   SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
  )
- BEGIN SELECT RAISE(ABORT,'proposal project must belong to its client'); END;
+ BEGIN SELECT RAISE(ABORT,'proposal must reference a project belonging to its client'); END;
  CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_update
  BEFORE UPDATE OF project_id,client_id ON agency_proposals
- WHEN NEW.project_id IS NOT NULL AND NOT EXISTS(
+ WHEN NEW.project_id IS NULL OR NOT EXISTS(
   SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
  )
- BEGIN SELECT RAISE(ABORT,'proposal project must belong to its client'); END;
+ BEGIN SELECT RAISE(ABORT,'proposal must reference a project belonging to its client'); END;
  CREATE TABLE IF NOT EXISTS agency_onboarding_items(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',status TEXT DEFAULT 'todo',sort_order INTEGER DEFAULT 0,completed_at TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
  CREATE INDEX IF NOT EXISTS idx_onboarding_client ON agency_onboarding_items(client_id,sort_order);
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_projects_id_client ON agency_projects(id,client_id);
@@ -299,10 +299,10 @@ async def add_proposal(r:Request):
  try:
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
   p=clean(x.get("project_id"),64)
-  if p:
-   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
-   if not project:return JSONResponse({"error":"project not found"},404)
-   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
+  if not p:return JSONResponse({"error":"project_id is required for every proposal"},400)
+  project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
+  if not project:return JSONResponse({"error":"project not found"},404)
+  if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
   for line in normalized:
    service_id=clean(line.get("service_id"),64)
    if service_id:
@@ -441,7 +441,7 @@ async def create_contract(r:Request):
    proposal=await (await d.execute("SELECT client_id,project_id,currency,total_minor FROM agency_proposals WHERE id=?",(proposal_id,))).fetchone()
    if not proposal:return JSONResponse({"error":"proposal not found"},404)
    if proposal["client_id"]!=c:return JSONResponse({"error":"proposal does not belong to this client"},400)
-   if p and proposal["project_id"] and proposal["project_id"]!=p:return JSONResponse({"error":"proposal belongs to a different project"},400)
+   if proposal["project_id"] != p:return JSONResponse({"error":"proposal must belong to the contract project"},400)
    if proposal["currency"]!=currency or proposal["total_minor"]!=amount:return JSONResponse({"error":"contract currency and amount must match its proposal"},400)
   i=ident(); stamp=now()
   await d.execute("""INSERT INTO agency_contracts
