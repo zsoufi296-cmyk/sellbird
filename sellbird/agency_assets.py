@@ -208,7 +208,13 @@ async def upload_asset(request: Request):
             "message": "Stored locally in this client's asset library. Nothing was shared externally."
         }
     except BaseException:
-        # Do not leave an orphaned file if the metadata write fails.
+        # Roll back both metadata and bytes if a run link or metadata write fails.
+        try:
+            if "asset_id" in locals():
+                await db.execute("DELETE FROM agency_assets WHERE id=?", (asset_id,))
+                await db.commit()
+        except Exception:
+            pass
         try:
             if "destination" in locals():
                 destination.unlink(missing_ok=True)
