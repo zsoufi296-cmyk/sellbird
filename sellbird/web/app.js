@@ -2550,7 +2550,8 @@ async function loadAgencyWebsites() {
   }
   const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
   fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
-  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'Choose a project…');
+  const selectedAssetClient = document.getElementById('asset-client')?.value || '';
+  fillSelect('asset-project', projects.filter(p => selectedAssetClient && p.client_id === selectedAssetClient), p => p.name + ' — ' + p.company_name, 'Choose a project…');
   projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
     projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
       '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
