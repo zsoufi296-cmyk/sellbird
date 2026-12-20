@@ -31,3 +31,24 @@ def test_agency_client_and_project_screens_have_loaders():
     for name in ("loadAgencyClients", "loadAgencyProjects", "loadCompanies", "showAgencyWebsiteVersions", "addAgencyClient",
                  "addAgencyProject", "addAgencyTask"):
         assert re.search(rf"(?:async\s+)?function\s+{name}\s*\(", javascript), name
+
+
+def test_invoice_and_contract_forms_require_a_project_owned_by_selected_client():
+    html = (ROOT / "sellbird" / "web" / "index.html").read_text(encoding="utf-8")
+    javascript = (ROOT / "sellbird" / "web" / "app.js").read_text(encoding="utf-8")
+
+    for form in ("invoice", "contract"):
+        client_select = re.search(
+            rf'<select class="form-input" id="{form}-client"([^>]*)>', html
+        )
+        project_select = re.search(
+            rf'<select class="form-input" id="{form}-project"([^>]*)>', html
+        )
+        assert client_select and "required" in client_select.group(1)
+        assert project_select and "required" in project_select.group(1)
+        assert f'onchange="refreshAgency{form.title()}ProjectOptions()"' in client_select.group(1)
+
+    assert "p.client_id===clientId" in javascript
+    assert "const project_id=document.getElementById('invoice-project').value;" in javascript
+    assert "const project_id=document.getElementById('contract-project').value;" in javascript
+    assert "if(!client_id||!project_id" in javascript
