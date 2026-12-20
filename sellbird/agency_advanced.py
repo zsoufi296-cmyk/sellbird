@@ -400,9 +400,14 @@ async def add_proposal(r:Request):
   for line in normalized:
    service_id=clean(line.get("service_id"),64)
    if service_id:
-    service=await (await d.execute("SELECT id,currency FROM agency_services WHERE id=?",(service_id,))).fetchone()
+    service=await (await d.execute("SELECT id,currency,active FROM agency_services WHERE id=?",(service_id,))).fetchone()
     if not service:return JSONResponse({"error":"proposal references an unknown service"},404)
+    if not service["active"]:return JSONResponse({"error":"inactive services cannot be added to new proposals"},400)
     if service["currency"]!=currency:return JSONResponse({"error":"service currency does not match proposal currency"},400)
+    if p:
+     assigned=await (await d.execute("""SELECT 1 FROM agency_client_services
+      WHERE client_id=? AND project_id=? AND service_id=? AND active=1""",(c,p,service_id))).fetchone()
+     if not assigned:return JSONResponse({"error":"proposal line service is not assigned to this client project"},400)
     line["service_id"]=service_id
    else:
     line["service_id"]=None
