@@ -30,10 +30,12 @@ def finance_env(tmp_path, monkeypatch):
         company = await state.add_company(Company(name="Finance Test", domain="finance.example"))
         client_id = await state.add_client(Client(company_id=company, status="active"))
         project_id = await state.add_project(Project(client_id=client_id, name="Website"))
-        return client_id, project_id
+        second_project_id = await state.add_project(Project(client_id=client_id, name="Automation"))
+        return client_id, project_id, second_project_id
 
-    client_id, project_id = asyncio.run(seed())
-    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id}
+    client_id, project_id, second_project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id": client_id, "project_id": project_id,
+            "second_project_id": second_project_id}
 
 
 @pytest.fixture
@@ -170,3 +172,25 @@ def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env,
     }
     response = client.post("/api/agency/invoices", json=payload)
     assert response.status_code == 400
+
+
+def test_invoice_rejects_proposal_from_another_project_of_same_client(client, finance_env):
+    proposal = client.post("/api/agency/proposals", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["second_project_id"],
+        "title": "Automation proposal",
+        "currency": "USD",
+        "items": [{"description": "Automation setup", "quantity": 1, "unit_price_minor": 100}],
+    })
+    assert proposal.status_code == 200
+
+    invoice = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "proposal_id": proposal.json()["id"],
+        "title": "Website invoice",
+        "currency": "USD",
+        "items": [{"description": "Website work", "quantity": 1, "unit_price_minor": 100}],
+    })
+    assert invoice.status_code == 400
+    assert "proposal must belong to the invoice project" in invoice.json()["error"]
