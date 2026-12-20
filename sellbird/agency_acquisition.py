@@ -20,8 +20,14 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from sellbird.agents.research import ResearchAgent
 from sellbird.paths import PROJECT_ROOT
+from sellbird.agency_storage import resolve_database_path
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router = APIRouter(prefix="/api/agency", tags=["agency-acquisition"])
 
 MAX_BATCH = 100
@@ -78,8 +84,9 @@ def _http_url(value, required=False):
 
 
 async def _db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    db = await aiosqlite.connect(DB, timeout=15)
+    db_path = _db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(db_path, timeout=15)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys=ON")
     await db.executescript("""
@@ -380,7 +387,7 @@ async def create_global_lead_contact(company_id: str, request: Request):
 
     from sellbird.models.prospect import Prospect
     from sellbird.state import StateManager
-    state = StateManager(db_path=str(DB))
+    state = StateManager(db_path=str(_db_path()))
     await state.init_db()
     contact = Prospect(
         id=_id(), company_id=company_id, first_name=first_name, last_name=last_name,
