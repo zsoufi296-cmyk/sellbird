@@ -234,9 +234,10 @@ def _check_sellbird_pid() -> int | None:
     global _sellbird_process, _sellbird_started_at
     if _sellbird_process and _sellbird_process.poll() is None:
         return _sellbird_process.pid
-    if PID_FILE.exists():
+    pid_file = current_home().data_dir / "sellbird.pid"
+    if pid_file.exists():
         try:
-            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
         except (OSError, ValueError):
             pid = None
         # pid_alive, never os.kill(pid, 0): on Windows that terminates the loop.
@@ -245,7 +246,7 @@ def _check_sellbird_pid() -> int | None:
         if pid is not None and pid_alive(pid) and loop_lock_held(LOCK_FILE):
             return pid
         try:
-            PID_FILE.unlink(missing_ok=True)
+            pid_file.unlink(missing_ok=True)
         except OSError:
             pass
     return None
@@ -1520,7 +1521,7 @@ async def start_sellbird():
                 "message": "Sellbird isn't set up yet. Run `sellbird setup` in a terminal first."}
 
     # Ensure data dir exists
-    (PROJECT_ROOT / "data").mkdir(parents=True, exist_ok=True)
+    current_home().data_dir.mkdir(parents=True, exist_ok=True)
 
     # The native Claude CLI installer puts claude in ~/.local/bin without
     # always adding it to PATH; the heartbeat can't think without it.
@@ -1530,7 +1531,7 @@ async def start_sellbird():
         env["PATH"] = str(local_bin) + os.pathsep + env.get("PATH", "")
 
     try:
-        log_handle = open(LOG_FILE, "a", encoding="utf-8")
+        log_handle = open(current_home().data_dir / "sellbird.log", "a", encoding="utf-8")
         try:
             _sellbird_process = subprocess.Popen(
                 [sys.executable, "-m", "sellbird", "run"],
@@ -1597,7 +1598,7 @@ async def stop_sellbird():
 
     _sellbird_process = None
     _sellbird_started_at = None
-    PID_FILE.unlink(missing_ok=True)
+    (current_home().data_dir / "sellbird.pid").unlink(missing_ok=True)
 
     return {"success": True}
 
@@ -1605,11 +1606,12 @@ async def stop_sellbird():
 @app.get("/api/sellbird/logs")
 async def get_sellbird_logs():
     """Get recent log lines."""
-    if not LOG_FILE.exists():
+    log_file = current_home().data_dir / "sellbird.log"
+    if not log_file.exists():
         return {"lines": []}
     try:
         # Tail only the last 64KB so a huge log file never blocks the UI
-        with open(LOG_FILE, "rb") as f:
+        with open(log_file, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
             f.seek(max(0, size - 65536))
