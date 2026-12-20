@@ -29,6 +29,7 @@ def advanced_env(tmp_path,monkeypatch):
         company=await state.add_company(Company(name="Acme",domain="acme.example"))
         client_id=await state.add_client(Client(company_id=company,status="active"))
         project_id=await state.add_project(Project(client_id=client_id,name="Website build"))
+        second_project_id=await state.add_project(Project(client_id=client_id,name="Automation"))
         prospect_id=await state.add_prospect(Prospect(
             company_id=company,first_name="Client",last_name="Contact",
             email="client@example.com",title="Owner",status="new",
@@ -36,11 +37,11 @@ def advanced_env(tmp_path,monkeypatch):
         other_company=await state.add_company(Company(name="Other Client",domain="other.example"))
         other_client_id=await state.add_client(Client(company_id=other_company,status="active"))
         other_project_id=await state.add_project(Project(client_id=other_client_id,name="Other project"))
-        return client_id,project_id,other_client_id,other_project_id,prospect_id
-    client_id,project_id,other_client_id,other_project_id,prospect_id=asyncio.run(seed())
+        return client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id
+    client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id=asyncio.run(seed())
     return {"token":dash.token_store.get(),"client_id":client_id,"project_id":project_id,
-            "other_client_id":other_client_id,"other_project_id":other_project_id,
-            "prospect_id":prospect_id}
+            "second_project_id":second_project_id,"other_client_id":other_client_id,
+            "other_project_id":other_project_id,"prospect_id":prospect_id}
 
 @pytest.fixture
 def client(advanced_env):
@@ -542,3 +543,25 @@ def test_milestones_reject_noncanonical_dates(client,advanced_env,bad_date):
         "project_id":advanced_env["project_id"],"title":"Bad date","due_date":bad_date,
     })
     assert response.status_code==400
+
+
+def test_contract_rejects_proposal_from_another_project_of_same_client(client,advanced_env):
+    proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["second_project_id"],
+        "title":"Automation proposal",
+        "currency":"USD",
+        "items":[{"description":"Automation setup","quantity":1,"unit_price_minor":100}],
+    })
+    assert proposal.status_code==200
+
+    contract=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "proposal_id":proposal.json()["id"],
+        "title":"Website contract",
+        "currency":"USD",
+        "amount_minor":100,
+    })
+    assert contract.status_code==400
+    assert "proposal must belong to the contract project" in contract.json()["error"]
