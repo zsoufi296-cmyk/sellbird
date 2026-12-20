@@ -96,7 +96,6 @@ def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
                 ("cross-client-asset",asset_env["client_id"],asset_env["other_project_id"],
                  "bad.png","cross-client-asset.png","image/png",len(PNG),"0"*64,"now"),
             )
-    finally:
         connection.execute(
             """INSERT INTO agency_assets
                (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
@@ -109,6 +108,7 @@ def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
                 "UPDATE agency_assets SET project_id=? WHERE id=?",
                 (asset_env["other_project_id"],"valid-asset"),
             )
+    finally:
         connection.close()
 
 
