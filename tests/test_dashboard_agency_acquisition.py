@@ -1744,6 +1744,18 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
     with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
         asyncio.run(direct_cross_company_evidence())
 
+    async def mutate_fact_owner():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_company_observations SET company_id=? WHERE run_id=?",
+                (acquisition_env["other_company_id"],run_a1["id"]),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+        asyncio.run(mutate_fact_owner())
+
     assert client.post(
         f"/api/agency/work-runs/{run_a1['id']}/artifacts",
         json={"artifact_type": "lead_decision", "record_id": decision_a2.json()["id"]},
