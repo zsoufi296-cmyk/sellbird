@@ -93,7 +93,8 @@ async def _db():
       fact_type TEXT NOT NULL, value_text TEXT NOT NULL DEFAULT '',
       value_num REAL, source_name TEXT NOT NULL DEFAULT '',
       evidence_url TEXT NOT NULL DEFAULT '', confidence REAL NOT NULL,
-      observed_at TEXT NOT NULL, created_at TEXT NOT NULL
+      observed_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_obs_company
       ON agency_company_observations(company_id, observed_at DESC);
@@ -102,14 +103,15 @@ async def _db():
       website TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
       score INTEGER, findings_json TEXT NOT NULL DEFAULT '[]',
       summary TEXT NOT NULL DEFAULT '', evidence_json TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_audits_company
       ON agency_website_audits(company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_lead_decisions (
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       decision TEXT NOT NULL, score INTEGER NOT NULL, reasons_json TEXT NOT NULL,
-      rules_version TEXT NOT NULL, created_at TEXT NOT NULL
+      rules_version TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_decisions_company
       ON agency_lead_decisions(company_id, created_at DESC);
@@ -117,13 +119,15 @@ async def _db():
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       service_recommendation TEXT NOT NULL, report_text TEXT NOT NULL,
       message_draft TEXT NOT NULL, follow_up_draft TEXT NOT NULL,
-      evidence_json TEXT NOT NULL, created_at TEXT NOT NULL
+      evidence_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_personalization_company
       ON agency_personalization_drafts(company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_research_briefs (
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       version INTEGER NOT NULL, brief_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT '',
       UNIQUE(company_id, version)
     );
     CREATE INDEX IF NOT EXISTS idx_agency_research_company
@@ -157,7 +161,70 @@ async def _db():
             if "source_run_id" not in cost_columns:
                 raise
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_cost_source_run ON agency_cost_events(source_run_id) WHERE source_run_id != ''")
+    # Additive run lineage keeps older company-wide records readable while new
+    # client-specific research artifacts are tied to an exact work_run_id.
+    for table in (
+        "agency_company_observations", "agency_website_audits",
+        "agency_lead_decisions", "agency_personalization_drafts",
+        "agency_research_briefs",
+    ):
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "run_id" not in columns:
+            try:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN run_id TEXT NOT NULL DEFAULT ''")
+            except aiosqlite.OperationalError:
+                columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+                if "run_id" not in columns:
+                    raise
+        await db.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_run ON {table}(run_id,company_id,created_at DESC)"
+        )
+    await db.commit()
     return db
+
+
+
+
+async def _validate_client_work_run(db, company_id: str, run_id: str,
+                                    allowed_types: set[str]):
+    """Resolve a client run only when it targets this exact company's identity."""
+    run_id = _clean(run_id, 64)
+    if not run_id:
+        return None, None
+    row = await (await db.execute(
+        """SELECT r.*,c.company_id AS linked_company_id
+           FROM agency_work_runs r
+           JOIN agency_clients c ON c.id=r.client_id
+           WHERE r.id=?""",
+        (run_id,),
+    )).fetchone()
+    if not row:
+        return None, JSONResponse({"error": "client work run not found"}, 404)
+    if row["subject_company_id"] != company_id or row["linked_company_id"] != company_id:
+        return None, JSONResponse({"error": "this company does not belong to the selected client work run"}, 400)
+    if row["run_type"] not in allowed_types:
+        return None, JSONResponse({"error": "this operation type is not allowed for the selected work run"}, 400)
+    if row["status"] not in {"created", "running"}:
+        return None, JSONResponse({"error": "the selected work run is already closed"}, 409)
+    return row, None
+
+
+async def _save_run_artifact(db, run, artifact_type: str, record_id: str,
+                             artifact_key: str, content: dict):
+    """Attach a persisted acquisition output to its exact client/service/run."""
+    await db.execute(
+        """INSERT INTO agency_run_artifacts
+           (id,run_id,client_id,project_id,client_service_id,service_id,
+            artifact_type,artifact_key,record_id,content_json,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            _id(), run["id"], run["client_id"], run["project_id"],
+            run["client_service_id"], run["service_id"], artifact_type,
+            artifact_key, record_id,
+            json.dumps(content, ensure_ascii=False, separators=(",", ":")),
+            _now(),
+        ),
+    )
 
 
 def _lead_dict(row):
