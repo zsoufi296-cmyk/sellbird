@@ -8,7 +8,13 @@ import aiosqlite
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sellbird.paths import PROJECT_ROOT
-DB=PROJECT_ROOT/"data"/"sellbird.db"  # overridden by dashboard home in tests or configured installs
+from sellbird.agency_storage import resolve_database_path
+DB=PROJECT_ROOT/"data"/"sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
 def ident(): return uuid.uuid4().hex[:12]
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
@@ -24,7 +30,7 @@ def minor_units(value):
  except (InvalidOperation,TypeError,ValueError) as e:
   raise ValueError(str(e) or "price_minor must be an integer")
 async def dbopen():
- DB.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(DB,timeout=15); d.row_factory=aiosqlite.Row
+ db_path = _db_path(); db_path.parent.mkdir(parents=True,exist_ok=True); d=await aiosqlite.connect(db_path,timeout=15); d.row_factory=aiosqlite.Row
  await d.execute("PRAGMA foreign_keys=ON")
  await d.executescript("""
  CREATE TABLE IF NOT EXISTS agency_milestones(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES agency_projects(id) ON DELETE CASCADE,title TEXT NOT NULL,description TEXT DEFAULT '',due_date TEXT DEFAULT '',status TEXT DEFAULT 'pending',sort_order INTEGER DEFAULT 0,created_at TEXT,updated_at TEXT);
