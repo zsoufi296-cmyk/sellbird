@@ -166,7 +166,73 @@ async def dbopen():
                            WHERE r.id=agency_run_artifacts.run_id),'')
   WHERE service_id=''
  """)
+ # Upgrade the artifact discriminator CHECK constraint on databases created
+ # by the earlier work-run foundation. CREATE TABLE IF NOT EXISTS alone does
+ # not update SQLite CHECK constraints, so preserve every existing row while
+ # rebuilding this child table when the old allowed-value list is detected.
+ schema_row=await (await d.execute(
+  "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
+ )).fetchone()
+ artifact_sql=str(schema_row["sql"] or "") if schema_row else ""
+ required_types=("research_brief","website_audit","prospect_demo","lead_decision","personalization")
+ if any(f"'{kind}'" not in artifact_sql for kind in required_types):
+  await d.execute("DROP TRIGGER IF EXISTS trg_agency_run_artifact_service")
+  await d.execute("DROP INDEX IF EXISTS idx_agency_run_artifacts_client")
+  await d.execute("DROP INDEX IF EXISTS uq_agency_run_artifact_record")
+  await d.execute("""
+   CREATE TABLE agency_run_artifacts__new(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    client_service_id TEXT NOT NULL,
+    service_id TEXT NOT NULL DEFAULT '',
+    artifact_type TEXT NOT NULL CHECK(artifact_type IN
+     ('research_report','research_brief','website','website_audit','prospect_demo',
+      'lead_decision','personalization','proposal','invoice','contract','message',
+      'attachment','automation','other')),
+    artifact_key TEXT NOT NULL,
+    record_id TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE(run_id,artifact_type,artifact_key),
+    FOREIGN KEY(run_id,client_id,project_id,client_service_id)
+     REFERENCES agency_work_runs(id,client_id,project_id,client_service_id) ON DELETE CASCADE
+   )
+  """)
+  await d.execute("""
+   INSERT INTO agency_run_artifacts__new
+    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+     artifact_key,record_id,content_json,created_at)
+   SELECT id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+          artifact_key,record_id,content_json,created_at
+   FROM agency_run_artifacts
+  """)
+  await d.execute("DROP TABLE agency_run_artifacts")
+  await d.execute("ALTER TABLE agency_run_artifacts__new RENAME TO agency_run_artifacts")
+ await d.execute("CREATE INDEX IF NOT EXISTS idx_agency_run_artifacts_client ON agency_run_artifacts(client_id,project_id,run_id,created_at)")
+ duplicate=await (await d.execute("""
+  SELECT artifact_type,record_id,COUNT(*) AS n FROM agency_run_artifacts
+  WHERE record_id!='' GROUP BY artifact_type,record_id HAVING COUNT(*)>1 LIMIT 1
+ """)).fetchone()
+ if duplicate:
+  raise RuntimeError(
+   "agency artifact migration found an existing record linked to multiple work runs; "
+   "repair duplicate run links before continuing"
+  )
+ await d.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_run_artifact_record ON agency_run_artifacts(artifact_type,record_id) WHERE record_id!=''")
  await d.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_work_runs_full_scope ON agency_work_runs(id,client_id,project_id,client_service_id,service_id)")
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_service
+  BEFORE INSERT ON agency_run_artifacts
+  WHEN NOT EXISTS(
+   SELECT 1 FROM agency_work_runs r
+   WHERE r.id=NEW.run_id AND r.client_id=NEW.client_id
+    AND r.project_id=NEW.project_id AND r.client_service_id=NEW.client_service_id
+    AND r.service_id=NEW.service_id
+  )
+  BEGIN SELECT RAISE(ABORT,'artifact ownership must match the exact work run and service'); END
+ """)
  await d.commit()
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
