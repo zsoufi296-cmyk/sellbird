@@ -101,7 +101,7 @@ async def dbopen():
   client_service_id TEXT NOT NULL,
   service_id TEXT NOT NULL,
   artifact_type TEXT NOT NULL CHECK(artifact_type IN
-   ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
+   ('research_report','website','prospect_demo','proposal','invoice','contract','message','attachment','automation','other')),
   artifact_key TEXT NOT NULL,
   record_id TEXT NOT NULL DEFAULT '',
   content_json TEXT NOT NULL DEFAULT '{}',
@@ -152,6 +152,45 @@ async def dbopen():
      AND r.project_id=agency_run_artifacts.project_id
      AND r.client_service_id=agency_run_artifacts.client_service_id
  ),'') WHERE service_id=''""")
+ artifact_schema=await (await d.execute(
+  "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
+ )).fetchone()
+ if artifact_schema and "'prospect_demo'" not in str(artifact_schema["sql"] or ""):
+  # Upgrade databases created before prospect demos became work-run artifacts.
+  await d.execute("PRAGMA foreign_keys=OFF")
+  try:
+   await d.execute("BEGIN IMMEDIATE")
+   await d.execute("""CREATE TABLE agency_run_artifacts_rebuild(
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    client_service_id TEXT NOT NULL,
+    service_id TEXT NOT NULL,
+    artifact_type TEXT NOT NULL CHECK(artifact_type IN
+     ('research_report','website','prospect_demo','proposal','invoice','contract','message','attachment','automation','other')),
+    artifact_key TEXT NOT NULL,
+    record_id TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE(run_id,artifact_type,artifact_key),
+    FOREIGN KEY(run_id,client_id,project_id,client_service_id,service_id)
+     REFERENCES agency_work_runs(id,client_id,project_id,client_service_id,service_id) ON DELETE CASCADE
+   )""")
+   await d.execute("""INSERT INTO agency_run_artifacts_rebuild
+    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,artifact_key,record_id,content_json,created_at)
+    SELECT id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,artifact_key,record_id,content_json,created_at
+    FROM agency_run_artifacts""")
+   await d.execute("DROP TABLE agency_run_artifacts")
+   await d.execute("ALTER TABLE agency_run_artifacts_rebuild RENAME TO agency_run_artifacts")
+   await d.execute("CREATE INDEX idx_agency_run_artifacts_client ON agency_run_artifacts(client_id,project_id,run_id,created_at)")
+   await d.execute("CREATE UNIQUE INDEX uq_agency_run_artifact_record ON agency_run_artifacts(artifact_type,record_id) WHERE record_id != ''")
+   await d.commit()
+  except Exception:
+   await d.rollback()
+   raise
+  finally:
+   await d.execute("PRAGMA foreign_keys=ON")
  await d.executescript("""
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_services_full_identity
   ON agency_client_services(id,client_id,project_id,service_id);
