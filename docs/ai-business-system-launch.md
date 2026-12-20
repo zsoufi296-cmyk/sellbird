@@ -172,12 +172,16 @@ The normal local workflow is:
    a research-report artifact before it can be completed.
 
 The API accepts `work_run_id` on research, observation, website-audit,
-evaluation and personalization endpoints. External discovery imports also
-accept `work_run_id`; each imported result is linked to that exact work run,
-and `GET /api/agency/leads?work_run_id=<id>` returns only results linked to
-that run. A discovery import without a work-run ID remains a Global Leads
-import and is not silently assigned to a client. Closed or unknown work runs
-reject new discovery imports. When `work_run_id` is omitted from the other
+evaluation and personalization endpoints. Live provider discovery (`POST /api/discover/run`) and external discovery
+imports both accept `work_run_id`. A live provider run is linked only after
+its collector run finishes; its discovered companies and a dedicated report
+artifact are attached to that exact client operation. Imported records are
+likewise linked to that operation, and `GET /api/agency/leads?work_run_id=<id>`
+returns only results linked to that run. The discovery screen uses the optional
+client-operation selector populated by the Independent client work runs panel.
+A discovery run without a work-run ID remains a Global Leads operation and is
+not silently assigned to a client. Closed or unknown work runs are rejected
+before provider work begins. When `work_run_id` is omitted from the other
 research endpoints, they use the legacy company-level workspace only; they do
 not merge it with run-scoped records.
 
