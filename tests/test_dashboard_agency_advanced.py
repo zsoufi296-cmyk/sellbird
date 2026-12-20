@@ -645,12 +645,12 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
     assert assignment.status_code==200
     assignment_id=assignment.json()["item"]["id"]
 
-    def create_run(title):
+    def create_run(title,run_type="website"):
         response=client.post("/api/agency/work-runs",json={
             "client_id":advanced_env["client_id"],
             "project_id":advanced_env["project_id"],
             "client_service_id":assignment_id,
-            "run_type":"website",
+            "run_type":run_type,
             "title":title,
         })
         assert response.status_code==200
@@ -658,6 +658,7 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
 
     run_a=create_run("Website demo A")
     run_b=create_run("Website demo B")
+    research_run=create_run("Research-only run","research")
     connection=sqlite3.connect(advanced.DB)
     try:
         company_id=connection.execute(
@@ -678,6 +679,8 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
         **payload,"work_run_id":""
     })
     assert missing_run.status_code==400
+    wrong_type=client.post(f"/api/agency/leads/{company_id}/demos/generate",json={**payload,"work_run_id":research_run})
+    assert wrong_type.status_code==400
     created=client.post(f"/api/agency/leads/{company_id}/demos/generate",json=payload)
     assert created.status_code==200
     demo_id=created.json()["demo"]["id"]
