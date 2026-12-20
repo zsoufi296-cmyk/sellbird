@@ -7243,9 +7243,9 @@ async function selectAgencyAcquisitionCompany(companyId, workRunId = '') {
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
   const [observations, audits, decisions, demos, pipeline, contacts] = await Promise.all([
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/contacts'),
@@ -7343,7 +7343,7 @@ async function buildAgencyResearchBrief() {
   const panel = document.getElementById('agency-acq-research-brief');
   if (!panel) return;
   panel.innerHTML = '<span class="skel"></span>';
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research', {method:'POST'});
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {method:'POST'});
   if (!result || result.error) {
     panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research brief unavailable.') + '</p>';
     return;
@@ -7363,7 +7363,7 @@ async function buildAgencyResearchBrief() {
     (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
     '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
     '<p class="muted">' + escHtml(result.evidence_policy || '') + '</p></div>';
-  const history = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research/versions');
+  const history = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research/versions' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''));
   if (history && !history.error && Array.isArray(history.items)) {
     panel.innerHTML += '<div class="card"><b>Research brief history</b>' +
       (history.items.length ? '<ul>' + history.items.map(item =>
@@ -7379,7 +7379,7 @@ async function loadAgencyResearchVersion(version) {
   const panel = document.getElementById('agency-acq-research-brief');
   if (!panel) return;
   const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) +
-    '/research/versions/' + Number(version));
+    '/research/versions/' + Number(version) + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''));
   if (!result || result.error) {
     panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research version unavailable.') + '</p>';
     return;
@@ -7443,7 +7443,7 @@ async function addAgencyAcquisitionContact() {
     return;
   }
   showToast(result.created ? 'Contact linked. Email remains unverified.' : 'Existing contact reused.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 
@@ -7457,6 +7457,7 @@ async function addAgencyAcquisitionObservation() {
       confidence: document.getElementById('agency-acq-confidence').value,
       source_name: document.getElementById('agency-acq-source-name').value,
       evidence_url: document.getElementById('agency-acq-evidence').value,
+      work_run_id: selectedAgencyDemoWorkRunId,
     }),
   });
   if (!result || result.error) {
@@ -7469,7 +7470,7 @@ async function addAgencyAcquisitionObservation() {
 
 async function evaluateAgencyAcquisitionLead() {
   if (!selectedAcquisitionCompanyId) return;
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   if (!result || result.error) {
@@ -7493,7 +7494,7 @@ async function scanAgencyAcquisitionWebsite() {
   if (!selectedAcquisitionCompanyId) return;
   const panel = document.getElementById('agency-acq-company-detail');
   panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning up to five same-origin public HTML pages…</p>');
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   const status = document.getElementById('agency-acq-scan-status');
@@ -7594,7 +7595,7 @@ async function viewAgencyAcquisitionCohort(id) {
 
 async function createAgencyLeadPersonalization() {
   if (!selectedAcquisitionCompanyId) return;
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/personalize', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/personalize' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   if (!result || result.error) {
