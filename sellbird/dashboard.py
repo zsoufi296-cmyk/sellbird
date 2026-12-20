@@ -4155,6 +4155,12 @@ async def estimate_discovery(request: Request):
 
         body = await request.json()
         provider = body.get("provider") or ""
+        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        if work_run_id:
+            from sellbird.agency_acquisition import validate_discovery_work_run
+            work_run_check = await validate_discovery_work_run(work_run_id)
+            if isinstance(work_run_check, JSONResponse):
+                return work_run_check
         if provider not in PROVIDERS:
             return JSONResponse({"error": f"unknown provider {provider!r}"},
                                 status_code=400)
@@ -4236,8 +4242,22 @@ async def start_discovery(request: Request):
                 # is free, and it is what makes the results worth anything.
                 result = await run_prospecting(state, config, provider, queries,
                                                max_spend=max_spend)
+                discovery_summary = dict(result.discover or {})
+                if work_run_id and discovery_summary.get("run_id"):
+                    try:
+                        from sellbird.agency_acquisition import attach_external_discovery_to_work_run
+                        linked = await attach_external_discovery_to_work_run(
+                            work_run_id, discovery_summary["run_id"],
+                            {**discovery_summary,"query":"; ".join(q.keyword() for q in queries)[:500],
+                             "provider":provider},
+                        )
+                        discovery_summary["client_work_run"] = linked
+                    except Exception as link_error:
+                        logger.exception("could not attach external discovery to client work run")
+                        result.errors.append(f"client work-run link: {link_error}")
                 _discovery_report = {
-                    **(result.discover or {}),
+                    **discovery_summary,
+                    "work_run_id": work_run_id,
                     "profiled_companies": result.profiled_companies,
                     "profile_observations": result.profile_observations,
                     "errors": result.errors,
@@ -4248,7 +4268,7 @@ async def start_discovery(request: Request):
 
         _discovery_report = None
         _discovery_task = asyncio.create_task(_go())
-        return {"success": True, "queries": len(queries)}
+        return {"success": True, "queries": len(queries), "work_run_id": work_run_id}
     except Exception as e:
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
 
