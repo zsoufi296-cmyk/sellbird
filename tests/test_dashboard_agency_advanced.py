@@ -299,6 +299,16 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         f"/api/agency/work-runs/{first_id}/messages/{plain_message.json()['id']}/queue"
     )
     assert duplicate_queue.status_code==409
+    alternate_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"alternate-email",
+        "content":{"recipient_email":"client@example.com","recipient_prospect_id":advanced_env["prospect_id"],
+                   "subject":"Another outreach attempt","body":"A second draft for the same contact."},
+    })
+    assert alternate_message.status_code==200
+    duplicate_contact=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{alternate_message.json()['id']}/queue"
+    )
+    assert duplicate_contact.status_code==409
 
     from sellbird.state import StateManager
     async def queue_and_validate():
