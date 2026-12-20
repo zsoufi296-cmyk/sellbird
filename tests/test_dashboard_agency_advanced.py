@@ -244,6 +244,41 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     first_id=first.json()["run"]["id"]
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
+
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        company_id=connection.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    for run_id,fact in ((first_id,"Run one private finding"),(second_id,"Run two private finding")):
+        observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "fact_type":"services","value_text":fact,"source_name":"Company website",
+            "evidence_url":"https://acme.example/services","confidence":0.95,
+            "work_run_id":run_id,
+        })
+        assert observation.status_code==200
+        brief=client.post(
+            f"/api/agency/leads/{company_id}/research?work_run_id={run_id}"
+        )
+        assert brief.status_code==200
+        assert brief.json()["work_run_id"]==run_id
+        assert fact in [item["value"] for item in brief.json()["verified_facts"]]
+
+    first_brief=client.get(
+        f"/api/agency/leads/{company_id}/research?work_run_id={first_id}"
+    ).json()
+    second_brief=client.get(
+        f"/api/agency/leads/{company_id}/research?work_run_id={second_id}"
+    ).json()
+    assert "Run one private finding" in [item["value"] for item in first_brief["verified_facts"]]
+    assert "Run two private finding" not in [item["value"] for item in first_brief["verified_facts"]]
+    assert "Run two private finding" in [item["value"] for item in second_brief["verified_facts"]]
+    assert "Run one private finding" not in [item["value"] for item in second_brief["verified_facts"]]
+
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
