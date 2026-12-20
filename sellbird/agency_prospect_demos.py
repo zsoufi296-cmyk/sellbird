@@ -464,7 +464,7 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
         )
         if run:
             from sellbird.agency_acquisition import _save_run_artifact
-            await _save_run_artifact(db,run,"prospect_demo_version",version_id,
+            await _save_run_artifact(db,run,"prospect_demo",version_id,
                                      f"prospect-demo-v{version}",{
                 "demo_id":demo_id,"version":version,"project_data":project_data,
                 "change_note":_clean(payload.get("change_note") or "Saved local demo revision",500),
