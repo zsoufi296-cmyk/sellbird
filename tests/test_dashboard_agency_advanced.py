@@ -245,6 +245,31 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    # Imported external discovery records belong only to the exact client work run.
+    discovered_a=client.post("/api/agency/leads/import",json={
+        "source":"test-provider","query":"specialist firms in Austin","work_run_id":first_id,
+        "leads":[{"name":"Run One Prospect","website":"https://run-one-prospect.example",
+                  "location":"Austin, TX","industry":"Professional services",
+                  "source_url":"https://provider.example/result/one"}],
+    })
+    assert discovered_a.status_code==200
+    assert discovered_a.json()["work_run_id"]==first_id
+    discovered_b=client.post("/api/agency/leads/import",json={
+        "source":"test-provider","query":"specialist firms in Boston","work_run_id":second_id,
+        "leads":[{"name":"Run Two Prospect","website":"https://run-two-prospect.example",
+                  "location":"Boston, MA","industry":"Professional services",
+                  "source_url":"https://provider.example/result/two"}],
+    })
+    assert discovered_b.status_code==200
+    first_discovery=client.get(f"/api/agency/leads?work_run_id={first_id}").json()["items"]
+    second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
+    assert [item["name"] for item in first_discovery]==["Run One Prospect"]
+    assert [item["name"] for item in second_discovery]==["Run Two Prospect"]
+    assert client.post("/api/agency/leads/import",json={
+        "source":"test-provider","work_run_id":"missing-run",
+        "leads":[{"name":"Orphan Prospect","website":"https://orphan-prospect.example"}],
+    }).status_code==404
+
     # A research run cannot complete before its required report exists.
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
