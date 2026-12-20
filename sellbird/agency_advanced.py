@@ -52,8 +52,10 @@ async def dbopen():
  CREATE TABLE IF NOT EXISTS agency_work_runs(
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL,
+  subject_company_id TEXT NOT NULL DEFAULT '',
   project_id TEXT NOT NULL,
   client_service_id TEXT NOT NULL,
+  service_id TEXT NOT NULL DEFAULT '',
   run_type TEXT NOT NULL CHECK(run_type IN ('research','website','automation','delivery','other')),
   title TEXT NOT NULL,
   query TEXT NOT NULL DEFAULT '',
@@ -64,6 +66,7 @@ async def dbopen():
   started_at TEXT NOT NULL DEFAULT '',
   completed_at TEXT NOT NULL DEFAULT '',
   UNIQUE(id,client_id,project_id,client_service_id),
+  UNIQUE(id,client_id,project_id,client_service_id,service_id),
   FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id),
   FOREIGN KEY(client_service_id,client_id,project_id)
    REFERENCES agency_client_services(id,client_id,project_id)
@@ -78,8 +81,9 @@ async def dbopen():
   client_id TEXT NOT NULL,
   project_id TEXT NOT NULL,
   client_service_id TEXT NOT NULL,
+  service_id TEXT NOT NULL DEFAULT '',
   artifact_type TEXT NOT NULL CHECK(artifact_type IN
-   ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
+   ('research_report','research_brief','website','website_audit','prospect_demo','lead_decision','personalization','proposal','invoice','contract','message','attachment','automation','other')),
   artifact_key TEXT NOT NULL,
   record_id TEXT NOT NULL DEFAULT '',
   content_json TEXT NOT NULL DEFAULT '{}',
@@ -101,7 +105,69 @@ async def dbopen():
    AND s.project_id=NEW.project_id AND s.active=1 AND v.active=1
  )
  BEGIN SELECT RAISE(ABORT,'work run must use an active service assigned to its client and project'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_company
+ BEFORE INSERT ON agency_work_runs
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_clients c
+  WHERE c.id=NEW.client_id AND c.company_id=NEW.subject_company_id
+ )
+ BEGIN SELECT RAISE(ABORT,'work run subject company must belong to its client'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_service
+ BEFORE INSERT ON agency_work_runs
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
+  WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
+   AND s.project_id=NEW.project_id AND s.service_id=NEW.service_id
+   AND s.active=1 AND v.active=1
+ )
+ BEGIN SELECT RAISE(ABORT,'work run service id must match the assigned active service'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_service
+ BEFORE INSERT ON agency_run_artifacts
+ WHEN NOT EXISTS(
+  SELECT 1 FROM agency_work_runs r
+  WHERE r.id=NEW.run_id AND r.client_id=NEW.client_id
+   AND r.project_id=NEW.project_id AND r.client_service_id=NEW.client_service_id
+   AND r.service_id=NEW.service_id
+ )
+ BEGIN SELECT RAISE(ABORT,'artifact ownership must match the exact work run and service'); END;
  """)
+ # Additive compatibility columns for databases created before the explicit
+ # subject-company/service fields existed.
+ for table, definitions in {
+  "agency_work_runs": {
+   "subject_company_id": "TEXT NOT NULL DEFAULT ''",
+   "service_id": "TEXT NOT NULL DEFAULT ''",
+  },
+  "agency_run_artifacts": {
+   "service_id": "TEXT NOT NULL DEFAULT ''",
+  },
+ }.items():
+  columns={row[1] for row in await (await d.execute(f"PRAGMA table_info({table})")).fetchall()}
+  for column, definition in definitions.items():
+   if column not in columns:
+    try:
+     await d.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    except aiosqlite.OperationalError:
+     columns={row[1] for row in await (await d.execute(f"PRAGMA table_info({table})")).fetchall()}
+     if column not in columns:
+      raise
+  await d.commit()
+ await d.execute("""
+  UPDATE agency_work_runs
+  SET subject_company_id=COALESCE((SELECT c.company_id FROM agency_clients c
+                                  WHERE c.id=agency_work_runs.client_id),''),
+      service_id=COALESCE((SELECT s.service_id FROM agency_client_services s
+                          WHERE s.id=agency_work_runs.client_service_id),'')
+  WHERE subject_company_id='' OR service_id=''
+ """)
+ await d.execute("""
+  UPDATE agency_run_artifacts
+  SET service_id=COALESCE((SELECT r.service_id FROM agency_work_runs r
+                           WHERE r.id=agency_run_artifacts.run_id),'')
+  WHERE service_id=''
+ """)
+ await d.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_work_runs_full_scope ON agency_work_runs(id,client_id,project_id,client_service_id,service_id)")
+ await d.commit()
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
 def datecheck(v):
@@ -456,8 +522,10 @@ async def create_work_run(r:Request):
   return JSONResponse({"error":"client, project, assigned service, title and a valid run_type are required"},400)
  d=await dbopen()
  try:
-  row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.active,v.active AS service_active
-   FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id WHERE s.id=?""",(assignment_id,))).fetchone()
+  row=await (await d.execute("""SELECT s.id,s.client_id,s.project_id,s.service_id,s.active,
+      v.active AS service_active,ac.company_id AS subject_company_id
+   FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
+   JOIN agency_clients ac ON ac.id=s.client_id WHERE s.id=?""",(assignment_id,))).fetchone()
   if not row:return JSONResponse({"error":"service assignment not found"},404)
   if row["client_id"]!=client_id or row["project_id"]!=project_id:
    return JSONResponse({"error":"service assignment does not belong to this client and project"},400)
@@ -466,10 +534,10 @@ async def create_work_run(r:Request):
   run_id=ident(); stamp=now()
   try:
    await d.execute("""INSERT INTO agency_work_runs
-    (id,client_id,project_id,client_service_id,run_type,title,query,status,input_json,created_at)
-    VALUES(?,?,?,?,?,?,?,'created',?,?)""",
-    (run_id,client_id,project_id,assignment_id,run_type,title,query,
-     json.dumps(source_input,ensure_ascii=False),stamp))
+    (id,client_id,subject_company_id,project_id,client_service_id,service_id,run_type,title,query,status,input_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'created',?,?)""",
+    (run_id,client_id,row["subject_company_id"],project_id,assignment_id,row["service_id"],
+     run_type,title,query,json.dumps(source_input,ensure_ascii=False),stamp))
   except aiosqlite.IntegrityError as e:
    return JSONResponse({"error":"work run ownership validation failed"},400)
   await d.commit()
@@ -557,9 +625,9 @@ async def create_run_artifact(run_id:str,r:Request):
   artifact_id=ident()
   try:
    await d.execute("""INSERT INTO agency_run_artifacts
-    (id,run_id,client_id,project_id,client_service_id,artifact_type,artifact_key,record_id,content_json,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?)""",
-    (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],
+    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,artifact_key,record_id,content_json,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+    (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"],
      artifact_type,key,record_id,content_json,now()))
   except aiosqlite.IntegrityError:
    return JSONResponse({"error":"artifact key already exists for this run and type, or run ownership validation failed"},409)
