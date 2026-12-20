@@ -1868,6 +1868,11 @@ def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, 
         "amount": "0.007", "currency": "EUR", "work_run_id": run_b,
     })
     assert a_cost.status_code == 200 and b_cost.status_code == 200
+    ambiguous = client.post("/api/agency/discovery/costs", json={
+        "operation": "ambiguous cost", "amount": "1", "currency": "USD",
+        "run_id": "global-run-id", "work_run_id": run_a,
+    })
+    assert ambiguous.status_code == 400
 
     a_ledger = client.get(f"/api/agency/work-runs/{run_a}/costs")
     b_ledger = client.get(f"/api/agency/work-runs/{run_b}/costs")
