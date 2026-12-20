@@ -171,10 +171,15 @@ The normal local workflow is:
 6. Complete the run only after its required output exists. A research run needs
    a research-report artifact before it can be completed.
 
-The API accepts `work_run_id` on the research, observation, website-audit,
-evaluation and personalization endpoints. When omitted, those endpoints use
-the legacy company-level workspace only; they do not merge it with run-scoped
-records.
+The API accepts `work_run_id` on research, observation, website-audit,
+evaluation and personalization endpoints. External discovery imports also
+accept `work_run_id`; each imported result is linked to that exact work run,
+and `GET /api/agency/leads?work_run_id=<id>` returns only results linked to
+that run. A discovery import without a work-run ID remains a Global Leads
+import and is not silently assigned to a client. Closed or unknown work runs
+reject new discovery imports. When `work_run_id` is omitted from the other
+research endpoints, they use the legacy company-level workspace only; they do
+not merge it with run-scoped records.
 
 ### Message approval and sending boundary
 
