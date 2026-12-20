@@ -717,13 +717,14 @@ async def build_company_research_brief(company_id: str, run_id: str = ""):
 
 
 @router.get("/leads/{company_id}/research")
-async def get_company_research_brief(company_id: str):
+async def get_company_research_brief(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         row = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 1""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,run_id FROM agency_research_briefs
+               WHERE company_id=? AND (?='' OR run_id=?)
+               ORDER BY version DESC LIMIT 1""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchone()
         if not row:
             return JSONResponse({"error":"research brief not found"},404)
@@ -731,13 +732,13 @@ async def get_company_research_brief(company_id: str):
             brief = json.loads(row["brief_json"])
         except (TypeError,ValueError):
             return JSONResponse({"error":"saved research brief is unreadable"},500)
-        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],"run_id":row["run_id"],**brief}
     finally:
         await db.close()
 
 
 @router.get("/leads/{company_id}/research/versions")
-async def list_company_research_versions(company_id: str):
+async def list_company_research_versions(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         company = await (await db.execute(
@@ -746,9 +747,9 @@ async def list_company_research_versions(company_id: str):
         if not company:
             return JSONResponse({"error":"company not found"},404)
         rows = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 50""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,run_id FROM agency_research_briefs
+               WHERE company_id=? AND (?='' OR run_id=?) ORDER BY version DESC LIMIT 50""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         items = []
         for row in rows:
@@ -759,7 +760,7 @@ async def list_company_research_versions(company_id: str):
             except (TypeError,ValueError):
                 brief = {}
             items.append({
-                "brief_id":row["id"],"version":row["version"],
+                "brief_id":row["id"],"version":row["version"],"run_id":row["run_id"],
                 "created_at":row["created_at"],
                 "summary":_clean(brief.get("summary"),500),
                 "audit_status":_clean(brief.get("audit_status"),24),
@@ -843,8 +844,9 @@ async def list_observations(company_id: str, run_id: str = ""):
         core_rows = await (await db.execute(
             """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
                       evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                 AND (?='' OR run_id=?) ORDER BY observed_at DESC LIMIT 500""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         items = [{**dict(row), "origin":"agency"} for row in rows]
         items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
