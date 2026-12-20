@@ -1,5 +1,6 @@
 """Protected API tests for client-scoped local agency assets."""
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -81,6 +82,22 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
         "project_id": asset_env["other_project_id"],
     }, files={"file": ("wrong-owner.png", PNG, "image/png")})
     assert mismatch.status_code == 400
+
+
+def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 200
+    connection=sqlite3.connect(assets.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
+            connection.execute(
+                """INSERT INTO agency_assets
+                   (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("cross-client-asset",asset_env["client_id"],asset_env["other_project_id"],
+                 "bad.png","cross-client-asset.png","image/png",len(PNG),"0"*64,"now"),
+            )
+    finally:
+        connection.close()
 
 
 def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env):
