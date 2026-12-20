@@ -527,11 +527,12 @@ async def import_global_leads(request: Request):
     batch_by_domain = {}
     batch_by_external_id = {}
     batch_by_name_location = {}
+    discovered_companies = []
     try:
         await db.execute("BEGIN IMMEDIATE")
         if work_run_id:
             work_run = await (await db.execute(
-                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+                "SELECT id,client_id,project_id,client_service_id,service_id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
             )).fetchone()
             if not work_run:
                 return JSONResponse({"error":"work run not found"},404)
@@ -638,6 +639,11 @@ async def import_global_leads(request: Request):
             if external_id:
                 batch_by_external_id[external_id] = identity_row
             batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
+            discovered_companies.append({
+                "company_id":company_id,"name":name,"domain":domain,"website":website,
+                "industry":industry,"location":location,"source":record_source,
+                "source_url":source_url,"external_id":external_id,
+            })
             await db.execute(
                 """INSERT OR IGNORE INTO agency_discovery_run_items
                 (id,run_id,company_id,source,source_url,external_id,query,work_run_id,imported_at)
@@ -649,6 +655,28 @@ async def import_global_leads(request: Request):
             "UPDATE agency_discovery_runs SET status='completed',records_added=?,records_updated=?,completed_at=? WHERE id=?",
             (added, updated, _now(), run_id)
         )
+        if work_run_id:
+            report = {
+                "title":"External discovery report",
+                "query":_clean(payload.get("query"),500),
+                "source":source or "manual_import",
+                "discovery_run_id":run_id,
+                "work_run_id":work_run_id,
+                "records_seen":len(discovered_companies),
+                "records_added":added,
+                "records_updated":updated,
+                "companies":discovered_companies,
+                "note":"Imported discovery evidence for this work run only. No company was contacted.",
+            }
+            await db.execute(
+                """INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,service_id,
+                 artifact_type,artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+                (_id(),work_run_id,work_run["client_id"],work_run["project_id"],
+                 work_run["client_service_id"],work_run["service_id"],
+                 "discovery-"+run_id,json.dumps({"brief":report},ensure_ascii=False),stamp)
+            )
         await db.commit()
         return {"run_id": run_id, "work_run_id": work_run_id, "seen": len(records), "added": added, "updated": updated,
                 "message": "Imported into Global Leads and linked to this exact work run. No company was contacted." if work_run_id else "Imported into Global Leads. No company was contacted."}
