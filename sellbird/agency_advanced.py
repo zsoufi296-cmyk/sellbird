@@ -864,7 +864,7 @@ async def update_work_run(run_id:str,r:Request):
   status=clean(x.get("status",old["status"]),20)
   transitions={"created":{"created","running","failed","cancelled"},
                "running":{"completed","failed","cancelled"},
-               "completed":{"completed"},"failed":{"failed"},"cancelled":{"cancelled"}}
+               "completed":set(),"failed":set(),"cancelled":set()}
   if status not in transitions.get(old["status"],set()):
    return JSONResponse({"error":f"work run cannot transition from {old['status']} to {status}"},400)
   if status=="completed":
