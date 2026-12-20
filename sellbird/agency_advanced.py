@@ -630,6 +630,8 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  if not row:return False,f"{artifact_type} record not found"
  if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
   return False,f"{artifact_type} does not belong to this run's client and project"
+ if artifact_type=="prospect_demo" and run["run_type"]!="website":
+  return False,"prospect demos can only be linked to website work runs"
  if artifact_type=="prospect_demo" and row["work_run_id"]!=run["id"]:
   return False,"prospect demo must belong to this exact work run"
  existing=await (await d.execute(
