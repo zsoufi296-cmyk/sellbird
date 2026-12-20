@@ -192,6 +192,13 @@ async def _db():
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
     )).fetchone()
     if work_runs:
+        run_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
+        if not {"subject_company_id","service_id"}.issubset(run_columns):
+            # Upgrade the earlier run foundation before installing triggers
+            # which reference the explicit company and catalogue service IDs.
+            from sellbird.agency_advanced import dbopen as _upgrade_agency_run_schema
+            upgraded_db = await _upgrade_agency_run_schema()
+            await upgraded_db.close()
         for table in (
             "agency_company_observations", "agency_website_audits",
             "agency_lead_decisions", "agency_personalization_drafts",
