@@ -6599,6 +6599,7 @@ async function loadAgencyRunWorkspace(){
  if(!clientId){
   list.innerHTML=emptyState(icon('layers'),'Choose a client','Select a client to view its separate operations.');
   fillSelect('run-assignment',[],x=>x.name,'Choose an assigned service…');
+  fillSelect('agency-acq-work-run',[],x=>x.title,'Global Leads — not client-scoped');
   return;
  }
  const query='/api/agency/work-runs?client_id='+encodeURIComponent(clientId)+(projectId?'&project_id='+encodeURIComponent(projectId):'');
