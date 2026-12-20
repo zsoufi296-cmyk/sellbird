@@ -623,12 +623,12 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
     """Build a versioned brief from this company and, when supplied, one exact work run."""
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         run = await _validate_work_run(db, work_run_id, company_id)
         if isinstance(run, JSONResponse):
             return run
         if run and run["status"] not in {"created", "running"}:
             return JSONResponse({"error":"work run is closed; its research brief cannot be changed"},409)
-        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
                FROM companies WHERE id=?""",
@@ -910,6 +910,7 @@ async def add_observation(company_id: str, request: Request):
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         exists = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
         if not exists:
             return JSONResponse({"error":"company not found"},404)
@@ -974,6 +975,7 @@ async def save_website_audit(company_id: str, request: Request):
         return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,website,domain FROM companies WHERE id=?", (company_id,)
         )).fetchone()
@@ -1058,6 +1060,7 @@ async def evaluate_lead(company_id: str, work_run_id: str = ""):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,name,website,industry,location FROM companies WHERE id=?", (company_id,)
         )).fetchone()
@@ -2047,6 +2050,7 @@ async def create_lead_personalization(company_id: str, work_run_id: str = ""):
     """Create editable local drafts from recorded evidence; never sends anything."""
     db = await _db()
     try:
+        await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
             (company_id,)
