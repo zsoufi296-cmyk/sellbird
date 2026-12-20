@@ -230,6 +230,17 @@ async def dbopen():
   )
   BEGIN SELECT RAISE(ABORT,'artifact ownership must match the exact work run and service'); END
  """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_open_status
+  BEFORE INSERT ON agency_run_artifacts
+  WHEN NOT EXISTS(
+   SELECT 1 FROM agency_work_runs r
+   WHERE r.id=NEW.run_id
+    AND (r.status IN ('created','running')
+         OR (r.status='completed' AND NEW.artifact_type='message'))
+  )
+  BEGIN SELECT RAISE(ABORT,'closed work runs cannot receive new artifacts'); END
+ """)
  await d.commit()
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
