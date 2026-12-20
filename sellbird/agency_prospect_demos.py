@@ -46,6 +46,29 @@ def _strict_work_run_id(value):
         raise ValueError("work_run_id must be a valid string of at most 64 characters")
     return value
 
+async def _agency_client_link(db, company_id):
+    exists = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_clients'"
+    )).fetchone()
+    if not exists:
+        return None
+    return await (await db.execute(
+        "SELECT id FROM agency_clients WHERE company_id=? ORDER BY created_at LIMIT 1",
+        (company_id,)
+    )).fetchone()
+
+
+async def _agency_work_run(db, work_run_id):
+    exists = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
+    )).fetchone()
+    if not exists:
+        return None
+    return await (await db.execute(
+        "SELECT id,client_id,project_id,status FROM agency_work_runs WHERE id=?",
+        (work_run_id,)
+    )).fetchone()
+
 
 async def _db():
     db_path = _db_path()
@@ -243,16 +266,10 @@ async def generate_prospect_demo(company_id: str, request: Request):
         )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
-        client_link = await (await db.execute(
-            "SELECT id FROM agency_clients WHERE company_id=? ORDER BY created_at LIMIT 1",
-            (company_id,)
-        )).fetchone()
+        client_link = await _agency_client_link(db, company_id)
         run = None
         if work_run_id:
-            run = await (await db.execute(
-                "SELECT id,client_id,project_id,status FROM agency_work_runs WHERE id=?",
-                (work_run_id,)
-            )).fetchone()
+            run = await _agency_work_run(db, work_run_id)
             if not run:
                 return JSONResponse({"error": "work run not found"}, 404)
             if not client_link or run["client_id"] != client_link["id"]:
@@ -331,17 +348,11 @@ async def list_prospect_demos(company_id: str, work_run_id: str = ""):
         return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
-        client_link = await (await db.execute(
-            "SELECT id FROM agency_clients WHERE company_id=? ORDER BY created_at LIMIT 1",
-            (company_id,)
-        )).fetchone()
+        client_link = await _agency_client_link(db, company_id)
         if client_link:
             if not work_run_id:
                 return JSONResponse({"error": "work_run_id is required to list client-specific website demos"}, 400)
-            run = await (await db.execute(
-                "SELECT id,client_id,project_id FROM agency_work_runs WHERE id=?",
-                (work_run_id,)
-            )).fetchone()
+            run = await _agency_work_run(db, work_run_id)
             if not run or run["client_id"] != client_link["id"]:
                 return JSONResponse({"error": "work run does not belong to this company's client"}, 400)
         elif work_run_id:
