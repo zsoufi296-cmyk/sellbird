@@ -138,6 +138,26 @@ async def _db():
         WHEN OLD.company_id!=NEW.company_id OR OLD.project_id!=NEW.project_id
           OR OLD.work_run_id!=NEW.work_run_id
         BEGIN SELECT RAISE(ABORT,'prospect demo client, project and work run identity is immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_client_run_required_insert
+        BEFORE INSERT ON agency_prospect_demos
+        WHEN EXISTS(SELECT 1 FROM agency_clients c WHERE c.company_id=NEW.company_id)
+          AND (NEW.work_run_id='' OR NOT EXISTS(
+            SELECT 1 FROM agency_work_runs r
+            JOIN agency_clients c ON c.id=r.client_id
+            WHERE r.id=NEW.work_run_id AND r.project_id=NEW.project_id
+              AND c.company_id=NEW.company_id AND r.run_type='website'
+          ))
+        BEGIN SELECT RAISE(ABORT,'client website demo requires its exact website work run'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_client_run_required_update
+        BEFORE UPDATE OF company_id,project_id,work_run_id ON agency_prospect_demos
+        WHEN EXISTS(SELECT 1 FROM agency_clients c WHERE c.company_id=NEW.company_id)
+          AND (NEW.work_run_id='' OR NOT EXISTS(
+            SELECT 1 FROM agency_work_runs r
+            JOIN agency_clients c ON c.id=r.client_id
+            WHERE r.id=NEW.work_run_id AND r.project_id=NEW.project_id
+              AND c.company_id=NEW.company_id AND r.run_type='website'
+          ))
+        BEGIN SELECT RAISE(ABORT,'client website demo requires its exact website work run'); END;
         """)
     await db.commit()
     return db
