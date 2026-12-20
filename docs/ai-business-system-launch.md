@@ -42,11 +42,13 @@ python -m compileall -q sellbird
 python -m pytest -q
 ```
 
-The installed-wheel test is opt-in and is run by the CI workflow after browser
-assets are built:
+The installed-wheel test and the scripted Codex CLI surface test are also
+run by CI on Ubuntu and macOS after browser assets are built (the Codex CLI
+test is intentionally skipped on Windows):
 
 ```bash
 SELLBIRD_PACKAGE_TESTS=1 python -m pytest -q tests/test_packaging.py
+SELLBIRD_CODEX_CLI_TESTS=1 python -m pytest -q tests/test_codex_cli_surface.py
 ```
 
 Do not treat the application as verified unless these commands complete
@@ -60,8 +62,8 @@ and the installed-wheel check have passed.
 
 The `tests` workflow is stored at `.github/workflows/tests.yml` in the
 repository root. It runs for pull requests, pushes to `main`, and can be
-started manually from the Actions page with the branch selector set to
-`work/calendar-foundation`. The development branch is tested through its
+started manually from the Actions page with the branch selector set to the
+current pull-request branch (currently `work/run-isolation-integration`). The development branch is tested through its
 pull-request event to avoid running the same six-job matrix twice on every
 commit.
 
@@ -71,8 +73,8 @@ If no run appears after a push or pull-request update:
 2. Check **Settings → Actions → General** for repository workflow restrictions.
 3. If GitHub shows an approval banner for a fork or first-time contributor,
    approve the workflow run from GitHub's UI.
-4. Use **Run workflow** on the `work/calendar-foundation` branch to make a
-   manual diagnostic run. Do not treat an empty run list as a passing result.
+4. Use **Run workflow** on the pull-request branch to make a manual diagnostic
+   run. Do not treat an empty run list as a passing result.
 
 Keep the pull request in draft until the full matrix and packaging checks pass.
 
@@ -139,7 +141,58 @@ one verified public contact email or phone. Incomplete briefs and incomplete
 model output are rejected. Review every generated statement before any future
 publication. Website drafts and prospect concept demos remain private.
 
-## 8. Local backup and restore
+## 8. Isolated client operations
+
+Before starting delivery work, create one agency client from the canonical company
+record, create its project, add the relevant service to the service catalogue, and
+assign that service to the selected client project.
+
+In **Independent client work runs**, create a new operation for each separate
+research question, website audit, website build or delivery task. Do not reuse a
+previous run for a new search. Each operation has its own `run_id` and is bound
+to one client, one project and one client-service assignment.
+
+The normal local workflow is:
+
+1. Create a separate Research run.
+2. Start it, then use **Scan website** to save a bounded public-site audit to that
+   run. The scanner stays within its existing public-only, same-origin and
+   robots-aware limits.
+3. Use **Build research brief** to create a versioned evidence brief from that
+   run's observations and audit. Older company-level records remain unscoped;
+   they are not silently assigned to a new run.
+4. Use **Evaluate** and **Create drafts** to save a decision and editable,
+   evidence-linked message drafts against that same run.
+5. Link an existing website, proposal, invoice, contract or asset only when it
+   belongs to the same client and project. The link endpoint rejects records
+   owned by another client/project.
+6. Complete the run only after its required output exists. A research run needs
+   a research-report artifact before it can be completed.
+
+The API accepts `work_run_id` on the research, observation, website-audit,
+evaluation and personalization endpoints. When omitted, those endpoints use
+the legacy company-level workspace only; they do not merge it with run-scoped
+records.
+
+### Message approval and sending boundary
+
+A personalized email starts as a saved draft. Queueing it requires a completed
+run and a linked contact whose email is marked verified. Queueing only creates
+a **pending-review** outbox entry. You must separately approve that exact outbox
+item before the native sender can consider it.
+
+At send time, Sellbird rechecks the client, project, service assignment, run,
+message artifact, recipient contact, email verification, subject and body.
+A mismatch fails closed. Re-queueing the same message artifact is rejected.
+The current provider interface is plain-text only; messages with attachments
+are deliberately blocked rather than silently sent without their files.
+
+This does not configure a mailbox, enable the email channel, bypass opt-outs,
+or authorize autopilot. Before any real outreach, complete the sender identity,
+mailbox, domain authentication, address verification and jurisdiction-specific
+compliance checks in section 5. Keep approval required.
+
+## 9. Local backup and restore
 
 Create and verify a private local backup before important changes:
 
@@ -168,7 +221,7 @@ restore; access tokens are regenerated, so unlock links from before the restore
 will no longer work. Keep a second copy of important backups on storage you
 control; the local backup directory is not an off-device disaster-recovery copy.
 
-## 9. What this runbook does not authorize
+## 10. What this runbook does not authorize
 
 - Connecting to or reading a mailbox.
 - Sending email, WhatsApp or social messages.
