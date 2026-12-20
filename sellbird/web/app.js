@@ -6525,6 +6525,7 @@ async function loadAgencyOperations() {
   if(!Array.isArray(companies)||!Array.isArray(clients)||!Array.isArray(projects)||!Array.isArray(tasks)||!services||!proposals||!milestones||!invoices||!contracts||!finance||!appointments) return;
   const previousRunClient=document.getElementById('run-client')?.value||'';
   _agencyOps={clients,projects,services:services.items||[]};
+  refreshAgencyLineServiceOptions();
   renderAgencyClients(clients,companies);
   renderAgencyProjects(projects);
   renderAgencyTasks(tasks);
@@ -6783,12 +6784,27 @@ function renderAgencyProposals(items){
  if(!_agencyProposals.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status / export</th></tr></thead><tbody>'+_agencyProposals.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(v=>'<option value="'+v+'"'+(p.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="btn btn-secondary btn-sm" type="button" onclick="printAgencyDocument(\'proposal\','+jsq(p.id)+')">Print / PDF</button></td></tr>').join('')+'</tbody></table></div>';
 }
+function agencyLineServiceOptions(selected=''){
+ const options=_agencyOps.services.filter(service=>service.active).map(service=>
+  '<option value="'+escHtml(service.id)+'"'+(service.id===selected?' selected':'')+'>'+
+  escHtml(service.name+(service.category?' — '+service.category:''))+'</option>'
+ ).join('');
+ return '<option value="">General line (no service link)</option>'+options;
+}
+function refreshAgencyLineServiceOptions(){
+ document.querySelectorAll('#proposal-lines [data-line-service],#invoice-lines [data-line-service]').forEach(select=>{
+  const previous=select.value;
+  select.innerHTML=agencyLineServiceOptions(previous);
+  if(previous&&[...select.options].some(option=>option.value===previous))select.value=previous;
+ });
+}
 function agencyLineRow(){
  return '<div class="form-row agency-line-row" style="align-items:end;margin:8px 0">'+
  '<div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Service or deliverable"></div>'+
+ '<div class="form-group" style="flex:2"><label class="form-label">Catalogue service</label><select class="form-input" data-line-service>'+agencyLineServiceOptions()+'</select></div>'+
  '<div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>'+
  '<div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>'+
- '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\'.agency-line-row\').remove()">Remove</button></div>';
+ '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\\'.agency-line-row\\').remove()">Remove</button></div>';
 }
 function addAgencyProposalLine(){document.getElementById('proposal-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
 function addAgencyInvoiceLine(){document.getElementById('invoice-lines').insertAdjacentHTML('beforeend',agencyLineRow());}
@@ -6798,8 +6814,9 @@ function readAgencyLineItems(containerId){
   const description=row.querySelector('[data-line-description]').value.trim();
   const quantity=Number(row.querySelector('[data-line-quantity]').value);
   const price=Number(row.querySelector('[data-line-price]').value);
+  const service_id=row.querySelector('[data-line-service]')?.value||null;
   if(!description||!Number.isFinite(quantity)||quantity<=0||!Number.isFinite(price)||price<0)return null;
-  items.push({description,quantity,unit_price_minor:Math.round(price*100)});
+  items.push({description,quantity,unit_price_minor:Math.round(price*100),service_id});
  }
  return items.length?items:null;
 }
