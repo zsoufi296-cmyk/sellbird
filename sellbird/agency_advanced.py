@@ -668,11 +668,24 @@ async def assign_client_service(r:Request):
     return {"item":{"id":old["id"],"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":False,"reactivated":True}
    return {"item":{"id":old["id"],"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":False}
   i=ident(); stamp=now()
-  await d.execute("""INSERT INTO agency_client_services
-   (id,client_id,project_id,service_id,active,created_at,updated_at)
-   VALUES(?,?,?,?,1,?,?)""",(i,client_id,project_id,service_id,stamp,stamp))
-  await d.commit()
-  return {"item":{"id":i,"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":True}
+  try:
+   await d.execute("""INSERT INTO agency_client_services
+    (id,client_id,project_id,service_id,active,created_at,updated_at)
+    VALUES(?,?,?,?,1,?,?)""",(i,client_id,project_id,service_id,stamp,stamp))
+   await d.commit()
+   return {"item":{"id":i,"client_id":client_id,"project_id":project_id,"service_id":service_id,"active":True},"created":True}
+  except aiosqlite.IntegrityError:
+   await d.rollback()
+   # A concurrent request may have assigned the same service first.
+   existing=await (await d.execute("""SELECT id,active FROM agency_client_services
+     WHERE client_id=? AND project_id=? AND service_id=?""",
+     (client_id,project_id,service_id))).fetchone()
+   if not existing:return JSONResponse({"error":"service assignment could not be created because an ownership constraint failed"},409)
+   if not existing["active"]:
+    await d.execute("UPDATE agency_client_services SET active=1,updated_at=? WHERE id=?",(now(),existing["id"]))
+    await d.commit()
+   return {"item":{"id":existing["id"],"client_id":client_id,"project_id":project_id,
+     "service_id":service_id,"active":True},"created":False}
  finally: await d.close()
 
 
