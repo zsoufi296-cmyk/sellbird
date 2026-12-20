@@ -1740,9 +1740,12 @@ def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
 
 
 @router.post("/leads/{company_id}/scan")
-async def scan_company_website(company_id: str):
+async def scan_company_website(company_id: str, run_id: str = ""):
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "research"})
+        if run_error:
+            return run_error
         company = await (await db.execute(
             "SELECT id,name,website,domain FROM companies WHERE id=?", (company_id,)
         )).fetchone()
@@ -1764,16 +1767,19 @@ async def scan_company_website(company_id: str):
 
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "research"})
+        if run_error:
+            return run_error
         audit_id = _id()
         evidence = report.pop("evidence")
         skipped_pages = report.pop("skipped_pages")
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'scanned',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,run_id)
+            VALUES(?,?,?,'scanned',?,?,?,?,?,?)""",
             (audit_id,company_id,report["pages"][0]["url"],report["score"],
              json.dumps(report["findings"],ensure_ascii=False),report["summary"],
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),_now(),run_id)
         )
         metrics = report["metrics"]
         observations = [
@@ -1786,13 +1792,21 @@ async def scan_company_website(company_id: str):
         for fact_type,value,confidence in observations:
             await db.execute(
                 """INSERT INTO agency_company_observations
-                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (_id(),company_id,fact_type,value,"safe_public_site_scanner",
-                 report["pages"][0]["url"],confidence,_now(),_now())
+                 report["pages"][0]["url"],confidence,_now(),_now(),run_id)
             )
+        if run:
+            await _save_run_artifact(db,run,"website_audit",audit_id,"website-audit",{
+                "website":report["pages"][0]["url"],"score":report["score"],
+                "summary":report["summary"],"findings":report["findings"],
+                "metrics":report["metrics"],"pages":report["pages"],
+                "evidence":evidence,"skipped_pages":skipped_pages,
+            })
         await db.commit()
-        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+        return {"audit_id":audit_id,"company_id":company_id,"run_id":run_id,
+                "status":"scanned",
                 "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
                 "skipped_pages":skipped_pages,
                 "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
