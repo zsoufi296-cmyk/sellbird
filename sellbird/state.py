@@ -777,6 +777,10 @@ MIGRATIONS: list[str] = [
       ON outbox(agency_message_artifact_id)
       WHERE agency_message_artifact_id != '';
     """,
+    # v30: explicit service identity for agency client outbox entries
+    """
+    ALTER TABLE outbox ADD COLUMN agency_service_id TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -2566,6 +2570,7 @@ class StateManager:
         agency_client_id: str = "",
         agency_project_id: str = "",
         agency_client_service_id: str = "",
+        agency_service_id: str = "",
         agency_run_id: str = "",
         agency_message_artifact_id: str = "",
     ) -> str | None:
@@ -2580,14 +2585,14 @@ class StateManager:
                    (id, campaign_id, prospect_id, conversation_id, step, kind,
                     to_email, subject, body, status, send_at, provider,
                     thread_ref, in_reply_to, mailbox_id, agency_client_id,
-                    agency_project_id, agency_client_service_id, agency_run_id,
-                    agency_message_artifact_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    agency_project_id, agency_client_service_id, agency_service_id,
+                    agency_run_id, agency_message_artifact_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     item_id, campaign_id, prospect_id, conversation_id,
                     int(step), kind, _norm(to_email), subject, body,
                     status, send_at, provider, thread_ref, in_reply_to, mailbox_id or "",
-                    agency_client_id, agency_project_id, agency_client_service_id,
+                    agency_client_id, agency_project_id, agency_client_service_id, agency_service_id,
                     agency_run_id, agency_message_artifact_id,
                 ),
             )
@@ -2743,7 +2748,7 @@ class StateManager:
         """Fail closed for an agency email unless every client/run/artifact link matches."""
         fields = (
             "agency_client_id", "agency_project_id", "agency_client_service_id",
-            "agency_run_id", "agency_message_artifact_id",
+            "agency_service_id", "agency_run_id", "agency_message_artifact_id",
         )
         values = [str(item.get(field) or "").strip() for field in fields]
         if not any(values):
@@ -2759,10 +2764,11 @@ class StateManager:
                 db.row_factory = aiosqlite.Row
                 row = await (await db.execute(
                     """SELECT a.id,a.client_id,a.project_id,a.client_service_id,
-                              a.run_id,a.artifact_type,a.content_json,
+                              a.service_id,a.run_id,a.artifact_type,a.content_json,
                               r.status AS run_status,r.client_id AS run_client_id,
                               r.project_id AS run_project_id,
-                              r.client_service_id AS run_service_id
+                              r.client_service_id AS run_service_id,
+                              r.service_id AS run_service_id_value
                        FROM agency_run_artifacts a
                        JOIN agency_work_runs r ON r.id=a.run_id
                        JOIN agency_clients ac ON ac.id=r.client_id
@@ -2779,6 +2785,8 @@ class StateManager:
                     or row["run_client_id"] != values[0]
                     or row["run_project_id"] != values[1]
                     or row["run_service_id"] != values[2]
+                    or row["service_id"] != values[3]
+                    or row["run_service_id_value"] != values[3]
                     or row["artifact_type"] != "message"
                 ):
                     return False, "message artifact belongs to a different client, project, service or run"
@@ -2812,8 +2820,8 @@ class StateManager:
                     attachment = await (await db.execute(
                         """SELECT 1 FROM agency_run_artifacts
                            WHERE id=? AND run_id=? AND client_id=? AND project_id=?
-                             AND client_service_id=? AND artifact_type='attachment'""",
-                        (attachment_id, values[3], values[0], values[1], values[2]),
+                             AND client_service_id=? AND service_id=? AND artifact_type='attachment'""",
+                        (attachment_id, values[4], values[0], values[1], values[2], values[3]),
                     )).fetchone()
                     if not attachment:
                         return False, "an attached file is not part of the same client work run"
