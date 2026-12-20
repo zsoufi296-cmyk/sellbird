@@ -442,6 +442,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     })
     assert plain_message.status_code==200
 
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
     closed_discovery=asyncio.run(acquisition.validate_discovery_work_run(first_id))
     assert closed_discovery.status_code==409
