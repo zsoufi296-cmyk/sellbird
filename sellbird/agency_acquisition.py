@@ -2173,10 +2173,13 @@ async def list_lead_personalizations(company_id: str, run_id: str = ""):
 async def list_client_work_run_costs(run_id: str):
     db = await _db()
     try:
-        run = await (await db.execute(
-            "SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",
-            (run_id,),
-        )).fetchone()
+        try:
+            run = await (await db.execute(
+                "SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",
+                (run_id,),
+            )).fetchone()
+        except aiosqlite.OperationalError:
+            return JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
         if not run:
             return JSONResponse({"error":"client work run not found"},404)
         rows = await (await db.execute(
