@@ -405,7 +405,11 @@ async def export_global_leads_csv(q: str = "", industry: str = "", location: str
     """Export company-level Global Leads only; formula-like cells are neutralized."""
     db = await _db()
     try:
-        clauses, params = [], []
+        # Match the interactive lead list: existing agency clients are not
+        # prospects and must not leak into a bulk acquisition export.
+        clauses, params = [
+            "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+        ], []
         q = _clean(q,160)
         if q:
             clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
