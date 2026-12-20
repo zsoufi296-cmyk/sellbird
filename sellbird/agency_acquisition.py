@@ -2305,7 +2305,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         if existing:
             return JSONResponse({"error":"this message artifact has already been queued","outbox_id":existing["id"],"status":existing["status"]},409)
         from sellbird.state import StateManager
-        state = StateManager(db_path=str(DB))
+        state = StateManager(db_path=str(_db_path()))
         await state.init_db()
         outbox_id = await state.add_outbox_item(
             prospect_id=prospect_id,
