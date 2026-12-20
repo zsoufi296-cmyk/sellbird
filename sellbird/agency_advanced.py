@@ -437,7 +437,7 @@ async def update_contract(contract_id:str,r:Request):
 # Client-scoped service execution. Every run is a separate operation and every
 # output is attached to the exact client, project, service assignment and run.
 _RUN_TYPES={"research","website","automation","delivery","other"}
-_ARTIFACT_TYPES={"research_report","website","proposal","invoice","contract","message","attachment","automation","other"}
+_ARTIFACT_TYPES={"research_report","research_brief","website","website_audit","prospect_demo","lead_decision","personalization","proposal","invoice","contract","message","attachment","automation","other"}
 _EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[.][A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 
 
@@ -547,9 +547,12 @@ async def create_work_run(r:Request):
 
 
 async def _validate_run_record(d,run,artifact_type,record_id):
- if artifact_type in {"research_report","message","automation","other"}:
+ text_only={"message","automation","other"}
+ if artifact_type in text_only:
   if record_id:return False,"this artifact type stores its content in the run artifact; record_id must be empty"
   return True,""
+ if artifact_type=="research_report" and not record_id:
+  return True,""  # Backward-compatible operator-entered report text.
  if not record_id:return False,"record_id is required for this linked artifact type"
  table_sql={
   "website":("""SELECT p.client_id,p.id AS project_id FROM agency_websites w
@@ -558,14 +561,25 @@ async def _validate_run_record(d,run,artifact_type,record_id):
   "invoice":("SELECT client_id,project_id FROM agency_invoices WHERE id=?",(record_id,)),
   "contract":("SELECT client_id,project_id FROM agency_contracts WHERE id=?",(record_id,)),
   "attachment":("SELECT client_id,project_id FROM agency_assets WHERE id=?",(record_id,)),
+  "research_report":("SELECT company_id,run_id FROM agency_research_briefs WHERE id=?",(record_id,)),
+  "research_brief":("SELECT company_id,run_id FROM agency_research_briefs WHERE id=?",(record_id,)),
+  "website_audit":("SELECT company_id,run_id FROM agency_website_audits WHERE id=?",(record_id,)),
+  "lead_decision":("SELECT company_id,run_id FROM agency_lead_decisions WHERE id=?",(record_id,)),
+  "personalization":("SELECT company_id,run_id FROM agency_personalization_drafts WHERE id=?",(record_id,)),
+  "prospect_demo":("SELECT company_id,run_id FROM agency_prospect_demos WHERE id=?",(record_id,)),
  }
+ if artifact_type not in table_sql:return False,"unsupported linked artifact type"
  try:
   row=await (await d.execute(table_sql[artifact_type][0],table_sql[artifact_type][1])).fetchone()
  except aiosqlite.OperationalError:
   return False,"the referenced artifact store is not initialized"
  if not row:return False,f"{artifact_type} record not found"
- if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
-  return False,f"{artifact_type} does not belong to this run's client and project"
+ if artifact_type in {"research_report","research_brief","website_audit","lead_decision","personalization","prospect_demo"}:
+  if row["company_id"]!=run["subject_company_id"] or row["run_id"]!=run["id"]:
+   return False,f"{artifact_type} was not produced for this exact client company and work run"
+ else:
+  if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
+   return False,f"{artifact_type} does not belong to this run's client and project"
  existing=await (await d.execute(
   """SELECT run_id FROM agency_run_artifacts
      WHERE artifact_type=? AND record_id=? ORDER BY created_at LIMIT 1""",
@@ -669,11 +683,18 @@ async def update_work_run(run_id:str,r:Request):
   if status not in transitions.get(old["status"],set()):
    return JSONResponse({"error":f"work run cannot transition from {old['status']} to {status}"},400)
   if status=="completed":
-   required={"research":"research_report","website":"website","automation":"automation"}
-   required_type=required.get(old["run_type"])
-   if required_type:
-    found=await (await d.execute("SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type=? LIMIT 1",(run_id,required_type))).fetchone()
-    if not found:return JSONResponse({"error":f"a {required_type} artifact is required before completing this run"},409)
+   required={
+    "research":("research_report","research_brief"),
+    "website":("website","website_audit","prospect_demo"),
+    "automation":("automation",),
+    "delivery":("website","proposal","invoice","contract","other"),
+   }.get(old["run_type"],())
+   if required:
+    placeholders=",".join("?" for _ in required)
+    found=await (await d.execute(
+     f"SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type IN ({placeholders}) LIMIT 1",
+     (run_id,*required))).fetchone()
+    if not found:return JSONResponse({"error":"this operation needs at least one matching output artifact before completion"},409)
   stamp=now()
   started_at=old["started_at"] or (stamp if status=="running" else "")
   completed_at=stamp if status in {"completed","failed","cancelled"} else old["completed_at"]
