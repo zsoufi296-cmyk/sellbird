@@ -576,7 +576,7 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  except aiosqlite.OperationalError:
   return False,"the referenced artifact store is not initialized"
  if not row:return False,f"{artifact_type} record not found"
- if artifact_type in {"research_report","research_brief","website_audit","lead_decision","personalization","prospect_demo"}:
+ if artifact_type in {"research_report","research_brief","website_audit","lead_decision","personalization","prospect_demo","prospect_demo_version"}:
   if row["company_id"]!=run["subject_company_id"] or row["run_id"]!=run["id"]:
    return False,f"{artifact_type} was not produced for this exact client company and work run"
  else:
