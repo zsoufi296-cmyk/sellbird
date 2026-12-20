@@ -634,7 +634,7 @@
   <section class="sec">
     <h2>Draft proposals / quotations</h2>
     <div class="form-row">
-      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client" onchange="refreshAgencyProposalProjectOptions()"><option value="">Choose a client…</option></select></div>
       <div class="form-group"><label class="form-label" for="proposal-project">Project (required)</label><select class="form-input" id="proposal-project"><option value="">Choose a project…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
     </div>
@@ -777,7 +777,7 @@
     <h2>Client asset library</h2>
     <p class="muted">Store logos, photos and PDFs locally under the selected client. Files are not publicly hosted or shared.</p>
     <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets()"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="refreshAgencyAssetProjectOptions();loadAgencyAssets()"><option value="">Choose a client…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project (required)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets()"><option value="">Choose a project…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-file">File (PNG, JPEG, WEBP or PDF; max 8 MB)</label><input class="form-input" id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
     </div>
