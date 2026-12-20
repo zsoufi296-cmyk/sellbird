@@ -296,6 +296,15 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     ))
     assert attached["work_run_id"]==first_id
     assert attached["artifact_created"] is True
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        cost=connection.execute(
+            "SELECT provider,operation,amount_micros,source_run_id FROM agency_cost_events WHERE source_run_id=?",
+            (core_run_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    assert cost==("test-provider","external_discovery",0,core_run_id)
     linked_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     linked_report=next(item for item in linked_artifacts if item["artifact_key"].startswith("external-discovery-"))
     assert linked_report["content"]["brief"]["source_run_id"]==core_run_id
