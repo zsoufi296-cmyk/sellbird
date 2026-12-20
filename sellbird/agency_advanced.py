@@ -109,7 +109,11 @@ async def dbopen():
  # Backward-compatible ownership migration for databases created by earlier builds.
  run_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
  if "service_id" not in run_columns:
-  await d.execute("ALTER TABLE agency_work_runs ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  try:
+   await d.execute("ALTER TABLE agency_work_runs ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  except aiosqlite.OperationalError:
+   run_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
+   if "service_id" not in run_columns: raise
  await d.execute("""UPDATE agency_work_runs SET service_id=(
    SELECT service_id FROM agency_client_services s
    WHERE s.id=agency_work_runs.client_service_id
@@ -118,7 +122,11 @@ async def dbopen():
  ) WHERE service_id=''""")
  artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
  if "service_id" not in artifact_columns:
-  await d.execute("ALTER TABLE agency_run_artifacts ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  try:
+   await d.execute("ALTER TABLE agency_run_artifacts ADD COLUMN service_id TEXT NOT NULL DEFAULT ''")
+  except aiosqlite.OperationalError:
+   artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
+   if "service_id" not in artifact_columns: raise
  await d.execute("""UPDATE agency_run_artifacts SET service_id=(
    SELECT service_id FROM agency_work_runs r
    WHERE r.id=agency_run_artifacts.run_id
