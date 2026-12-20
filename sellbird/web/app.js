@@ -7257,7 +7257,7 @@ async function selectAgencyAcquisitionCompany(companyId, workRunId = '') {
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
     '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
-    '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
+    (selectedAgencyDemoWorkRunId ? '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' : '<button class="btn btn-secondary" type="button" disabled title="Choose an open client work run first">Select a work run to generate demo</button>') +
     '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
     '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build evidence research brief</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
