@@ -710,11 +710,11 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
             },ensure_ascii=False,separators=(",",":"))
             await db.execute(
                 """INSERT INTO agency_run_artifacts
-                (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
                  artifact_key,record_id,content_json,created_at)
-                VALUES(?,?,?,?,?,'research_report',?,'',?,?)""",
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
                 (artifact_id,run["id"],run["client_id"],run["project_id"],
-                 run["client_service_id"],f"research-brief-v{version}",artifact_content,stamp)
+                 run["client_service_id"],run["service_id"],f"research-brief-v{version}",artifact_content,stamp)
             )
         await db.commit()
         return {"brief_id":brief_id,"version":version,"work_run_id":run["id"] if run else "",**brief}
@@ -2155,11 +2155,11 @@ async def create_lead_personalization(company_id: str, work_run_id: str = ""):
             },ensure_ascii=False,separators=(",",":"))
             await db.execute(
                 """INSERT INTO agency_run_artifacts
-                (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
                  artifact_key,record_id,content_json,created_at)
-                VALUES(?,?,?,?,?,'research_report',?,'',?,?)""",
+                VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
                 (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
-                 "personalization-"+item_id,bundle_content,stamp)
+                 run["service_id"],"personalization-"+item_id,bundle_content,stamp)
             )
             # Only create a send-shaped draft when a contact belonging to this
             # company has a usable email. It remains a local draft, never queued.
@@ -2176,11 +2176,11 @@ async def create_lead_personalization(company_id: str, work_run_id: str = ""):
                 },ensure_ascii=False,separators=(",",":"))
                 await db.execute(
                     """INSERT INTO agency_run_artifacts
-                    (id,run_id,client_id,project_id,client_service_id,artifact_type,
+                    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
                      artifact_key,record_id,content_json,created_at)
-                    VALUES(?,?,?,?,?,'message',?,'',?,?)""",
+                    VALUES(?,?,?,?,?,?,'message',?,'',?,?)""",
                     (_id(),run["id"],run["client_id"],run["project_id"],run["client_service_id"],
-                     "personalized-message-"+item_id,message_content,stamp)
+                     run["service_id"],"personalized-message-"+item_id,message_content,stamp)
                 )
         await db.commit()
         return {
@@ -2218,7 +2218,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
     db = await _db()
     try:
         run = await (await db.execute(
-            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.status,
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.service_id,r.status,
                       ac.company_id
                FROM agency_work_runs r JOIN agency_clients ac ON ac.id=r.client_id
                WHERE r.id=?""",
@@ -2231,8 +2231,8 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         artifact = await (await db.execute(
             """SELECT content_json FROM agency_run_artifacts
                WHERE id=? AND run_id=? AND client_id=? AND project_id=?
-                 AND client_service_id=? AND artifact_type='message'""",
-            (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"])
+                 AND client_service_id=? AND service_id=? AND artifact_type='message'""",
+            (artifact_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"])
         )).fetchone()
         if not artifact:
             return JSONResponse({"error":"message artifact does not belong to this exact client work run"},404)
@@ -2285,6 +2285,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             agency_client_id=run["client_id"],
             agency_project_id=run["project_id"],
             agency_client_service_id=run["client_service_id"],
+            agency_service_id=run["service_id"],
             agency_run_id=run_id,
             agency_message_artifact_id=artifact_id,
         )
