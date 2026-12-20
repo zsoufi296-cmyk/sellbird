@@ -883,11 +883,11 @@ async def create_run_artifact(run_id:str,r:Request):
 async def list_run_artifacts(run_id:str):
  d=await dbopen()
  try:
-  run=await (await d.execute("SELECT id,client_id,project_id,client_service_id FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  run=await (await d.execute("SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not run:return JSONResponse({"error":"work run not found"},404)
   rows=await (await d.execute("""SELECT * FROM agency_run_artifacts
-    WHERE run_id=? AND client_id=? AND project_id=? AND client_service_id=?
-    ORDER BY created_at,id""",(run_id,run["client_id"],run["project_id"],run["client_service_id"]))).fetchall()
+    WHERE run_id=? AND client_id=? AND project_id=? AND client_service_id=? AND service_id=?
+    ORDER BY created_at,id""",(run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"]))).fetchall()
   items=[]
   for row in rows:
    item=dict(row)
