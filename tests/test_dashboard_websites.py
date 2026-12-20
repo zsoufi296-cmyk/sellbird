@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.dashboard as dash
+import sellbird.agency_advanced as advanced
 import sellbird.agency_site_generator as site_generator
 from sellbird.models.company import Company
 from sellbird.models.client import Client
@@ -22,6 +23,7 @@ def website_env(tmp_path, monkeypatch):
     (tmp_path / "data").mkdir()
     db = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", db)
+    monkeypatch.setattr(advanced, "DB", db)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
 
     async def seed():
@@ -327,3 +329,80 @@ def test_local_site_generator_builds_a_valid_phone_contact_link():
         },
     )
     assert "tel:+15550101234" in str(project)
+
+
+def test_website_draft_is_bound_to_exact_website_run(client,website_env):
+    import asyncio
+    from sellbird.models.company import Company
+    from sellbird.models.client import Client
+    from sellbird.models.project import Project
+    from sellbird.state import StateManager
+
+    async def seed_other_client():
+        state=StateManager(db_path=str(advanced.DB))
+        company=await state.add_company(Company(name="Other Website Client",domain="other-web.example"))
+        client_id=await state.add_client(Client(company_id=company,status="active"))
+        project_id=await state.add_project(Project(client_id=client_id,name="Other site"))
+        return client_id,project_id
+
+    other_client_id,other_project_id=asyncio.run(seed_other_client())
+    service=client.post("/api/agency/services",json={
+        "name":"Website build","category":"Web","currency":"USD","price_minor":100000,
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    def assign(client_id,project_id):
+        result=client.post("/api/agency/client-services",json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert result.status_code==200,result.text
+        return result.json()["item"]["id"]
+
+    state=StateManager(db_path=str(advanced.DB))
+    own_client_id=asyncio.run(state.get_client_for_project(website_env["project_id"])) if hasattr(state,"get_client_for_project") else None
+    if not own_client_id:
+        # Resolve the project owner through the persistent state model.
+        async def get_owner():
+            async with state._connect() as db:
+                async with db.execute("SELECT client_id FROM agency_projects WHERE id=?",(website_env["project_id"],)) as cursor:
+                    row=await cursor.fetchone()
+                    return row[0]
+        own_client_id=asyncio.run(get_owner())
+
+    assignment_a=assign(own_client_id,website_env["project_id"])
+    assignment_b=assign(other_client_id,other_project_id)
+
+    run_a=client.post("/api/agency/work-runs",json={
+        "client_id":own_client_id,"project_id":website_env["project_id"],
+        "client_service_id":assignment_a,"run_type":"website","title":"Client A website",
+    })
+    run_b=client.post("/api/agency/work-runs",json={
+        "client_id":other_client_id,"project_id":other_project_id,
+        "client_service_id":assignment_b,"run_type":"website","title":"Client B website",
+    })
+    assert run_a.status_code==run_b.status_code==200
+    run_a_id=run_a.json()["run"]["id"]
+    run_b_id=run_b.json()["run"]["id"]
+
+    created=client.post("/api/agency/websites",json={
+        "project_id":website_env["project_id"],"run_id":run_a_id,
+        "name":"Client A draft","slug":"client-a-draft",
+        "project_data":{"pages":[{"name":"Home","component":{"type":"wrapper"}}]},
+    })
+    assert created.status_code==201,created.text
+    assert created.json()["run_id"]==run_a_id
+    assert created.json()["artifact_id"]
+
+    mismatch=client.post("/api/agency/websites",json={
+        "project_id":website_env["project_id"],"run_id":run_b_id,
+        "name":"Wrong tenant draft","slug":"wrong-tenant",
+        "project_data":{"pages":[]},
+    })
+    assert mismatch.status_code==400
+
+    artifacts_a=client.get(f"/api/agency/work-runs/{run_a_id}/artifacts").json()["items"]
+    artifacts_b=client.get(f"/api/agency/work-runs/{run_b_id}/artifacts").json()["items"]
+    assert len(artifacts_a)==1 and artifacts_a[0]["artifact_type"]=="website"
+    assert artifacts_a[0]["record_id"]==created.json()["website"]["id"]
+    assert artifacts_b==[]
