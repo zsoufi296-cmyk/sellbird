@@ -6680,7 +6680,8 @@ function renderAgencyWorkRuns(items){
     '<button class="btn btn-secondary btn-sm" type="button" onclick="runAgencyAcquisitionOperation('+jsq(run.id)+','+jsq(companyId)+',\'personalize\')">Personalize</button> ':'')+
    (open&&companyId&&run.run_type==='website'
    ?'<button class="btn btn-secondary btn-sm" type="button" onclick="runAgencyAcquisitionOperation('+jsq(run.id)+','+jsq(companyId)+',\'scan\')">Scan website</button> ':'');
-  const actions=acquisitionButtons+
+  const artifactsAction='<button class="btn btn-secondary btn-sm" type="button" onclick="viewAgencyWorkRunArtifacts('+jsq(run.id)+')">View outputs</button> ';
+  const actions=artifactsAction+acquisitionButtons+
    (run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'running\')">Start</button> ':'')+
    (open&&run.run_type==='research'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add research report</button> ':'')+
    (open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
@@ -6740,6 +6741,30 @@ async function addAgencyRunMessageDraft(runId){
  showToast('Message saved as a draft only. Nothing was sent.','success');
  await loadAgencyRunWorkspace();
 }
+async function viewAgencyWorkRunArtifacts(runId){
+ const panel=document.getElementById('agency-run-artifacts-panel');
+ if(!panel)return;
+ panel.innerHTML='<span class="skel"></span>';
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/artifacts');
+ if(!result||!Array.isArray(result.items)){
+  panel.innerHTML=offlineState();return;
+ }
+ if(!result.items.length){
+  panel.innerHTML='<div class="empty-state"><b>No outputs saved yet</b><p class="muted">This operation has no linked reports, files or documents.</p></div>';
+  return;
+ }
+ const rows=result.items.map(item=>{
+  const content=JSON.stringify(item.content||{},null,2);
+  return '<details class="card" style="margin:8px 0;padding:12px"><summary><b>'+
+   escHtml(item.artifact_type.replaceAll('_',' '))+'</b> · '+escHtml(item.artifact_key)+
+   ' <span class="muted">ID '+escHtml(item.id)+'</span></summary>'+
+   '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">'+
+   escHtml(content)+'</pre></details>';
+ }).join('');
+ panel.innerHTML='<div class="sec"><div class="row-actions"><h3>Outputs for operation '+escHtml(runId)+'</h3>'+
+  '<button class="btn btn-secondary btn-sm" type="button" onclick="document.getElementById(\'agency-run-artifacts-panel\').innerHTML=\'\'">Close</button></div>'+rows+'</div>';
+}
+
 async function runAgencyAcquisitionOperation(runId,companyId,operation){
  const endpoints={research:'research',evaluate:'evaluate',personalize:'personalize',scan:'scan'};
  const labels={research:'Research brief',evaluate:'Lead evaluation',personalize:'Personalization drafts',scan:'Website audit'};
