@@ -224,8 +224,11 @@ async def download_asset(asset_id: str):
         if not row:
             return JSONResponse({"success": False, "message": "Asset not found."}, 404)
         client_root = (_asset_root() / row["client_id"]).resolve()
-        path = (client_root / row["stored_name"]).resolve()
-        if not path.is_relative_to(client_root) or not path.is_file() or path.is_symlink():
+        candidate = client_root / row["stored_name"]
+        if candidate.is_symlink():
+            return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
+        path = candidate.resolve()
+        if not path.is_relative_to(client_root) or not path.is_file():
             return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
         # Verify the stored bytes before returning a client document. This
         # detects disk corruption or an unexpected local modification rather
