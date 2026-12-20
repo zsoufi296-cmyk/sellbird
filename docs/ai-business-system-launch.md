@@ -72,8 +72,9 @@ If no run appears after a push or pull-request update:
 2. Check **Settings → Actions → General** for repository workflow restrictions.
 3. If GitHub shows an approval banner for a fork or first-time contributor,
    approve the workflow run from GitHub's UI.
-4. Use **Run workflow** on the `work/calendar-foundation` branch to make a
-   manual diagnostic run. Do not treat an empty run list as a passing result.
+4. Use **Run workflow** on the current feature branch or exact pull-request
+   head to make a manual diagnostic run. Do not treat an empty run list as a
+   passing result.
 
 Keep the pull request in draft until the full matrix and packaging checks pass.
 
