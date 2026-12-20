@@ -338,6 +338,24 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert valid==(True,"")
     assert mismatched[0] is False
 
+    async def mark_uncertain_failure():
+        state=StateManager(db_path=str(advanced.DB))
+        await state.update_outbox_item(
+            queued_item["id"],status="failed",
+            error="may have gone out: provider connection dropped after submit",
+        )
+    asyncio.run(mark_uncertain_failure())
+    retry_draft=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"retry-after-uncertain-send",
+        "content":{"recipient_email":"client@example.com","recipient_prospect_id":advanced_env["prospect_id"],
+                   "subject":"Retry attempt","body":"Do not send twice."},
+    })
+    assert retry_draft.status_code==200
+    retry_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{retry_draft.json()['id']}/queue"
+    )
+    assert retry_queue.status_code==409
+
 
 
 @pytest.mark.parametrize("bad_date",[
