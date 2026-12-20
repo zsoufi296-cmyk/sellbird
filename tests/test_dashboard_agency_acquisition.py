@@ -1672,6 +1672,12 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     run_a2=create_run(client_a,project_a,assignment_a,"Client A research two")
     run_b1=create_run(client_b,project_b,assignment_b,"Client B research one")
     assert len({run_a1,run_a2,run_b1})==3
+    for run_id in (run_a1,run_a2,run_b1):
+        run_record=client.get("/api/agency/work-runs",params={
+            "client_id":client_a if run_id in {run_a1,run_a2} else client_b,
+        }).json()["items"]
+        matching=next(item for item in run_record if item["id"]==run_id)
+        assert matching["service_id"]==service_id
 
     def add_fact(company_id,run_id,fact_type,value):
         return client.post(f"/api/agency/leads/{company_id}/observations",json={
@@ -1748,6 +1754,9 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert any(x["artifact_type"]=="research_report" for x in artifacts_a2)
     assert any(x["artifact_type"]=="research_report" for x in artifacts_b1)
     assert all(x["run_id"]==run_a1 for x in artifacts_a1)
+    assert all(x["service_id"]==service_id for x in artifacts_a1)
+    assert all(x["service_id"]==service_id for x in artifacts_a2)
+    assert all(x["service_id"]==service_id for x in artifacts_b1)
     message=next(x for x in artifacts_a1 if x["artifact_type"]=="message")
     assert message["content"]["recipient_prospect_id"]==contact_id
     assert message["content"]["recipient_email"]=="alex@existing.example"
@@ -1774,6 +1783,11 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert queued.status_code==200,queued.text
     assert queued.json()["status"]=="pending_review"
     assert "Nothing was sent" in queued.json()["message"]
+    async def read_queued_service_id():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        return await state.get_outbox_item(queued.json()["outbox_id"])
+    queued_record=asyncio.run(read_queued_service_id())
+    assert queued_record["agency_service_id"]==service_id
     assert client.post(queue_url).status_code==409
 
     async def verify_outbox_human_approval():
