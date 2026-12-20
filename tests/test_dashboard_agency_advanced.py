@@ -470,6 +470,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     })
     assert plain_message.status_code==200
 
+    queue_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"queue-approval-email",
+        "content":{"recipient_email":"client@example.com","subject":"Approval draft","body":"A separate client-specific draft."},
+    })
+    assert queue_message.status_code==200
+
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
     closed_discovery=asyncio.run(acquisition.validate_discovery_work_run(first_id))
@@ -501,6 +507,23 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         connection.commit()
     finally:
         connection.close()
+
+    async def add_global_suppression():
+        state=StateManager(db_path=str(advanced.DB))
+        await state.add_suppression("address","client@example.com","manual","test")
+        return await state.list_suppressions()
+    suppressions=asyncio.run(add_global_suppression())
+    blocked_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{queue_message.json()['id']}/queue"
+    )
+    assert blocked_queue.status_code==409
+    assert "globally suppressed" in blocked_queue.json()["error"]
+    asyncio.run(StateManager(db_path=str(advanced.DB)).remove_suppression(suppressions[0]["id"]))
+    queued=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{queue_message.json()['id']}/queue"
+    )
+    assert queued.status_code==200
+    assert queued.json()["status"]=="pending_review"
 
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
