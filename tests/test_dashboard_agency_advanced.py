@@ -467,6 +467,39 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
 
 
 
+def test_interrupted_artifact_table_swap_restores_staged_rows(advanced_env):
+    from sellbird import agency_advanced as module
+
+    async def simulate_interrupted_swap():
+        db = await module.dbopen()
+        await db.execute("""
+            CREATE TABLE agency_run_artifacts__new AS
+            SELECT * FROM agency_run_artifacts
+        """)
+        staged_count = (await (await db.execute(
+            "SELECT COUNT(*) FROM agency_run_artifacts__new"
+        )).fetchone())[0]
+        await db.execute("DROP TABLE agency_run_artifacts")
+        await db.commit()
+        await db.close()
+
+        recovered = await module.dbopen()
+        restored_count = (await (await recovered.execute(
+            "SELECT COUNT(*) FROM agency_run_artifacts"
+        )).fetchone())[0]
+        staging = await (await recovered.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts__new'"
+        )).fetchone()
+        integrity = await (await recovered.execute("PRAGMA integrity_check")).fetchone()
+        await recovered.close()
+        return staged_count,restored_count,staging,integrity[0]
+
+    staged_count,restored_count,staging,integrity=asyncio.run(simulate_interrupted_swap())
+    assert staged_count==restored_count
+    assert staging is None
+    assert integrity=="ok"
+
+
 def test_client_contact_listing_exposes_email_verification_state(client,advanced_env):
     response=client.get("/api/agency/leads/"+advanced_env["company_id"]+"/contacts")
     assert response.status_code==200
