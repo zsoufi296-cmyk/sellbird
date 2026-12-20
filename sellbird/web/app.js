@@ -6666,6 +6666,7 @@ function renderAgencyWorkRuns(items){
   if(open&&companyId&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='buildAgencyRunResearch(${runArg},${companyArg})'>Build research brief</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='evaluateAgencyRun(${runArg},${companyArg})'>Evaluate</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='personalizeAgencyRun(${runArg},${companyArg})'>Create drafts</button>`);
+   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='generateAgencyProspectDemoForRun(${runArg},${companyArg})'>Generate private website demo</button>`);
   if(open&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunReport(${runArg})'>Add manual report</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunMessageDraft(${runArg})'>Draft message</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='linkAgencyRunDeliverable(${runArg})'>Link deliverable</button>`);
@@ -6729,6 +6730,12 @@ async function personalizeAgencyRun(runId,companyId){
  if(!result||!result.id){showToast(failMsg(result,'Client-specific drafts could not be prepared.'),'error');return;}
  showToast('Research and message drafts saved to this exact operation. Nothing was sent.','success');
  await loadAgencyRunWorkspace();
+}
+
+async function generateAgencyProspectDemoForRun(runId,companyId){
+ selectedAgencyDemoWorkRunId=runId;
+ await selectAgencyAcquisitionCompany(companyId,runId);
+ generateAgencyProspectDemo();
 }
 
 async function addAgencyRunReport(runId){
@@ -7016,6 +7023,7 @@ async function updateAgencyOnboarding(id,status){
 
 // ── AI Business System: evidence-led acquisition workspace ──
 let selectedAcquisitionCompanyId = '';
+let selectedAgencyDemoWorkRunId = '';
 
 async function loadAgencyAcquisitionWorkspace() {
   await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts(), loadAgencySalesPipelineBoard()]);
@@ -7229,15 +7237,16 @@ async function recordAgencyAcquisitionCost() {
   await loadAgencyAcquisitionSummary();
 }
 
-async function selectAgencyAcquisitionCompany(companyId) {
+async function selectAgencyAcquisitionCompany(companyId, workRunId = '') {
   selectedAcquisitionCompanyId = companyId;
+  selectedAgencyDemoWorkRunId = workRunId || '';
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
   const [observations, audits, decisions, demos, pipeline, contacts] = await Promise.all([
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/contacts'),
   ]);
@@ -7666,6 +7675,7 @@ async function submitAgencyProspectDemo() {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       model: 'qwen2.5:3b',
+      work_run_id: selectedAgencyDemoWorkRunId,
       industry, description, services,
       audience: value('prospect-demo-audience'),
       location: value('prospect-demo-location'),
@@ -7679,7 +7689,7 @@ async function submitAgencyProspectDemo() {
     return;
   }
   showToast('Private concept demo generated from the supplied verified details. Not published.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 
