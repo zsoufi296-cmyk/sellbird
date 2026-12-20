@@ -37,8 +37,11 @@ def _clean(value, limit=500):
 
 
 def _date(value):
-    # Validate the complete supplied value; never trim or truncate malformed input.
-    value = "" if value is None else str(value)
+    # Validate the complete supplied value; never coerce, trim, or truncate it.
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("date must be a string in the exact YYYY-MM-DD format")
     if value:
         parsed = date.fromisoformat(value)
         if parsed.isoformat() != value:
