@@ -6615,8 +6615,38 @@ function renderAgencyWorkRuns(items){
    (['created','running','completed'].includes(run.status)?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
    (run.status==='completed'&&messageArtifactId?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifactId)+')">Queue message for approval</button> ':'')+
    (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button> ':'');
-  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.service_name||run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
+  const costActions=(open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunCost('+jsq(run.id)+')">Add cost</button> ':'')+
+   '<button class="btn btn-secondary btn-sm" type="button" onclick="viewAgencyRunCosts('+jsq(run.id)+')">View costs</button>';
+  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.service_name||run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+costActions+'</td></tr>';
  }).join('')+'</tbody></table></div>';
+}
+async function addAgencyRunCost(runId){
+ const amount=window.prompt('Cost amount (decimal, for example 0.025):');
+ if(amount===null)return;
+ const amountText=amount.trim();
+ if(!/^(?:0|[1-9]\\d*)(?:\\.\\d{1,6})?$/.test(amountText)){
+  showToast('Enter a non-negative decimal with up to six fractional digits.','error');return;
+ }
+ const currency=(window.prompt('Currency code (USD, EUR, GBP…):','USD')||'USD').trim().toUpperCase();
+ if(!/^[A-Z]{3}$/.test(currency)){showToast('Currency must be a three-letter code.','error');return;}
+ const provider=(window.prompt('Provider / source:','manual')||'manual').trim();
+ const operation=(window.prompt('What operation caused this cost?','research')||'research').trim();
+ if(!operation){showToast('A cost operation description is required.','error');return;}
+ const result=await api('/api/agency/discovery/costs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  amount:amountText,currency,provider,operation,work_run_id:runId
+ })});
+ if(!result||!result.success){showToast(failMsg(result,'Could not record this run cost.'),'error');return;}
+ showToast('Cost recorded against this exact work run.','success');
+ await loadAgencyRunWorkspace();
+}
+async function viewAgencyRunCosts(runId){
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/costs');
+ if(!result||!Array.isArray(result.items)||!Array.isArray(result.totals)){
+  showToast(failMsg(result,'Could not load this operation cost ledger.'),'error');return;
+ }
+ const totals=result.totals.length?result.totals.map(item=>item.currency+' '+item.amount).join(' · '):'No cost recorded';
+ const entries=result.items.map(item=>item.created_at+' · '+item.provider+' · '+item.operation+' · '+item.currency+' '+item.amount).join('\\n');
+ window.alert('This operation\\n'+totals+'\\n\\n'+(entries||'No cost events yet.'));
 }
 function projectNamesForRun(projectId){
  const project=_agencyOps.projects.find(p=>p.id===projectId);return project?project.name:'Project';
