@@ -162,6 +162,32 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert leads[0]["domain"] == "new.example"
 
 
+
+
+def test_import_does_not_merge_different_domains_by_name_and_location(client):
+    response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
+        {"name":"Regional Advisory","website":"https://regional-one.example","location":"London"},
+        {"name":"Regional Advisory","website":"https://regional-two.example","location":"London"},
+    ]})
+    assert response.status_code==200
+    assert response.json()["added"]==2
+    leads=client.get("/api/agency/leads?q=Regional%20Advisory").json()["items"]
+    assert len(leads)==2
+    assert {item["domain"] for item in leads}=={"regional-one.example","regional-two.example"}
+
+
+def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(client):
+    response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
+        {"name":"Independent Local Advisory","location":"Bristol"},
+        {"name":"Independent Local Advisory","location":"Bristol"},
+    ]})
+    assert response.status_code==200
+    assert response.json()["added"]==1
+    assert response.json()["updated"]==1
+    leads=client.get("/api/agency/leads?q=Independent%20Local%20Advisory").json()["items"]
+    assert len(leads)==1
+
+
 def test_cost_ledger_migrates_existing_table_with_source_run_id(acquisition_env):
     connection = sqlite3.connect(dash.DB_PATH)
     connection.execute("""CREATE TABLE agency_cost_events (
