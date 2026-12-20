@@ -830,6 +830,20 @@ async def import_global_leads(request: Request):
         await db.close()
 
 
+async def _research_contact_count(db, *, work_run_scoped: bool, company_id: str) -> int:
+    """Return only contacts whose scope is valid for the requested report.
+
+    The legacy prospects table is company-global, not work-run-owned, so it
+    must never contribute to a client-operation research brief.
+    """
+    if work_run_scoped:
+        return 0
+    row = await (await db.execute(
+        "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
+    )).fetchone()
+    return int(row[0])
+
+
 @router.post("/leads/{company_id}/research")
 async def build_company_research_brief(company_id: str, work_run_id: str = ""):
     """Build a versioned brief from this company and, when supplied, one exact work run."""
@@ -889,15 +903,9 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
                    ORDER BY created_at DESC LIMIT 1""",
                 (company_id,)
             )).fetchone()
-        # Core prospects are company-global and are not owned by this agency
-        # work run. Never leak their count into a client-scoped research brief.
-        if run:
-            scoped_contact_count = 0
-        else:
-            contact_row = await (await db.execute(
-                "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
-            )).fetchone()
-            scoped_contact_count = int(contact_row[0])
+        scoped_contact_count = await _research_contact_count(
+            db, work_run_scoped=bool(run), company_id=company_id
+        )
         # Versions stay unique per company for the existing UNIQUE(company_id, version)
         # constraint; each version still carries its exact work_run_id for retrieval.
         version_row = await (await db.execute(
