@@ -643,6 +643,9 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
     listed=client.get(f"/api/agency/leads/{company_id}/demos?work_run_id={run_a}")
     assert listed.status_code==200
     assert [item["id"] for item in listed.json()["items"]]==[demo_id]
+    other_run_list=client.get(f"/api/agency/leads/{company_id}/demos?work_run_id={run_b}")
+    assert other_run_list.status_code==200
+    assert other_run_list.json()["items"]==[]
 
     linked=client.post(f"/api/agency/work-runs/{run_a}/artifacts",json={
         "artifact_type":"prospect_demo","record_id":demo_id,
