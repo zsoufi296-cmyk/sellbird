@@ -174,7 +174,7 @@ async def upload_asset(request: Request):
         stored_name = project_id + "/" + asset_id + extension
         folder = _asset_root() / client_id / project_id
         folder.mkdir(parents=True, exist_ok=True)
-        destination = folder / stored_name
+        destination = folder / (asset_id + extension)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         descriptor = os.open(destination, flags, 0o600)
         try:
