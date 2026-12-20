@@ -565,3 +565,21 @@ def test_contract_rejects_proposal_from_another_project_of_same_client(client,ad
     })
     assert contract.status_code==400
     assert "proposal must belong to the contract project" in contract.json()["error"]
+
+    valid_contract=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "title":"Unlinked website contract",
+        "currency":"USD",
+        "amount_minor":100,
+    })
+    assert valid_contract.status_code==200
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="contract proposal must belong to the same client project"):
+            connection.execute(
+                "UPDATE agency_contracts SET proposal_id=? WHERE id=?",
+                (proposal.json()["id"],valid_contract.json()["item"]["id"]),
+            )
+    finally:
+        connection.close()
