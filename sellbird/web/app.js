@@ -6615,7 +6615,7 @@ function renderAgencyWorkRuns(items){
    (['created','running','completed'].includes(run.status)?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
    (run.status==='completed'&&messageArtifactId?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifactId)+')">Queue message for approval</button> ':'')+
    (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button> ':'');
-  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
+  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.service_name||run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
  }).join('')+'</tbody></table></div>';
 }
 function projectNamesForRun(projectId){
