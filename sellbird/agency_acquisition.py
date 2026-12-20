@@ -2262,17 +2262,28 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         body = content.get("body")
         prospect_id = _clean(content.get("recipient_prospect_id"),64)
         attachments = content.get("attachment_ids",[])
-        if not recipient or not subject or not isinstance(body,str) or not body.strip() or not prospect_id:
-            return JSONResponse({"error":"message must have a linked contact, recipient, subject and body"},400)
+        if not recipient or not subject or not isinstance(body,str) or not body.strip():
+            return JSONResponse({"error":"message requires a recipient, subject and body"},400)
         if attachments:
             return JSONResponse({"error":"email attachment delivery is not implemented yet; remove attachments before queueing"},409)
-        prospect = await (await db.execute(
-            """SELECT id,email,email_verified,email_status FROM prospects
-               WHERE id=? AND company_id=?""",
-            (prospect_id,run["company_id"])
-        )).fetchone()
+        if prospect_id:
+            prospect = await (await db.execute(
+                """SELECT id,email,email_verified,email_status FROM prospects
+                   WHERE id=? AND company_id=?""",
+                (prospect_id,run["company_id"])
+            )).fetchone()
+        else:
+            # Manual drafts may carry only an email address. Resolve it strictly
+            # inside this client's company; never search the global contact list.
+            matches = await (await db.execute(
+                """SELECT id,email,email_verified,email_status FROM prospects
+                   WHERE company_id=? AND lower(trim(email))=? ORDER BY id LIMIT 2""",
+                (run["company_id"],recipient)
+            )).fetchall()
+            prospect = matches[0] if len(matches)==1 else None
         if not prospect:
-            return JSONResponse({"error":"message recipient is not a contact belonging to this client"},400)
+            return JSONResponse({"error":"recipient email does not resolve to exactly one contact belonging to this client"},400)
+        prospect_id = prospect["id"]
         if str(prospect["email"] or "").strip().lower() != recipient:
             return JSONResponse({"error":"message recipient email does not match the linked contact"},400)
         if not prospect["email_verified"]:
