@@ -246,6 +246,15 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        company_id=connection.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
     # Imported external discovery records belong only to the exact client work run.
     discovered_a=client.post("/api/agency/leads/import",json={
         "source":"test-provider","query":"specialist firms in Austin","work_run_id":first_id,
@@ -304,15 +313,6 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     # A research run cannot complete before its required report exists.
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
-
-    connection=sqlite3.connect(advanced.DB)
-    try:
-        company_id=connection.execute(
-            "SELECT company_id FROM agency_clients WHERE id=?",
-            (advanced_env["client_id"],),
-        ).fetchone()[0]
-    finally:
-        connection.close()
 
     for run_id,fact in ((first_id,"Run one private finding"),(second_id,"Run two private finding")):
         observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
