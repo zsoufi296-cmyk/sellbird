@@ -162,6 +162,19 @@ def test_contract_draft_review_manual_acceptance_and_immutability(client,advance
     assert (unchanged["accepted_by"],unchanged["acceptance_note"],unchanged["accepted_at"])==original_acceptance
     assert unchanged["status"]=="accepted"
 
+    # Database-level guard: bypassing the API must not rewrite or delete acceptance evidence.
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="accepted contracts are immutable"):
+            connection.execute(
+                "UPDATE agency_contracts SET accepted_by='Tampered' WHERE id=?",
+                (contract_id,),
+            )
+        with pytest.raises(sqlite3.IntegrityError,match="accepted contracts cannot be deleted"):
+            connection.execute("DELETE FROM agency_contracts WHERE id=?",(contract_id,))
+    finally:
+        connection.close()
+
 
 def test_contract_rejects_cross_client_projects_and_invalid_currency(client,advanced_env):
     wrong=client.post("/api/agency/contracts",json={
