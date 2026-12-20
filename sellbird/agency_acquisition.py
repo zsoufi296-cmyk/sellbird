@@ -1201,6 +1201,8 @@ async def record_discovery_cost(request: Request):
             raise ValueError("operation is required")
         run_id = _clean(payload.get("run_id"),64)
         work_run_id = _clean(payload.get("work_run_id"),64)
+        if run_id and work_run_id:
+            raise ValueError("a cost event must belong to either a global discovery run or one client work run, not both")
     except (ValueError,TypeError,InvalidOperation) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
