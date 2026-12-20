@@ -876,10 +876,9 @@ class StateManager:
     async def add_company(self, company: Company) -> str:
         """Insert a company, or return the id of the one already recorded.
 
-        Identity is the normalised domain when there is one, and the
-        provider's ``external_id`` when there isn't — a business with no
-        website still has to dedup across re-runs, and for anyone selling
-        websites those are the best prospects on the list.
+        Identity prefers the normalised domain, then the provider's ``external_id``.
+        If neither exists, a non-empty name and location form the fallback key;
+        a name alone is not enough to merge two businesses safely.
         """
         if not company.id:
             company.id = _new_id()
@@ -888,7 +887,7 @@ class StateManager:
             # Serialize the fallback identity check so two simultaneous imports
             # without a domain or provider ID cannot create duplicate businesses.
             await db.execute("BEGIN IMMEDIATE")
-            if not company.domain and not company.external_id:
+            if not company.domain and not company.external_id and company.name and company.location:
                 async with db.execute(
                     """SELECT id FROM companies
                        WHERE lower(trim(name))=lower(trim(?))
