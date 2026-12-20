@@ -2509,7 +2509,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             return JSONResponse({"error":"email attachment delivery is not implemented yet; remove attachments before queueing"},409)
         if prospect_id:
             prospect = await (await db.execute(
-                """SELECT id,email,email_verified,email_status FROM prospects
+                """SELECT id,email,email_verified,email_status,status FROM prospects
                    WHERE id=? AND company_id=?""",
                 (prospect_id,run["company_id"])
             )).fetchone()
@@ -2517,7 +2517,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             # Manual drafts may carry only an email address. Resolve it strictly
             # inside this client's company; never search the global contact list.
             matches = await (await db.execute(
-                """SELECT id,email,email_verified,email_status FROM prospects
+                """SELECT id,email,email_verified,email_status,status FROM prospects
                    WHERE company_id=? AND lower(trim(email))=? ORDER BY id LIMIT 2""",
                 (run["company_id"],recipient)
             )).fetchall()
@@ -2527,19 +2527,24 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         prospect_id = prospect["id"]
         if str(prospect["email"] or "").strip().lower() != recipient:
             return JSONResponse({"error":"message recipient email does not match the linked contact"},400)
+        if str(prospect["status"] or "").strip().lower() in {"replied","opted_out","lost","meeting","closed"}:
+            return JSONResponse({"error":"recipient has a stop-contact status and cannot enter the outbox"},409)
         if not prospect["email_verified"]:
             return JSONResponse({"error":"recipient email must be verified before it can enter the send queue"},409)
         if str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}:
             return JSONResponse({"error":"recipient email status must be verified before queueing"},409)
+        from sellbird.state import StateManager
+        state = StateManager(db_path=str(_db_path()))
+        await state.init_db()
+        suppression = await state.is_suppressed(recipient)
+        if suppression:
+            return JSONResponse({"error":f"recipient is globally suppressed ({suppression}) and cannot enter the outbox"},409)
         existing = await (await db.execute(
             "SELECT id,status FROM outbox WHERE agency_message_artifact_id=?",
             (artifact_id,)
         )).fetchone()
         if existing:
             return JSONResponse({"error":"this message artifact has already been queued","outbox_id":existing["id"],"status":existing["status"]},409)
-        from sellbird.state import StateManager
-        state = StateManager(db_path=str(_db_path()))
-        await state.init_db()
         outbox_id = await state.add_outbox_item(
             prospect_id=prospect_id,
             to_email=recipient,
