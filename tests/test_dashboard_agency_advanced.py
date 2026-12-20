@@ -464,3 +464,12 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
     assert run_row["service_id"] == "legacy-service"
     assert "service_id" in columns
     assert fk_errors == []
+
+
+
+def test_client_contact_listing_exposes_email_verification_state(client,advanced_env):
+    response=client.get("/api/agency/leads/"+advanced_env["company_id"]+"/contacts")
+    assert response.status_code==200
+    contact=next(item for item in response.json()["items"] if item["id"]==advanced_env["prospect_id"])
+    assert contact["email_verified"] is True
+    assert contact["email_status"]=="verified"
