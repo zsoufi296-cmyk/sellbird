@@ -7,6 +7,7 @@ import sellbird.dashboard as dash
 import sellbird.agency_advanced as advanced
 import sellbird.agency_acquisition as acquisition
 import sellbird.agency_assets as assets
+import sellbird.agency_prospect_demos as demos
 from sellbird.models.company import Company
 from sellbird.models.client import Client
 from sellbird.models.project import Project
@@ -22,6 +23,7 @@ def advanced_env(tmp_path,monkeypatch):
     monkeypatch.setattr(dash,"DB_PATH",database)
     monkeypatch.setattr(advanced,"DB",database)
     monkeypatch.setattr(assets,"DB",database)
+    monkeypatch.setattr(demos,"DB",database)
     dash.token_store.configure(tmp_path/"data"/"dashboard-token")
     async def seed():
         state=StateManager(db_path=str(database))
@@ -583,3 +585,81 @@ def test_contract_rejects_proposal_from_another_project_of_same_client(client,ad
             )
     finally:
         connection.close()
+
+def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,monkeypatch):
+    monkeypatch.setattr(demos.site_generator,"generate_site_copy",lambda brief,model:{})
+    monkeypatch.setattr(demos.site_generator,"build_project_data",lambda brief,copy:{"pages":[],"styles":""})
+    service=client.post("/api/agency/services",json={"name":"Website demo","price_minor":100})
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+    assignment=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "service_id":service_id,
+    })
+    assert assignment.status_code==200
+    assignment_id=assignment.json()["item"]["id"]
+
+    def create_run(title):
+        response=client.post("/api/agency/work-runs",json={
+            "client_id":advanced_env["client_id"],
+            "project_id":advanced_env["project_id"],
+            "client_service_id":assignment_id,
+            "run_type":"website",
+            "title":title,
+        })
+        assert response.status_code==200
+        return response.json()["run"]["id"]
+
+    run_a=create_run("Website demo A")
+    run_b=create_run("Website demo B")
+    company_id=StateManager(db_path=str(advanced.DB_PATH)).get_company_id if False else None
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        company_id=connection.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["client_id"],),
+        ).fetchone()[0]
+    finally:
+        connection.close()
+
+    payload={
+        "work_run_id":run_a,
+        "industry":"Advisory",
+        "description":"Independent advisory services for local businesses.",
+        "services":["Financial planning"],
+        "contact_email":"hello@acme.example",
+    }
+    missing_run=client.post(f"/api/agency/leads/{company_id}/demos/generate",json={
+        **payload,"work_run_id":""
+    })
+    assert missing_run.status_code==400
+    created=client.post(f"/api/agency/leads/{company_id}/demos/generate",json=payload)
+    assert created.status_code==200
+    demo_id=created.json()["demo"]["id"]
+    assert created.json()["demo"]["work_run_id"]==run_a
+    assert created.json()["demo"]["project_id"]==advanced_env["project_id"]
+
+    assert client.get(f"/api/agency/leads/{company_id}/demos").status_code==400
+    listed=client.get(f"/api/agency/leads/{company_id}/demos?work_run_id={run_a}")
+    assert listed.status_code==200
+    assert [item["id"] for item in listed.json()["items"]]==[demo_id]
+
+    linked=client.post(f"/api/agency/work-runs/{run_a}/artifacts",json={
+        "artifact_type":"prospect_demo","record_id":demo_id,
+    })
+    assert linked.status_code==200
+    cross_run=client.post(f"/api/agency/work-runs/{run_b}/artifacts",json={
+        "artifact_type":"prospect_demo","record_id":demo_id,
+    })
+    assert cross_run.status_code==400
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="prospect demo client, project and work run identity is immutable"):
+            connection.execute(
+                "UPDATE agency_prospect_demos SET work_run_id=? WHERE id=?",
+                (run_b,demo_id),
+            )
+    finally:
+        connection.close()
+
