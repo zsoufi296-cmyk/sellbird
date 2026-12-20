@@ -112,6 +112,34 @@ def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
         connection.close()
 
 
+def test_asset_download_rejects_modified_or_corrupt_content(client, asset_env):
+    uploaded = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"],
+        "project_id": asset_env["project_id"],
+    }, files={"file": ("brand-logo.png", PNG, "image/png")})
+    assert uploaded.status_code == 200
+    asset_id = uploaded.json()["asset"]["id"]
+
+    row = asyncio.run(_get_asset_row(asset_id))
+    stored_path = assets._asset_root() / row["client_id"] / row["stored_name"]
+    stored_path.write_bytes(PNG + b"tampered")
+
+    response = client.get(f"/api/agency/assets/{asset_id}/download")
+    assert response.status_code == 409
+    assert "integrity" in response.json()["message"].lower()
+
+
+async def _get_asset_row(asset_id):
+    db = await assets._db()
+    try:
+        row = await (await db.execute(
+            "SELECT client_id,stored_name FROM agency_assets WHERE id=?", (asset_id,)
+        )).fetchone()
+        return dict(row)
+    finally:
+        await db.close()
+
+
 def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env):
     unsupported = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
