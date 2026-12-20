@@ -6615,6 +6615,13 @@ async function loadAgencyRunWorkspace(){
   if(previousAssignment&&assignments.items.some(a=>a.id===previousAssignment))assignmentSelect.value=previousAssignment;
   else if(assignments.items.length)assignmentSelect.value=assignments.items[0].id;
  }
+ const discoveryRunSelect=document.getElementById('agency-acq-work-run');
+ if(discoveryRunSelect){
+  const previousRun=discoveryRunSelect.value;
+  fillSelect('agency-acq-work-run',runs.items.filter(run=>['created','running'].includes(run.status)),
+   run=>run.title+' — '+run.status,'Global Leads — not client-scoped');
+  if(previousRun&&runs.items.some(run=>run.id===previousRun))discoveryRunSelect.value=previousRun;
+ }
  const visibleRuns=runs.items.slice(0,50);
  const runsWithArtifacts=await Promise.all(visibleRuns.map(async run=>{
   const saved=await api('/api/agency/work-runs/'+encodeURIComponent(run.id)+'/artifacts');
@@ -7169,6 +7176,7 @@ async function importAgencyAcquisitionLeads() {
     body: JSON.stringify({
       source: document.getElementById('agency-acq-source').value || 'manual_import',
       query: document.getElementById('agency-acq-query').value,
+      work_run_id: document.getElementById('agency-acq-work-run')?.value || '',
       leads: records,
     }),
   });
