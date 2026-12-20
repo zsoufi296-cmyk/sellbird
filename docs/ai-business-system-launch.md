@@ -177,9 +177,11 @@ records.
 ### Message approval and sending boundary
 
 A personalized email starts as a saved draft. Queueing it requires a completed
-run and a linked contact whose email is marked verified. Queueing only creates
-a **pending-review** outbox entry. You must separately approve that exact outbox
-item before the native sender can consider it.
+run and a linked contact whose email is marked verified. For a manually written
+draft, Sellbird resolves the recipient only within the current client's company;
+the email must identify exactly one contact in that company. Queueing only
+creates a **pending-review** outbox entry. You must separately approve that exact
+outbox item before the native sender can consider it.
 
 At send time, Sellbird rechecks the client, project, service assignment, run,
 message artifact, recipient contact, email verification, subject and body.
