@@ -145,7 +145,9 @@ publication. Website drafts and prospect concept demos remain private.
 
 Before starting delivery work, create one agency client from the canonical company
 record, create its project, add the relevant service to the service catalogue, and
-assign that service to the selected client project.
+assign that service to the selected client project. Use fictional/test company and
+contact records when validating isolation; do not use one customer's real records
+to test another customer's workspace.
 
 In **Independent client work runs**, create a new operation for each separate
 research question, website audit, website build or delivery task. Do not reuse a
