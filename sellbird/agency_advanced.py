@@ -740,7 +740,13 @@ async def update_work_run(run_id:str,r:Request):
   if status=="completed":
    required={"research":"research_report","website":"website","automation":"automation"}
    required_type=required.get(old["run_type"])
-   if required_type:
+   if old["run_type"]=="website":
+    found=await (await d.execute(
+     "SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type IN ('website','prospect_demo') LIMIT 1",
+     (run_id,)
+    )).fetchone()
+    if not found:return JSONResponse({"error":"a website or private prospect demo artifact is required before completing this run"},409)
+   elif required_type:
     found=await (await d.execute("SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type=? LIMIT 1",(run_id,required_type))).fetchone()
     if not found:return JSONResponse({"error":f"a {required_type} artifact is required before completing this run"},409)
   stamp=now()
