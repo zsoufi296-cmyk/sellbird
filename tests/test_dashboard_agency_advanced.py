@@ -327,7 +327,6 @@ def test_milestones_reject_noncanonical_dates(client,advanced_env,bad_date):
 
 def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
     from sellbird import agency_advanced as module
-    import sqlite3
 
     async def seed_and_rebuild():
         db = await module.dbopen()
@@ -345,23 +344,38 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
                VALUES(?,?,?, ?,1,'2026-12-20','2026-12-20')""",
             (assignment_id, advanced_env["client_id"], advanced_env["project_id"], service_id),
         )
-        run_id = "legacy-migration-run"
-        client_row = await (await db.execute(
-            "SELECT company_id FROM agency_clients WHERE id=?",
-            (advanced_env["client_id"],),
-        )).fetchone()
-        await db.execute(
-            """INSERT INTO agency_work_runs
-               (id,client_id,subject_company_id,project_id,client_service_id,service_id,
-                run_type,title,status,input_json,created_at)
-               VALUES(?,?,?,?,?,?,'research','Legacy migration','created','{}','2026-12-20')""",
-            (run_id, advanced_env["client_id"], client_row["company_id"],
-             advanced_env["project_id"], assignment_id, service_id),
-        )
-        await db.commit()
+
+        # Replace both tables with their earlier schema before invoking the
+        # current migration. This simulates an operator upgrading an existing DB.
         await db.execute("DROP TABLE agency_run_artifacts")
+        for trigger in (
+            "trg_agency_work_run_active_service",
+            "trg_agency_work_run_company",
+            "trg_agency_work_run_service",
+        ):
+            await db.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+        await db.execute("DROP TABLE agency_work_runs")
         await db.executescript("""
-            CREATE TABLE agency_run_artifacts (
+            CREATE TABLE agency_work_runs(
+              id TEXT PRIMARY KEY,
+              client_id TEXT NOT NULL,
+              project_id TEXT NOT NULL,
+              client_service_id TEXT NOT NULL,
+              run_type TEXT NOT NULL CHECK(run_type IN ('research','website','automation','delivery','other')),
+              title TEXT NOT NULL,
+              query TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'created' CHECK(status IN ('created','running','completed','failed','cancelled')),
+              input_json TEXT NOT NULL DEFAULT '{}',
+              result_summary TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              started_at TEXT NOT NULL DEFAULT '',
+              completed_at TEXT NOT NULL DEFAULT '',
+              UNIQUE(id,client_id,project_id,client_service_id),
+              FOREIGN KEY(project_id,client_id) REFERENCES agency_projects(id,client_id),
+              FOREIGN KEY(client_service_id,client_id,project_id)
+                REFERENCES agency_client_services(id,client_id,project_id)
+            );
+            CREATE TABLE agency_run_artifacts(
               id TEXT PRIMARY KEY,
               run_id TEXT NOT NULL,
               client_id TEXT NOT NULL,
@@ -378,6 +392,13 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
                 REFERENCES agency_work_runs(id,client_id,project_id,client_service_id) ON DELETE CASCADE
             );
         """)
+        run_id = "legacy-migration-run"
+        await db.execute(
+            """INSERT INTO agency_work_runs
+               (id,client_id,project_id,client_service_id,run_type,title,status,created_at)
+               VALUES(?,?,?,?, 'research','Legacy migration','created','2026-12-20')""",
+            (run_id, advanced_env["client_id"], advanced_env["project_id"], assignment_id),
+        )
         await db.execute(
             """INSERT INTO agency_run_artifacts
                (id,run_id,client_id,project_id,client_service_id,artifact_type,artifact_key,record_id,content_json,created_at)
@@ -391,6 +412,9 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
         rows = await (await upgraded.execute(
             "SELECT * FROM agency_run_artifacts WHERE run_id=?", (run_id,)
         )).fetchall()
+        run_row = await (await upgraded.execute(
+            "SELECT * FROM agency_work_runs WHERE id=?", (run_id,)
+        )).fetchone()
         columns = {row[1] for row in await (await upgraded.execute(
             "PRAGMA table_info(agency_run_artifacts)"
         )).fetchall()}
@@ -404,11 +428,13 @@ def test_legacy_run_artifact_table_upgrades_without_losing_rows(advanced_env):
         await upgraded.commit()
         fk_errors = await (await upgraded.execute("PRAGMA foreign_key_check")).fetchall()
         await upgraded.close()
-        return rows, columns, fk_errors
+        return rows, run_row, columns, fk_errors
 
-    rows, columns, fk_errors = asyncio.run(seed_and_rebuild())
+    rows, run_row, columns, fk_errors = asyncio.run(seed_and_rebuild())
     assert len(rows) == 1
     assert rows[0]["id"] == "legacy-artifact"
     assert rows[0]["service_id"] == "legacy-service"
+    assert run_row["subject_company_id"]
+    assert run_row["service_id"] == "legacy-service"
     assert "service_id" in columns
     assert fk_errors == []
