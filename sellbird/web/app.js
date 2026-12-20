@@ -6640,7 +6640,7 @@ async function createAgencyWorkRun(){
  const run_type=document.getElementById('run-type')?.value||'research';
  const title=document.getElementById('run-title')?.value.trim()||'';
  const query=document.getElementById('run-query')?.value.trim()||'';
- if(!client_id||!project_id||!client_service_id||!title){showToast('Choose a client, project and assigned service, then enter an operation title.','error');return;}
+ if(!client_id||!project_id||!client_service_id||!title){if(button)button.disabled=false;showToast('Choose a client, project and assigned service, then enter an operation title.','error');return;}
  const result=await api('/api/agency/work-runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,client_service_id,run_type,title,query})});
  if(!result||!result.run){if(button)button.disabled=false;showToast(failMsg(result,'Could not create this operation.'),'error');return;}
  document.getElementById('run-title').value='';
