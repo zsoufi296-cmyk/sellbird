@@ -861,6 +861,16 @@ def test_html_audit_reports_mobile_seo_and_conversion_findings():
 
 
 def test_cohort_rules_are_saved_and_membership_snapshots_are_queryable(client, acquisition_env):
+    async def seed_existing_client():
+        state = StateManager(db_path=str(acquisition.DB))
+        await state.init_db()
+        company_id = await state.add_company(Company(
+            name="Already Onboarded Client", domain="already-client.example",
+            website="https://already-client.example", industry="Consulting"
+        ))
+        await state.add_client(Client(company_id=company_id, status="active"))
+    asyncio.run(seed_existing_client())
+
     created = client.post("/api/agency/cohorts", json={
         "name": "Consulting companies with websites",
         "description": "A reusable fictional test cohort",
