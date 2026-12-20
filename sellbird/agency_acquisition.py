@@ -649,6 +649,7 @@ async def build_company_research_brief(company_id: str, run_id: str = ""):
                     artifact_key=f"research-brief-{brief_id}",
                     content={
                         "title":f"Research brief — {company['name']}",
+                        "operation_title":run_context["title"],"operation_query":run_context["query"],
                         "brief_id":brief_id,"version":version,"brief":brief,
                         "review_status":"needs_operator_review",
                     },
@@ -1083,6 +1084,7 @@ async def evaluate_lead(company_id: str, run_id: str = ""):
                 artifact_id = await append_run_artifact(
                     run_id, "other", artifact_key=f"lead-decision-{decision_id}",
                     content={"kind":"lead_decision","decision_id":decision_id,
+                             "operation_title":run_context["title"],"operation_query":run_context["query"],
                              "company_id":company_id,"decision":decision,"score":score,
                              "reasons":reasons,"rules_version":LEAD_RULES_VERSION},
                     company_id=company_id, run_types={"research"},
@@ -1751,6 +1753,7 @@ async def scan_company_website(company_id: str, run_id: str = ""):
                 artifact_id = await append_run_artifact(
                     run_id, "other", artifact_key=f"website-audit-{audit_id}",
                     content={"kind":"website_audit","audit_id":audit_id,
+                             "operation_title":run_context["title"],"operation_query":run_context["query"],
                              "company_id":company_id,"website":report["pages"][0]["url"],
                              "score":report["score"],"summary":report["summary"],
                              "findings":report["findings"],"metrics":report["metrics"],
@@ -2075,6 +2078,7 @@ async def create_lead_personalization(company_id: str, run_id: str = ""):
                 artifact_id = await append_run_artifact(
                     run_id, "other", artifact_key=f"personalization-{item_id}",
                     content={"kind":"personalization","personalization_id":item_id,
+                             "operation_title":run_context["title"],"operation_query":run_context["query"],
                              "company_id":company_id,"service_recommendation":service,
                              "report_text":report,"message_draft":message,
                              "follow_up_draft":followup,"evidence":evidence},
