@@ -781,6 +781,13 @@ MIGRATIONS: list[str] = [
       ON outbox(agency_message_artifact_id)
       WHERE agency_message_artifact_id != '';
     """,
+    # ── v31: serialize active/sent agency messages per client contact ──
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_contact_outbox_message
+      ON outbox(agency_client_id, prospect_id)
+      WHERE agency_client_id != '' AND prospect_id != ''
+        AND status IN ('pending_review','approved','sending','sent');
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
