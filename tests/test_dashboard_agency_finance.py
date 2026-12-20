@@ -1,5 +1,6 @@
 """Protected API tests for internal agency invoice drafts and summaries."""
 import asyncio
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -194,3 +195,21 @@ def test_invoice_rejects_proposal_from_another_project_of_same_client(client, fi
     })
     assert invoice.status_code == 400
     assert "proposal must belong to the invoice project" in invoice.json()["error"]
+
+    valid_invoice = client.post("/api/agency/invoices", json={
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "title": "Unlinked website invoice",
+        "currency": "USD",
+        "items": [{"description": "Website work", "quantity": 1, "unit_price_minor": 100}],
+    })
+    assert valid_invoice.status_code == 200
+    connection = sqlite3.connect(finance.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="invoice proposal must belong to the same client project"):
+            connection.execute(
+                "UPDATE agency_invoices SET proposal_id=? WHERE id=?",
+                (proposal.json()["id"], valid_invoice.json()["id"]),
+            )
+    finally:
+        connection.close()
