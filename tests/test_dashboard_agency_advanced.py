@@ -1,5 +1,6 @@
 """Protected API tests for the advanced internal agency workspace."""
 import asyncio
+import aiosqlite
 import pytest
 from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
@@ -282,6 +283,18 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
+
+    async def direct_late_artifact_insert():
+        state=StateManager(db_path=str(advanced.DB))
+        async with state._connect() as db:
+            await db.execute("""INSERT INTO agency_run_artifacts
+                (id,run_id,client_id,project_id,client_service_id,service_id,
+                 artifact_type,artifact_key,record_id,content_json,created_at)
+                VALUES(?,?,?,?,?,?,'other','direct-late','','{}','2026-12-20')""",
+                ("direct-late",first_id,advanced_env["client_id"],advanced_env["project_id"],
+                 assignment_a_id,service_id))
+    with pytest.raises(aiosqlite.IntegrityError,match="closed work runs"):
+        asyncio.run(direct_late_artifact_insert())
 
     attachment_queue=client.post(
         f"/api/agency/work-runs/{first_id}/messages/{message.json()['id']}/queue"
