@@ -788,6 +788,17 @@ MIGRATIONS: list[str] = [
       WHERE agency_client_id != '' AND prospect_id != ''
         AND status IN ('pending_review','approved','sending','sent');
     """,
+    # ── v32: retain the duplicate guard for uncertain provider outcomes ──
+    """
+    DROP INDEX IF EXISTS uq_agency_client_contact_outbox_message;
+    CREATE UNIQUE INDEX uq_agency_client_contact_outbox_message
+      ON outbox(agency_client_id, prospect_id)
+      WHERE agency_client_id != '' AND prospect_id != ''
+        AND (
+          status IN ('pending_review','approved','sending','sent')
+          OR (status='failed' AND error LIKE 'may have gone out:%')
+        );
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
