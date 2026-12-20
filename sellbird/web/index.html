@@ -778,7 +778,7 @@
     <h2>Client asset library</h2>
     <p class="muted">Store logos, photos and PDFs locally under the selected client. Files are not publicly hosted or shared.</p>
     <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets();loadAgencyRunFormOptions('asset')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="refreshAgencyDocumentProjects('asset');loadAgencyAssets();loadAgencyRunFormOptions('asset')"><option value="">Choose a client…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project filter (optional)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets();loadAgencyRunFormOptions('asset')"><option value="">All projects</option></select></div>
       <div class="form-group"><label class="form-label" for="asset-run">Attach to operation (optional)</label><select class="form-input" id="asset-run"><option value="">No operation link</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-file">File (PNG, JPEG, WEBP or PDF; max 8 MB)</label><input class="form-input" id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
