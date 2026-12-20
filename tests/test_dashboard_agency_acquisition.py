@@ -187,6 +187,22 @@ def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(cli
     leads=client.get("/api/agency/leads?q=Independent%20Local%20Advisory").json()["items"]
     assert len(leads)==1
 
+def test_import_can_enrich_identityless_company_with_a_new_domain(client):
+    first=client.post("/api/agency/leads/import",json={"source":"manual","leads":[
+        {"name":"Local Advisory Group","location":"Bristol"},
+    ]})
+    assert first.status_code==200 and first.json()["added"]==1
+
+    enriched=client.post("/api/agency/leads/import",json={"source":"website-discovery","leads":[
+        {"name":"Local Advisory Group","website":"https://local-advisory.example","location":"Bristol"},
+    ]})
+    assert enriched.status_code==200
+    assert enriched.json()["added"]==0
+    assert enriched.json()["updated"]==1
+    leads=client.get("/api/agency/leads?q=local-advisory.example").json()["items"]
+    assert len(leads)==1
+    assert leads[0]["domain"]=="local-advisory.example"
+
 
 def test_cost_ledger_migrates_existing_table_with_source_run_id(acquisition_env):
     connection = sqlite3.connect(dash.DB_PATH)
