@@ -75,16 +75,23 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
     assert stored_name.startswith(asset_env["project_id"] + "/")
     assert (assets._asset_root() / asset_env["client_id"] / stored_name).is_file()
 
-    listed = client.get("/api/agency/assets?client_id=" + asset_env["client_id"])
+    listed = client.get("/api/agency/assets?client_id=" + asset_env["client_id"] + "&project_id=" + asset_env["project_id"])
     assert listed.status_code == 200
     assert listed.json()["items"][0]["id"] == asset["id"]
+    missing_project = client.get("/api/agency/assets?client_id=" + asset_env["client_id"])
+    assert missing_project.status_code == 400
+    wrong_project = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"] +
+        "&project_id=" + asset_env["other_project_id"]
+    )
+    assert wrong_project.status_code == 400
 
     downloaded = client.get(f"/api/agency/assets/{asset['id']}/download")
     assert downloaded.status_code == 200
     assert downloaded.content == PNG
     assert "attachment" in downloaded.headers.get("content-disposition", "")
 
-    other_list = client.get("/api/agency/assets?client_id=" + asset_env["other_client_id"])
+    other_list = client.get("/api/agency/assets?client_id=" + asset_env["other_client_id"] + "&project_id=" + asset_env["other_project_id"])
     assert other_list.json()["items"] == []
     mismatch = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
