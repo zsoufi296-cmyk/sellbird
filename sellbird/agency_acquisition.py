@@ -644,10 +644,14 @@ async def import_global_leads(request: Request):
 
 
 @router.post("/leads/{company_id}/research")
-async def build_company_research_brief(company_id: str):
-    """Synthesize existing sourced observations and audits; no web or AI calls."""
+async def build_company_research_brief(company_id: str, run_id: str = ""):
+    """Synthesize evidence for one company and, when supplied, one exact client run."""
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"research", "website"})
+        if run_error:
+            return run_error
+        scoped = bool(run)
         await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
@@ -660,19 +664,22 @@ async def build_company_research_brief(company_id: str):
         agency_rows = await (await db.execute(
             """SELECT fact_type,value_text,value_num,confidence,source_name,
                       evidence_url AS source_url,observed_at
-               FROM agency_company_observations WHERE company_id=?""",
-            (company_id,)
+               FROM agency_company_observations WHERE company_id=?
+                 AND (? = 0 OR run_id=?)""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchall()
         core_rows = await (await db.execute(
             """SELECT signal_code AS fact_type,value_text,value_num,confidence,
                       collector AS source_name,evidence_url AS source_url,observed_at
-               FROM observations WHERE company_id=? AND prospect_id=''""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                 AND (? = 0 OR run_id=?)""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchall()
         audit = await (await db.execute(
             """SELECT website,findings_json,created_at FROM agency_website_audits
-               WHERE company_id=? ORDER BY created_at DESC LIMIT 1""",
-            (company_id,)
+               WHERE company_id=? AND (? = 0 OR run_id=?)
+               ORDER BY created_at DESC LIMIT 1""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchone()
         contact_row = await (await db.execute(
             "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
@@ -692,11 +699,16 @@ async def build_company_research_brief(company_id: str):
         stamp = _now()
         await db.execute(
             """INSERT INTO agency_research_briefs
-            (id,company_id,version,brief_json,created_at) VALUES(?,?,?,?,?)""",
-            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp)
+            (id,company_id,version,brief_json,created_at,run_id) VALUES(?,?,?,?,?,?)""",
+            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp,run_id if scoped else "")
         )
+        if run:
+            await _save_run_artifact(
+                db, run, "research_brief", brief_id, "research-brief",
+                {"brief": brief, "company_id": company_id, "version": version},
+            )
         await db.commit()
-        return {"brief_id":brief_id,"version":version,**brief}
+        return {"brief_id":brief_id,"version":version,"run_id":run_id if scoped else "",**brief}
     except Exception:
         await db.rollback()
         raise
