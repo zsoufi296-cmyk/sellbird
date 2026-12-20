@@ -721,6 +721,13 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
     try:
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
+                """INSERT INTO agency_prospect_demos
+                   (id,company_id,project_id,work_run_id,name,model,brief_json,created_at,updated_at)
+                   VALUES('unscoped-demo',?,?, '', 'Unscoped', 'test', '{}', '2027-01-01', '2027-01-01')""",
+                (company_id,advanced_env["project_id"]),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
                 "UPDATE agency_prospect_demos SET work_run_id=? WHERE id=?",
                 (run_b,demo_id),
             )
