@@ -817,7 +817,7 @@ class Sender:
         await sync_sending_mode(self.config, self.state)   # "Turn off autopilot" counts at once
         agency_fields = (
             "agency_client_id", "agency_project_id", "agency_client_service_id",
-            "agency_run_id", "agency_message_artifact_id",
+            "agency_service_id", "agency_run_id", "agency_message_artifact_id",
         )
         if any(item.get(field) for field in agency_fields):
             validator = getattr(self.state, "validate_agency_outbox_item", None)
