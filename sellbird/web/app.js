@@ -6552,6 +6552,10 @@ async function loadAgencyOperations() {
   fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('asset-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('asset-project',projects,p=>p.name+' — '+p.company_name,'No project');
+  for(const kind of ['proposal','invoice','contract','asset']){
+    refreshAgencyDocumentProjects(kind);
+    await loadAgencyRunFormOptions(kind);
+  }
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
@@ -6561,6 +6565,63 @@ async function loadAgencyOperations() {
   renderAgencyAppointments(appointments.items||[]);
   if(report&&report.totals) renderAgencyReports(report);
   await loadAgencyRunWorkspace();
+}
+
+function refreshAgencyDocumentProjects(kind){
+ const config={
+  proposal:{client:'proposal-client',project:'proposal-project',label:'No project'},
+  invoice:{client:'invoice-client',project:'invoice-project',label:'No project'},
+  contract:{client:'contract-client',project:'contract-project',label:'No project'},
+  asset:{client:'asset-client',project:'asset-project',label:'All projects'},
+ };
+ const item=config[kind];
+ if(!item)return;
+ const clientId=document.getElementById(item.client)?.value||'';
+ const select=document.getElementById(item.project);
+ if(!select)return;
+ const previous=select.value;
+ const rows=_agencyOps.projects.filter(p=>p.client_id===clientId);
+ fillSelect(item.project,rows,p=>p.name+' — '+(p.company_name||'Project'),item.label);
+ if(previous&&rows.some(p=>p.id===previous))select.value=previous;
+ else select.value='';
+}
+
+async function loadAgencyRunFormOptions(kind){
+ const config={
+  proposal:{client:'proposal-client',project:'proposal-project',run:'proposal-run'},
+  invoice:{client:'invoice-client',project:'invoice-project',run:'invoice-run'},
+  contract:{client:'contract-client',project:'contract-project',run:'contract-run'},
+  asset:{client:'asset-client',project:'asset-project',run:'asset-run'},
+  website:{project:'website-project',run:'website-run'},
+ };
+ const item=config[kind];
+ if(!item)return;
+ let clientId='',projectId='';
+ if(kind==='website'){
+  projectId=document.getElementById(item.project)?.value||'';
+  const project=_agencyOps.projects.find(p=>p.id===projectId);
+  clientId=project?.client_id||'';
+ }else{
+  clientId=document.getElementById(item.client)?.value||'';
+  projectId=document.getElementById(item.project)?.value||'';
+ }
+ if(!clientId){
+  fillSelect(item.run,[],run=>run.title,'No operation link');
+  return;
+ }
+ const query='/api/agency/work-runs?client_id='+encodeURIComponent(clientId)+
+  (projectId?'&project_id='+encodeURIComponent(projectId):'');
+ const result=await api(query);
+ if(!result||!Array.isArray(result.items)){
+  fillSelect(item.run,[],run=>run.title,'Operations unavailable');
+  return;
+ }
+ let rows=result.items.filter(run=>['created','running'].includes(run.status));
+ if(kind==='website')rows=rows.filter(run=>run.run_type==='website');
+ const previous=document.getElementById(item.run)?.value||'';
+ fillSelect(item.run,rows,run=>run.title+' · '+run.run_type+' · '+run.status,'No operation link');
+ const select=document.getElementById(item.run);
+ if(select&&previous&&rows.some(run=>run.id===previous))select.value=previous;
 }
 
 function refreshAgencyRunProjectOptions(){
@@ -6592,12 +6653,6 @@ async function loadAgencyRunWorkspace(){
  }
  const previousAssignment=document.getElementById('run-assignment')?.value||'';
  const projectNames=new Map(_agencyOps.projects.map(p=>[p.id,p.name]));
- const runLabel=run=>run.title+' · '+run.run_type+' · '+run.status;
- fillSelect('proposal-run',runs.items,runLabel,'No operation link');
- fillSelect('invoice-run',runs.items,runLabel,'No operation link');
- fillSelect('contract-run',runs.items,runLabel,'No operation link');
- fillSelect('asset-run',runs.items,runLabel,'No operation link');
- fillSelect('website-run',runs.items.filter(run=>run.run_type==='website'),runLabel,'No operation link');
  fillSelect('run-assignment',assignments.items,a=>a.service_name+' — '+(projectNames.get(a.project_id)||'Project'),'Choose an assigned service…');
  const assignmentSelect=document.getElementById('run-assignment');
  if(assignmentSelect){
