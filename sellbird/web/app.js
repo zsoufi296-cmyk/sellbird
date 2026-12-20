@@ -6607,26 +6607,28 @@ async function loadAgencyRunWorkspace(){
 
 function renderAgencyWorkRuns(items){
  const el=document.getElementById('agency-work-runs-list');if(!el)return;
- if(!items.length){el.innerHTML=emptyState(icon('layers'),'No operations yet','Assign a service, then create a new operation for each separate search or delivery task.');return;}
+ if(!items.length){el.innerHTML=emptyState(icon('layers'),'No operations yet','Assign a service, then create a separate operation for each research or delivery task.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Operation</th><th>Service / project</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+
  items.map(run=>{
   const open=['created','running'].includes(run.status);
   const linkedClient=_agencyOps.clients.find(client=>client.id===run.client_id);
   const companyId=linkedClient?linkedClient.company_id:'';
+  const runArg=JSON.stringify(run.id),companyArg=JSON.stringify(companyId);
   const actions=[];
-  if(run.status==='created') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'running\\')">Start</button>');
-  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="scanAgencyRunSite('+jsq(run.id)+','+jsq(companyId)+')">Scan website</button>');
-  if(open&&companyId&&run.run_type==='research') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="buildAgencyRunResearch('+jsq(run.id)+','+jsq(companyId)+')">Build research brief</button>');
-  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="evaluateAgencyRun('+jsq(run.id)+','+jsq(companyId)+')">Evaluate</button>');
-  if(open&&companyId) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="personalizeAgencyRun('+jsq(run.id)+','+jsq(companyId)+')">Create drafts</button>');
-  if(open&&run.run_type==='research') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button>');
-  if(open) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button>');
-  if(open) actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="linkAgencyRunDeliverable('+jsq(run.id)+')">Link deliverable</button>');
+  if(run.status==='created') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='updateAgencyWorkRun(${runArg},"running")'>Start</button>`);
+  if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='scanAgencyRunSite(${runArg},${companyArg})'>Scan website</button>`);
+  if(open&&companyId&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='buildAgencyRunResearch(${runArg},${companyArg})'>Build research brief</button>`);
+  if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='evaluateAgencyRun(${runArg},${companyArg})'>Evaluate</button>`);
+  if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='personalizeAgencyRun(${runArg},${companyArg})'>Create drafts</button>`);
+  if(open&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunReport(${runArg})'>Add manual report</button>`);
+  if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunMessageDraft(${runArg})'>Draft message</button>`);
+  if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='linkAgencyRunDeliverable(${runArg})'>Link deliverable</button>`);
   if(run.status==='completed'){
-   const drafts=(run._artifacts||[]).filter(item=>item.artifact_type==='message');
-   drafts.forEach(item=>actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(item.id)+')">Queue message for approval</button>'));
+   (run._artifacts||[]).filter(item=>item.artifact_type==='message').forEach(item=>{
+    actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='queueAgencyRunMessage(${runArg},${JSON.stringify(item.id)})'>Queue message for approval</button>`);
+   });
   }
-  if(run.status==='running') actions.push('<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'completed\\')">Complete</button>');
+  if(run.status==='running') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='updateAgencyWorkRun(${runArg},"completed")'>Complete</button>`);
   return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions.join(' ')+'</td></tr>';
  }).join('')+'</tbody></table></div>';
 }
