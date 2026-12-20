@@ -1674,6 +1674,15 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
 
     wrong_owner = client.post(f"/api/agency/leads/{acquisition_env['company_id']}/research?run_id={run_b['id']}")
     assert wrong_owner.status_code == 400
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/research?run_id={run_b['id']}"
+    ).status_code == 409
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/evaluate?run_id={run_b['id']}"
+    ).status_code == 409
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/personalize?run_id={run_b['id']}"
+    ).status_code == 409
 
     def add_fact(run, value):
         response = client.post(f"/api/agency/leads/{run['subject_company_id']}/observations", json={
