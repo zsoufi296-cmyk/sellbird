@@ -6751,8 +6751,8 @@ async function addAgencyRunReport(runId){
  await loadAgencyRunWorkspace();
 }
 async function linkAgencyRunDeliverable(runId){
- const artifact_type=(window.prompt('Deliverable type: website, proposal, invoice, contract or attachment')||'').trim().toLowerCase();
- if(!['website','proposal','invoice','contract','attachment'].includes(artifact_type)){
+ const artifact_type=(window.prompt('Deliverable type: website, prospect_demo, proposal, invoice, contract or attachment')||'').trim().toLowerCase();
+ if(!['website','prospect_demo','proposal','invoice','contract','attachment'].includes(artifact_type)){
   showToast('Choose a supported deliverable type.','error');return;
  }
  const record_id=(window.prompt('Enter the existing deliverable ID from this same client project:')||'').trim();
