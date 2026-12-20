@@ -194,6 +194,10 @@ async def _db():
     if work_runs:
         run_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
         if not {"subject_company_id","service_id"}.issubset(run_columns):
+            # Commit this connection's additive DDL before opening the separate
+            # run-schema migrator connection; otherwise SQLite can retain a
+            # write lock and the nested upgrade waits on its own caller.
+            await db.commit()
             # Upgrade the earlier run foundation before installing triggers
             # which reference the explicit company and catalogue service IDs.
             from sellbird.agency_advanced import dbopen as _upgrade_agency_run_schema
