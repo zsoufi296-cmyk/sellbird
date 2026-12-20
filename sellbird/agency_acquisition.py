@@ -2107,8 +2107,12 @@ async def create_lead_personalization(company_id: str, work_run_id: str = ""):
             recommendations.append("CRM and appointment-booking workflow")
         elif "booking_link_not_detected" in actionable_types:
             recommendations.append("Assess whether appointment booking would improve the customer journey")
-        if {"poor_mobile","slow_site","website_audit_score"} & actionable_types:
-            recommendations.append("Responsive website redesign and conversion optimization")
+        if "slow_site" in actionable_types:
+            recommendations.append("Website speed optimization and performance improvements")
+        if "poor_mobile" in actionable_types:
+            recommendations.append("Responsive website redesign and mobile conversion optimization")
+        if "website_audit_score" in actionable_types and not {"poor_mobile","slow_site"} & actionable_types:
+            recommendations.append("Website quality and conversion optimization")
         if {"weak_conversion","no_contact_form"} & actionable_types:
             recommendations.append("Lead-capture forms and CRM follow-up")
         elif "contact_path_not_detected" in actionable_types:
