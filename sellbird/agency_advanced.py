@@ -885,7 +885,10 @@ async def queue_agency_message_for_approval(run_id: str, artifact_id: str):
   prior_contact_message=await (await d.execute(
    """SELECT id,status FROM outbox
       WHERE agency_client_id=? AND prospect_id=?
-       AND status IN ('pending_review','approved','sending','sent')
+       AND (
+        status IN ('pending_review','approved','sending','sent')
+        OR (status='failed' AND error LIKE 'may have gone out:%')
+       )
       ORDER BY created_at DESC LIMIT 1""",
    (row["run_client_id"],recipient_id)
   )).fetchone()
