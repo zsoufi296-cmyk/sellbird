@@ -1756,3 +1756,78 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
               "source_name": "test", "confidence": 1.0},
     )
     assert late_write.status_code == 409
+
+
+
+def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+    monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", lambda brief, model: {
+        "headline": "Private run-specific concept",
+        "subheadline": "A private draft for one exact client operation.",
+        "about": "This content is generated only for the selected run.",
+        "services": ["Consulting"],
+        "cta": "Request information",
+        "contact_heading": "Discuss your goals",
+    })
+    service = client.post("/api/agency/services", json={
+        "name": "Website concept", "category": "Website",
+        "currency": "USD", "price_minor": 15000,
+    })
+    assert service.status_code == 200
+    assignment = client.post("/api/agency/client-services", json={
+        "client_id": acquisition_env["client_id"],
+        "project_id": acquisition_env["project_id"],
+        "service_id": service.json()["item"]["id"],
+    })
+    assert assignment.status_code == 200
+    run_response = client.post("/api/agency/work-runs", json={
+        "client_id": acquisition_env["client_id"],
+        "project_id": acquisition_env["project_id"],
+        "client_service_id": assignment.json()["item"]["id"],
+        "run_type": "website", "title": "Private concept demo",
+    })
+    assert run_response.status_code == 200
+    run = run_response.json()["run"]
+
+    wrong_run = client.post(f"/api/agency/work-runs", json={
+        "client_id": acquisition_env["other_client_id"],
+        "project_id": acquisition_env["other_project_id"],
+        "client_service_id": assignment.json()["item"]["id"],
+        "run_type": "website", "title": "Cross-client demo attempt",
+    })
+    assert wrong_run.status_code == 400
+
+    generated = client.post(f"/api/agency/leads/{company_id}/demos/generate", json={
+        "run_id": run["id"],
+        "industry": "Consulting",
+        "description": "A consultancy providing strategy and implementation support.",
+        "services": ["Consulting"],
+        "contact_email": "hello@acme.example",
+    })
+    assert generated.status_code == 200
+    demo = generated.json()["demo"]
+    assert demo["run_id"] == run["id"]
+
+    listed = client.get(f"/api/agency/leads/{company_id}/demos?run_id={run['id']}")
+    assert [item["id"] for item in listed.json()["items"]] == [demo["id"]]
+    artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
+    assert [item["artifact_type"] for item in artifacts] == ["prospect_demo"]
+
+    version = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": [{"name": "Home", "component": {
+            "tagName": "main", "components": [
+                {"tagName": "h1", "components": [{"type": "textnode", "content": "Revised"}]}
+            ],
+        }}]},
+        "change_note": "Client-specific revision",
+    })
+    assert version.status_code == 200
+    run_artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
+    assert {item["artifact_type"] for item in run_artifacts} == {"prospect_demo", "prospect_demo_version"}
+
+    assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "running"}).status_code == 200
+    assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "completed"}).status_code == 200
+    late_revision = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": [{"name": "Home", "component": {"tagName": "main"}}]},
+    })
+    assert late_revision.status_code == 409
