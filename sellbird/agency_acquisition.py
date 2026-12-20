@@ -199,13 +199,16 @@ async def _validate_client_work_run(db, company_id: str, run_id: str,
     run_id = _clean(run_id, 64)
     if not run_id:
         return None, None
-    row = await (await db.execute(
-        """SELECT r.*,c.company_id AS linked_company_id
-           FROM agency_work_runs r
-           JOIN agency_clients c ON c.id=r.client_id
-           WHERE r.id=?""",
-        (run_id,),
-    )).fetchone()
+    try:
+        row = await (await db.execute(
+            """SELECT r.*,c.company_id AS linked_company_id
+               FROM agency_work_runs r
+               JOIN agency_clients c ON c.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,),
+        )).fetchone()
+    except aiosqlite.OperationalError:
+        return None, JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
     if not row:
         return None, JSONResponse({"error": "client work run not found"}, 404)
     if row["subject_company_id"] != company_id or row["linked_company_id"] != company_id:
@@ -1205,9 +1208,12 @@ async def record_discovery_cost(request: Request):
         if run_id and not await (await db.execute("SELECT id FROM agency_discovery_runs WHERE id=?",(run_id,))).fetchone():
             return JSONResponse({"error":"discovery run not found"},404)
         if work_run_id:
-            work_run = await (await db.execute(
-                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
-            )).fetchone()
+            try:
+                work_run = await (await db.execute(
+                    "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+                )).fetchone()
+            except aiosqlite.OperationalError:
+                return JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
             if not work_run:
                 return JSONResponse({"error":"client work run not found"},404)
             if work_run["status"] not in {"created","running"}:
