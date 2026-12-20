@@ -107,6 +107,22 @@ def test_invoice_validation_and_client_project_ownership(client, finance_env):
     assert client.get("/api/agency/invoices?status=unknown").status_code == 400
 
 
+def test_invoice_requires_a_project_belonging_to_the_client(client, finance_env):
+    base = {
+        "client_id": finance_env["client_id"],
+        "title": "Project-scoped invoice",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    }
+    missing = client.post("/api/agency/invoices", json=base)
+    assert missing.status_code == 400
+    assert "project_id is required" in missing.json()["error"]
+
+    wrong_project = client.post("/api/agency/invoices", json={
+        **base, "project_id": "not-this-clients-project",
+    })
+    assert wrong_project.status_code == 404
+
+
 def test_invoice_due_date_cannot_precede_issue_date(client, finance_env):
     response = client.post("/api/agency/invoices", json={
         "client_id": finance_env["client_id"],
