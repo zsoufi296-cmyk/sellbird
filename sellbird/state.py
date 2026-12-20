@@ -886,7 +886,7 @@ class StateManager:
         async with self._connect() as db:
             # Serialize the fallback identity check so two simultaneous imports
             # without a domain or provider ID cannot create duplicate businesses.
-            await db.execute("BEGIN IMMEDIATE")
+            await db.execute("BEGIN" if storage.manages_schema(self.db_path) else "BEGIN IMMEDIATE")
             if not company.domain and not company.external_id and company.name and company.location:
                 async with db.execute(
                     """SELECT id FROM companies
