@@ -2547,6 +2547,8 @@ async function loadAgencyWebsites() {
     list.innerHTML = offlineState();
     return;
   }
+  _agencyOps.projects=projects;
+  _agencyOps.clients=clients;
   const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
   fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
   refreshAgencyDocumentProjects('asset');
