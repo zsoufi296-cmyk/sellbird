@@ -309,6 +309,14 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     linked_report=next(item for item in linked_artifacts if item["artifact_key"].startswith("external-discovery-"))
     assert linked_report["content"]["brief"]["source_run_id"]==core_run_id
     assert linked_report["content"]["brief"]["companies"][0]["name"]=="Acme"
+    repeated_link=asyncio.run(acquisition.attach_external_discovery_to_work_run(
+        first_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market"}
+    ))
+    assert repeated_link["already_linked"] is True
+    with pytest.raises(ValueError,match="already linked to a different client operation"):
+        asyncio.run(acquisition.attach_external_discovery_to_work_run(
+            second_id,core_run_id,{"provider":"test-provider","query":"Acme in the target market"}
+        ))
 
     first_discovery=client.get(f"/api/agency/leads?work_run_id={first_id}").json()["items"]
     second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
