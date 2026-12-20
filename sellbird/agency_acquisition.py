@@ -240,7 +240,7 @@ async def _validate_work_run(db, work_run_id: str, company_id: str):
 
 
 def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
-    value = _clean(work_run_id, 64)
+    value = _strict_work_run_id(work_run_id)
     return (f" AND {column}=?", [value]) if value else ("", [])
 
 
@@ -384,7 +384,10 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
             if value:
                 clauses.append(f"{column} LIKE ?")
                 params.append("%" + value + "%")
-        work_run_id = _clean(work_run_id, 64)
+        try:
+            work_run_id = _strict_work_run_id(work_run_id)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
         if work_run_id:
             run = await (await db.execute(
                 "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
@@ -658,7 +661,10 @@ async def import_global_leads(request: Request):
     payload = await request.json()
     records = payload.get("leads") if isinstance(payload, dict) else None
     source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
-    work_run_id = _clean(payload.get("work_run_id"), 64) if isinstance(payload, dict) else ""
+    try:
+        work_run_id = _strict_work_run_id(payload.get("work_run_id")) if isinstance(payload, dict) else ""
+    except ValueError as exc:
+        return JSONResponse({"error":str(exc)},400)
     if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
         return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
 
@@ -1131,7 +1137,7 @@ async def add_observation(company_id: str, request: Request):
         evidence_url = _http_url(payload.get("evidence_url"))
         observed_at = _clean(payload.get("observed_at"), 64) or _now()
         datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
-        work_run_id = _clean(payload.get("work_run_id"),64)
+        work_run_id = _strict_work_run_id(payload.get("work_run_id"))
     except (ValueError, TypeError) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
