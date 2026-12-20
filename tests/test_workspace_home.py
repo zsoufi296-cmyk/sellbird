@@ -176,3 +176,11 @@ def test_agency_database_explicit_test_override_is_preserved(monkeypatch, tmp_pa
     monkeypatch.setattr(agency_assets, "DB", override)
     with use_home(Home.for_root(tmp_path / "hosted")):
         assert agency_assets._db_path() == override
+
+
+def test_dashboard_core_discovery_state_uses_the_active_workspace_database(tmp_path):
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "active-workspace", mode="hosted")
+    with use_home(home):
+        assert dash._state().db_path == str(home.db_path)
