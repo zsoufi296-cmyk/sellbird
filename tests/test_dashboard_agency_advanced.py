@@ -283,37 +283,32 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "artifact_type":"other","content":{"late":"write"}
     }).status_code==409
 
+    attachment_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{message.json()['id']}/queue"
+    )
+    assert attachment_queue.status_code==400
+    assert "text-only" in attachment_queue.json()["error"]
+    queued=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{plain_message.json()['id']}/queue"
+    )
+    assert queued.status_code==200
+    assert queued.json()["status"]=="pending_review"
+    assert queued.json()["approved_by"]==""
+    assert "Nothing was sent" in queued.json()["message"]
+    duplicate_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{plain_message.json()['id']}/queue"
+    )
+    assert duplicate_queue.status_code==409
+
     from sellbird.state import StateManager
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
-        common={
-            "prospect_id":advanced_env["prospect_id"],
-            "to_email":"client@example.com",
-            "send_at":"2027-01-01T10:00:00",
-            "status":"approved","kind":"reply","approved_by":"you",
-            "agency_client_id":advanced_env["client_id"],
-            "agency_project_id":advanced_env["project_id"],
-            "agency_client_service_id":assignment_a_id,
-            "agency_service_id":service_id,
-            "agency_run_id":first_id,
-        }
-        with_attachment_id=await state.add_outbox_item(
-            **common,subject="Research summary",body="A client-specific draft.",
-            agency_message_artifact_id=message.json()["id"],
-        )
-        attached=await state.get_outbox_item(with_attachment_id)
-        attachment_verdict=await state.validate_agency_outbox_item(attached)
-        plain_id=await state.add_outbox_item(
-            **common,subject="Research summary",body="A client-specific draft.",
-            agency_message_artifact_id=plain_message.json()["id"],
-        )
-        plain_item=await state.get_outbox_item(plain_id)
-        valid=await state.validate_agency_outbox_item(plain_item)
-        mismatched=await state.validate_agency_outbox_item({**plain_item,"subject":"Changed after approval"})
-        return attachment_verdict,valid,mismatched
-    attachment_verdict,valid,mismatched=asyncio.run(queue_and_validate())
-    assert attachment_verdict[0] is False
-    assert "plain-text only" in attachment_verdict[1]
+        item=await state.get_outbox_item(queued.json()["outbox_item_id"])
+        valid=await state.validate_agency_outbox_item(item)
+        mismatched=await state.validate_agency_outbox_item({**item,"subject":"Changed after approval"})
+        return valid,mismatched,item
+    valid,mismatched,queued_item=asyncio.run(queue_and_validate())
+    assert queued_item["agency_service_id"]==service_id
     assert valid==(True,"")
     assert mismatched[0] is False
 
