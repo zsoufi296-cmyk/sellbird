@@ -92,6 +92,7 @@ async def _db():
     await db.executescript("""
     CREATE TABLE IF NOT EXISTS agency_discovery_runs (
       id TEXT PRIMARY KEY, source TEXT NOT NULL, query TEXT NOT NULL DEFAULT '',
+      work_run_id TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'completed', records_seen INTEGER NOT NULL DEFAULT 0,
       records_added INTEGER NOT NULL DEFAULT 0, records_updated INTEGER NOT NULL DEFAULT 0,
       started_at TEXT NOT NULL, completed_at TEXT NOT NULL
@@ -149,12 +150,20 @@ async def _db():
       company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       source TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '',
       external_id TEXT NOT NULL DEFAULT '', query TEXT NOT NULL DEFAULT '',
-      imported_at TEXT NOT NULL,
+      work_run_id TEXT NOT NULL DEFAULT '', imported_at TEXT NOT NULL,
       UNIQUE(run_id, company_id)
     );
     CREATE INDEX IF NOT EXISTS idx_agency_run_items_company
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
+    # Additive, backward-compatible discovery ownership columns. Legacy global
+    # discovery history remains unscoped and is never silently assigned to a client run.
+    for table in ("agency_discovery_runs", "agency_discovery_run_items"):
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "work_run_id" not in columns:
+            await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_discovery_work_run ON agency_discovery_run_items(work_run_id, company_id, imported_at DESC)")
+
     # Additive, backward-compatible run ownership columns. Legacy company-level
     # records retain an empty work_run_id and are never silently assigned to a run.
     run_owned_tables = (
@@ -223,7 +232,7 @@ def _lead_dict(row):
 
 @router.get("/leads")
 async def list_global_leads(q: str = "", industry: str = "", location: str = "",
-                            source: str = "", limit: int = 100, offset: int = 0):
+                            source: str = "", work_run_id: str = "", limit: int = 100, offset: int = 0):
     db = await _db()
     try:
         clauses, params = [], []
@@ -236,6 +245,15 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
             if value:
                 clauses.append(f"{column} LIKE ?")
                 params.append("%" + value + "%")
+        work_run_id = _clean(work_run_id, 64)
+        if work_run_id:
+            run = await (await db.execute(
+                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+            )).fetchone()
+            if not run:
+                return JSONResponse({"error":"work run not found"},404)
+            clauses.append("EXISTS (SELECT 1 FROM agency_discovery_run_items dri WHERE dri.company_id=companies.id AND dri.work_run_id=?)")
+            params.append(work_run_id)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         limit = max(1, min(int(limit), 500))
         offset = max(0, min(int(offset), 1_000_000))
@@ -497,6 +515,7 @@ async def import_global_leads(request: Request):
     payload = await request.json()
     records = payload.get("leads") if isinstance(payload, dict) else None
     source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
+    work_run_id = _clean(payload.get("work_run_id"), 64) if isinstance(payload, dict) else ""
     if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
         return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
 
@@ -510,10 +529,18 @@ async def import_global_leads(request: Request):
     batch_by_name_location = {}
     try:
         await db.execute("BEGIN IMMEDIATE")
+        if work_run_id:
+            work_run = await (await db.execute(
+                "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+            )).fetchone()
+            if not work_run:
+                return JSONResponse({"error":"work run not found"},404)
+            if work_run["status"] not in {"created","running"}:
+                return JSONResponse({"error":"work run is closed; discovery results cannot be added"},409)
         await db.execute(
-            "INSERT INTO agency_discovery_runs(id,source,query,status,records_seen,started_at,completed_at) "
-            "VALUES(?,?,?,'running',?,?,?)",
-            (run_id, source or "manual_import", _clean(payload.get("query"), 500), len(records), stamp, stamp)
+            "INSERT INTO agency_discovery_runs(id,source,query,work_run_id,status,records_seen,started_at,completed_at) "
+            "VALUES(?,?,?,?,'running',?,?,?)",
+            (run_id, source or "manual_import", _clean(payload.get("query"), 500), work_run_id, len(records), stamp, stamp)
         )
         for record in records:
             if not isinstance(record, dict):
@@ -613,18 +640,18 @@ async def import_global_leads(request: Request):
             batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
             await db.execute(
                 """INSERT OR IGNORE INTO agency_discovery_run_items
-                (id,run_id,company_id,source,source_url,external_id,query,imported_at)
-                VALUES(?,?,?,?,?,?,?,?)""",
+                (id,run_id,company_id,source,source_url,external_id,query,work_run_id,imported_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
                 (_id(),run_id,company_id,record_source,source_url,external_id,
-                 _clean(payload.get("query"),500),_now())
+                 _clean(payload.get("query"),500),work_run_id,_now())
             )
         await db.execute(
             "UPDATE agency_discovery_runs SET status='completed',records_added=?,records_updated=?,completed_at=? WHERE id=?",
             (added, updated, _now(), run_id)
         )
         await db.commit()
-        return {"run_id": run_id, "seen": len(records), "added": added, "updated": updated,
-                "message": "Imported into Global Leads. No company was contacted."}
+        return {"run_id": run_id, "work_run_id": work_run_id, "seen": len(records), "added": added, "updated": updated,
+                "message": "Imported into Global Leads and linked to this exact work run. No company was contacted." if work_run_id else "Imported into Global Leads. No company was contacted."}
     except (ValueError, TypeError) as exc:
         await db.rollback()
         return JSONResponse({"error": str(exc)}, 400)
