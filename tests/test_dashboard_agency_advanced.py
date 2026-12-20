@@ -283,10 +283,27 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    async def mutate_run_identity():
+        state=StateManager(db_path=str(advanced.DB))
+        async with state._connect() as db:
+            await db.execute("UPDATE agency_work_runs SET service_id=? WHERE id=?",(other_service_id,first_id))
+    with pytest.raises(aiosqlite.IntegrityError,match="identity is immutable"):
+        asyncio.run(mutate_run_identity())
+
     proposal_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"proposal","artifact_key":"service-a-proposal","record_id":proposal.json()["id"],
     })
     assert proposal_link.status_code==200
+    async def mutate_saved_artifact():
+        state=StateManager(db_path=str(advanced.DB))
+        async with state._connect() as db:
+            await db.execute(
+                "UPDATE agency_run_artifacts SET content_json='{}' WHERE run_id=? AND record_id=?",
+                (first_id,proposal.json()["id"]),
+            )
+    with pytest.raises(aiosqlite.IntegrityError,match="artifacts are immutable"):
+        asyncio.run(mutate_saved_artifact())
+
     wrong_proposal_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"proposal","artifact_key":"wrong-service-proposal","record_id":other_proposal.json()["id"],
     })
