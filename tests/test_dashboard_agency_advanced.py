@@ -294,6 +294,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
             "agency_client_id":advanced_env["client_id"],
             "agency_project_id":advanced_env["project_id"],
             "agency_client_service_id":assignment_a_id,
+            "agency_service_id":service_id,
             "agency_run_id":first_id,
         }
         with_attachment_id=await state.add_outbox_item(
