@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import sellbird.dashboard as dash
 import sellbird.agency_advanced as advanced
 import sellbird.agency_assets as assets
+import sellbird.agency_finance as finance
 from sellbird.models.company import Company
 from sellbird.models.client import Client
 from sellbird.models.project import Project
@@ -21,6 +22,7 @@ def advanced_env(tmp_path,monkeypatch):
     monkeypatch.setattr(dash,"DB_PATH",database)
     monkeypatch.setattr(advanced,"DB",database)
     monkeypatch.setattr(assets,"DB",database)
+    monkeypatch.setattr(finance,"DB",database)
     dash.token_store.configure(tmp_path/"data"/"dashboard-token")
     async def seed():
         state=StateManager(db_path=str(database))
@@ -197,6 +199,57 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert assignment_a.status_code==200
     assignment_a_id=assignment_a.json()["item"]["id"]
 
+    # Commercial artifacts must retain the exact assigned catalogue service.
+    proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "title":"Service A proposal",
+        "items":[{"description":"Research","quantity":1,"unit_price_minor":10000,"service_id":service_id}],
+    })
+    assert proposal.status_code==200
+
+    other_service=client.post("/api/agency/services",json={
+        "name":"Other service","category":"Automation","currency":"USD","price_minor":20000,
+    })
+    assert other_service.status_code==200
+    other_service_id=other_service.json()["item"]["id"]
+    other_assignment=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "service_id":other_service_id,
+    })
+    assert other_assignment.status_code==200
+    other_proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "title":"Other service proposal",
+        "items":[{"description":"Automation","quantity":1,"unit_price_minor":20000,"service_id":other_service_id}],
+    })
+    assert other_proposal.status_code==200
+
+    invoice=client.post("/api/agency/invoices",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "title":"Service A invoice",
+        "items":[{"description":"Research","quantity":1,"unit_price_minor":10000,"service_id":service_id}],
+    })
+    assert invoice.status_code==200
+    unassigned_invoice=client.post("/api/agency/invoices",json={
+        "client_id":advanced_env["other_client_id"],"project_id":advanced_env["other_project_id"],
+        "title":"Unassigned service invoice",
+        "items":[{"description":"Research","quantity":1,"unit_price_minor":10000,"service_id":service_id}],
+    })
+    assert unassigned_invoice.status_code==400
+
+    contract=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "proposal_id":proposal.json()["id"],"title":"Service A contract",
+        "currency":"USD","amount_minor":10000,
+    })
+    assert contract.status_code==200
+    wrong_contract=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "proposal_id":other_proposal.json()["id"],"title":"Other service contract",
+        "currency":"USD","amount_minor":20000,
+    })
+    assert wrong_contract.status_code==200
+
     assignment_b=client.post("/api/agency/client-services",json={
         "client_id":advanced_env["other_client_id"],
         "project_id":advanced_env["other_project_id"],
@@ -228,6 +281,28 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     first_id=first.json()["run"]["id"]
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
+
+    proposal_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"proposal","artifact_key":"service-a-proposal","record_id":proposal.json()["id"],
+    })
+    assert proposal_link.status_code==200
+    wrong_proposal_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"proposal","artifact_key":"wrong-service-proposal","record_id":other_proposal.json()["id"],
+    })
+    assert wrong_proposal_link.status_code==400
+    invoice_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"invoice","artifact_key":"service-a-invoice","record_id":invoice.json()["id"],
+    })
+    assert invoice_link.status_code==200
+    contract_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"contract","artifact_key":"service-a-contract","record_id":contract.json()["item"]["id"],
+    })
+    assert contract_link.status_code==200
+    wrong_contract_link=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"contract","artifact_key":"wrong-service-contract","record_id":wrong_contract.json()["item"]["id"],
+    })
+    assert wrong_contract_link.status_code==400
+
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==2
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
