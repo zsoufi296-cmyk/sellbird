@@ -6624,7 +6624,7 @@ async function addAgencyRunCost(runId){
  const amount=window.prompt('Cost amount (decimal, for example 0.025):');
  if(amount===null)return;
  const amountText=amount.trim();
- if(!/^(?:0|[1-9]\\d*)(?:\\.\\d{1,6})?$/.test(amountText)){
+ if(!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amountText)){
   showToast('Enter a non-negative decimal with up to six fractional digits.','error');return;
  }
  const currency=(window.prompt('Currency code (USD, EUR, GBP…):','USD')||'USD').trim().toUpperCase();
@@ -6645,8 +6645,8 @@ async function viewAgencyRunCosts(runId){
   showToast(failMsg(result,'Could not load this operation cost ledger.'),'error');return;
  }
  const totals=result.totals.length?result.totals.map(item=>item.currency+' '+item.amount).join(' · '):'No cost recorded';
- const entries=result.items.map(item=>item.created_at+' · '+item.provider+' · '+item.operation+' · '+item.currency+' '+item.amount).join('\\n');
- window.alert('This operation\\n'+totals+'\\n\\n'+(entries||'No cost events yet.'));
+ const entries=result.items.map(item=>item.created_at+' · '+item.provider+' · '+item.operation+' · '+item.currency+' '+item.amount).join('\n');
+ window.alert('This operation\n'+totals+'\n\n'+(entries||'No cost events yet.'));
 }
 function projectNamesForRun(projectId){
  const project=_agencyOps.projects.find(p=>p.id===projectId);return project?project.name:'Project';
