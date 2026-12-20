@@ -265,6 +265,17 @@ async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id:
             raise ValueError("work run not found")
         if work_run["status"] not in {"created","running"}:
             raise ValueError("work run is closed; discovery results cannot be attached")
+        prior_link = await (await db.execute(
+            "SELECT run_id FROM agency_cost_events WHERE source_run_id=?", (source_run_id,)
+        )).fetchone()
+        if prior_link:
+            prior_discovery = await (await db.execute(
+                "SELECT id,work_run_id FROM agency_discovery_runs WHERE id=?", (prior_link["run_id"],)
+            )).fetchone()
+            if prior_discovery and prior_discovery["work_run_id"] == work_run_id:
+                return {"discovery_run_id":prior_discovery["id"],"work_run_id":work_run_id,
+                        "companies":0,"artifact_created":False,"already_linked":True}
+            raise ValueError("this provider discovery run is already linked to a different client operation")
         rows = await (await db.execute(
             """SELECT DISTINCT c.id,c.name,c.domain,c.website,c.description,c.industry,
                       c.company_size,c.location,c.source,c.source_url,c.phone,c.external_id
