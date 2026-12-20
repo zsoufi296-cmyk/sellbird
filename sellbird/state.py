@@ -2781,7 +2781,7 @@ class StateManager:
                     row["client_id"] != values[0]
                     or row["project_id"] != values[1]
                     or row["client_service_id"] != values[2]
-                    or row["run_id"] != values[3]
+                    or row["run_id"] != values[4]
                     or row["run_client_id"] != values[0]
                     or row["run_project_id"] != values[1]
                     or row["run_service_id"] != values[2]
