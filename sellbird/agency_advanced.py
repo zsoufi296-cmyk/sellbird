@@ -301,6 +301,49 @@ async def dbopen():
   BEFORE UPDATE ON agency_run_artifacts
   BEGIN SELECT RAISE(ABORT,'run artifacts are immutable; append a new version instead'); END
  """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_terminal_immutable
+  BEFORE UPDATE ON agency_work_runs
+  WHEN OLD.status IN ('completed','failed','cancelled')
+  BEGIN SELECT RAISE(ABORT,'terminal work runs are immutable'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_transition_guard
+  BEFORE UPDATE OF status ON agency_work_runs
+  WHEN NOT (
+    (OLD.status='created' AND NEW.status IN ('created','running','failed','cancelled'))
+    OR (OLD.status='running' AND NEW.status IN ('completed','failed','cancelled'))
+  )
+  BEGIN SELECT RAISE(ABORT,'invalid work run status transition'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_completion_evidence
+  BEFORE UPDATE OF status ON agency_work_runs
+  WHEN NEW.status='completed' AND NOT (
+    (NEW.run_type='research' AND EXISTS(
+       SELECT 1 FROM agency_run_artifacts a WHERE a.run_id=NEW.id AND a.client_id=NEW.client_id
+        AND a.project_id=NEW.project_id AND a.client_service_id=NEW.client_service_id
+        AND a.service_id=NEW.service_id AND a.artifact_type IN ('research_report','research_brief')
+    ))
+    OR (NEW.run_type='website' AND EXISTS(
+       SELECT 1 FROM agency_run_artifacts a WHERE a.run_id=NEW.id AND a.client_id=NEW.client_id
+        AND a.project_id=NEW.project_id AND a.client_service_id=NEW.client_service_id
+        AND a.service_id=NEW.service_id AND a.artifact_type IN ('website','website_audit','prospect_demo')
+    ))
+    OR (NEW.run_type='automation' AND EXISTS(
+       SELECT 1 FROM agency_run_artifacts a WHERE a.run_id=NEW.id AND a.client_id=NEW.client_id
+        AND a.project_id=NEW.project_id AND a.client_service_id=NEW.client_service_id
+        AND a.service_id=NEW.service_id AND a.artifact_type='automation'
+    ))
+    OR (NEW.run_type='delivery' AND EXISTS(
+       SELECT 1 FROM agency_run_artifacts a WHERE a.run_id=NEW.id AND a.client_id=NEW.client_id
+        AND a.project_id=NEW.project_id AND a.client_service_id=NEW.client_service_id
+        AND a.service_id=NEW.service_id AND a.artifact_type IN ('website','proposal','invoice','contract','other')
+    ))
+    OR NEW.run_type='other'
+  )
+  BEGIN SELECT RAISE(ABORT,'work run completion requires an output artifact for its run type'); END
+ """)
  await d.commit()
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
