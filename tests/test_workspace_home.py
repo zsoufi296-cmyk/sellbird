@@ -269,3 +269,32 @@ def test_dashboard_config_fallback_uses_active_workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "_find_config_file", missing_config)
     with use_home(home):
         assert dash._resolve_config_file() == home.config_file
+
+
+@pytest.mark.asyncio
+async def test_dashboard_process_logs_use_active_workspace(monkeypatch, tmp_path):
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="self_hosted")
+    home.data_dir.mkdir(parents=True)
+    (home.data_dir / "sellbird.log").write_text("workspace log\n", encoding="utf-8")
+    monkeypatch.setattr(dash, "LOG_FILE", tmp_path / "unrelated.log")
+    (tmp_path / "unrelated.log").write_text("wrong workspace\n", encoding="utf-8")
+
+    with use_home(home):
+        assert await dash.get_sellbird_logs() == {"lines": ["workspace log"]}
+
+
+def test_dashboard_pid_check_uses_active_workspace(monkeypatch, tmp_path):
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="self_hosted")
+    home.data_dir.mkdir(parents=True)
+    (home.data_dir / "sellbird.pid").write_text("12345", encoding="utf-8")
+    monkeypatch.setattr(dash, "PID_FILE", tmp_path / "unrelated.pid")
+    monkeypatch.setattr(dash, "_sellbird_process", None)
+    monkeypatch.setattr(dash, "pid_alive", lambda pid: pid == 12345)
+    monkeypatch.setattr(dash, "loop_lock_held", lambda lock: True)
+
+    with use_home(home):
+        assert dash._check_sellbird_pid() == 12345
