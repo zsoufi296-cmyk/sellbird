@@ -122,6 +122,23 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     assert client.patch("/api/agency/milestones/missing",json={"status":"done"}).status_code==404
 
 
+def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_env):
+    # Initialize the proposal schema and its database-level ownership triggers.
+    assert client.get("/api/agency/proposals").status_code == 200
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="proposal project must belong to its client"):
+            connection.execute(
+                """INSERT INTO agency_proposals
+                   (id,client_id,project_id,title,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?)""",
+                ("cross-client-proposal",advanced_env["client_id"],
+                 advanced_env["other_project_id"],"Invalid cross-client proposal","now","now"),
+            )
+    finally:
+        connection.close()
+
+
 def test_contract_draft_review_manual_acceptance_and_immutability(client,advanced_env):
     created=client.post("/api/agency/contracts",json={
         "client_id":advanced_env["client_id"],
