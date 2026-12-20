@@ -1227,6 +1227,8 @@ async def create_agency_website(request: Request):
             return _refuse(str(exc), 404)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+        if not project_id:
+            project_id = run_context["project_id"]
     try:
         website = Website(
             project_id=project_id,
@@ -1306,6 +1308,8 @@ async def generate_agency_website(request: Request):
             return _refuse(str(exc), 404)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+        if not project_id:
+            project_id = run_context["project_id"]
     name = str(body.get("name") or brief["business_name"]).strip()[:180]
     slug = str(body.get("slug") or "").strip()
     model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
