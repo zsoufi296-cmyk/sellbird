@@ -113,7 +113,8 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     })
     assert mismatch.status_code==400
     missing=client.post("/api/agency/proposals",json={
-        "client_id":advanced_env["client_id"],"title":"Unknown service",
+        "client_id":advanced_env["client_id"],"project_id":advanced_env["project_id"],
+        "title":"Unknown service",
         "items":[{"description":"Work","unit_price_minor":100,"service_id":"missing"}],
     })
     assert missing.status_code==404
@@ -122,12 +123,36 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
     assert client.patch("/api/agency/milestones/missing",json={"status":"done"}).status_code==404
 
 
+
+def test_proposal_requires_project_and_database_rejects_unscoped_proposals(client,advanced_env):
+    missing=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "title":"Unscoped proposal",
+        "items":[{"description":"Work","quantity":1,"unit_price_minor":100}],
+    })
+    assert missing.status_code==400
+    assert "project_id is required" in missing.json()["error"]
+
+    assert client.get("/api/agency/proposals").status_code==200
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="proposal must reference a project belonging to its client"):
+            connection.execute(
+                """INSERT INTO agency_proposals
+                   (id,client_id,project_id,title,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?)""",
+                ("unscoped-proposal",advanced_env["client_id"],None,"Unscoped","now","now"),
+            )
+    finally:
+        connection.close()
+
+
 def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_env):
     # Initialize the proposal schema and its database-level ownership triggers.
     assert client.get("/api/agency/proposals").status_code == 200
     connection=sqlite3.connect(advanced.DB)
     try:
-        with pytest.raises(sqlite3.IntegrityError,match="proposal project must belong to its client"):
+        with pytest.raises(sqlite3.IntegrityError,match="proposal must reference a project belonging to its client"):
             connection.execute(
                 """INSERT INTO agency_proposals
                    (id,client_id,project_id,title,created_at,updated_at)
@@ -142,7 +167,7 @@ def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_
             ("valid-proposal",advanced_env["client_id"],advanced_env["project_id"],
              "Valid proposal","now","now"),
         )
-        with pytest.raises(sqlite3.IntegrityError,match="proposal project must belong to its client"):
+        with pytest.raises(sqlite3.IntegrityError,match="proposal must reference a project belonging to its client"):
             connection.execute(
                 "UPDATE agency_proposals SET project_id=? WHERE id=?",
                 (advanced_env["other_project_id"],"valid-proposal"),
