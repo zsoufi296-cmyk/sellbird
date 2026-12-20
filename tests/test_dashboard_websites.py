@@ -32,10 +32,10 @@ def website_env(tmp_path, monkeypatch):
         company_id = await state.add_company(Company(name="Acme", domain="acme.example"))
         client_id = await state.add_client(Client(company_id=company_id, status="active"))
         project_id = await state.add_project(Project(client_id=client_id, name="Website build"))
-        return project_id
+        return client_id, project_id
 
-    project_id = asyncio.run(seed())
-    return {"token": dash.token_store.get(), "project_id": project_id}
+    client_id, project_id = asyncio.run(seed())
+    return {"token": dash.token_store.get(), "client_id":client_id,"project_id": project_id}
 
 
 @pytest.fixture
@@ -359,17 +359,7 @@ def test_website_draft_is_bound_to_exact_website_run(client,website_env):
         assert result.status_code==200,result.text
         return result.json()["item"]["id"]
 
-    state=StateManager(db_path=str(advanced.DB))
-    own_client_id=asyncio.run(state.get_client_for_project(website_env["project_id"])) if hasattr(state,"get_client_for_project") else None
-    if not own_client_id:
-        # Resolve the project owner through the persistent state model.
-        async def get_owner():
-            async with state._connect() as db:
-                async with db.execute("SELECT client_id FROM agency_projects WHERE id=?",(website_env["project_id"],)) as cursor:
-                    row=await cursor.fetchone()
-                    return row[0]
-        own_client_id=asyncio.run(get_owner())
-
+    own_client_id=website_env["client_id"]
     assignment_a=assign(own_client_id,website_env["project_id"])
     assignment_b=assign(other_client_id,other_project_id)
 
