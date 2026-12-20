@@ -259,7 +259,7 @@ async def generate_prospect_demo(company_id: str, request: Request):
         )
         if run:
             from sellbird.agency_acquisition import _save_run_artifact
-            await _save_run_artifact(db,run,"prospect_demo",demo_id,"prospect-demo-v1",{
+            await _save_run_artifact(db,run,"prospect_demo",demo_id,f"prospect-demo-{demo_id}-v1",{
                 "demo_id":demo_id,"name":name,"model":model,"version":1,
                 "brief":brief,"project_data":project_data,
                 "note":"Private local concept demo. Nothing was published or sent.",
@@ -465,7 +465,7 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
         if run:
             from sellbird.agency_acquisition import _save_run_artifact
             await _save_run_artifact(db,run,"prospect_demo",version_id,
-                                     f"prospect-demo-v{version}",{
+                                     f"prospect-demo-{demo_id}-v{version}",{
                 "demo_id":demo_id,"version":version,"project_data":project_data,
                 "change_note":_clean(payload.get("change_note") or "Saved local demo revision",500),
             })
