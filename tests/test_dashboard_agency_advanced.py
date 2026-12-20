@@ -73,6 +73,7 @@ def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     })
     assert wrong_project.status_code==400
 
+    assert client.patch(f"/api/agency/services/{sid}",json={"active":True}).json()["success"] is True
     assignment=client.post("/api/agency/client-services",json={
         "client_id":client_id,"project_id":project,"service_id":sid
     })
