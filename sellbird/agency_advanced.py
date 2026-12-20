@@ -37,13 +37,13 @@ async def dbopen():
  CREATE INDEX IF NOT EXISTS idx_milestone_project ON agency_milestones(project_id,sort_order);
  CREATE TABLE IF NOT EXISTS agency_services(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT DEFAULT '',category TEXT DEFAULT '',currency TEXT DEFAULT 'USD',price_minor INTEGER DEFAULT 0,billing_type TEXT DEFAULT 'one_time',active INTEGER DEFAULT 1,created_at TEXT,updated_at TEXT);
  CREATE TABLE IF NOT EXISTS agency_proposals(id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES agency_clients(id),project_id TEXT REFERENCES agency_projects(id),title TEXT NOT NULL,status TEXT DEFAULT 'draft',currency TEXT DEFAULT 'USD',total_minor INTEGER DEFAULT 0,items_json TEXT DEFAULT '[]',notes TEXT DEFAULT '',valid_until TEXT DEFAULT '',created_at TEXT,updated_at TEXT);
- CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_insert
+ CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_required_insert
  BEFORE INSERT ON agency_proposals
  WHEN NEW.project_id IS NULL OR NOT EXISTS(
   SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
  )
  BEGIN SELECT RAISE(ABORT,'proposal must reference a project belonging to its client'); END;
- CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_update
+ CREATE TRIGGER IF NOT EXISTS trg_agency_proposal_project_required_update
  BEFORE UPDATE OF project_id,client_id ON agency_proposals
  WHEN NEW.project_id IS NULL OR NOT EXISTS(
   SELECT 1 FROM agency_projects p WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
