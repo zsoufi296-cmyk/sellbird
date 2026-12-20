@@ -157,7 +157,13 @@ async def _db():
     for table in run_owned_tables:
         columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
         if "work_run_id" not in columns:
-            await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+            try:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+            except aiosqlite.OperationalError:
+                # Another request may have completed the same additive migration.
+                columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+                if "work_run_id" not in columns:
+                    raise
         await db.execute(
             f"CREATE INDEX IF NOT EXISTS idx_{table}_work_run ON {table}(work_run_id, company_id, created_at DESC)"
         )
