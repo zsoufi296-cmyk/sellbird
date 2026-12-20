@@ -48,7 +48,8 @@ async def _db():
       current_version INTEGER NOT NULL DEFAULT 1,
       brief_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_company
       ON agency_prospect_demos(company_id, created_at DESC);
@@ -62,6 +63,16 @@ async def _db():
       UNIQUE(demo_id, version)
     );
     """)
+    columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_prospect_demos)")).fetchall()}
+    if "run_id" not in columns:
+        try:
+            await db.execute("ALTER TABLE agency_prospect_demos ADD COLUMN run_id TEXT NOT NULL DEFAULT ''")
+        except aiosqlite.OperationalError:
+            columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_prospect_demos)")).fetchall()}
+            if "run_id" not in columns:
+                raise
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run ON agency_prospect_demos(run_id,company_id,created_at DESC)")
+    await db.commit()
     return db
 
 
@@ -176,8 +187,15 @@ async def generate_prospect_demo(company_id: str, request: Request):
         payload = {}
     if not isinstance(payload, dict):
         return JSONResponse({"error": "request body must be an object"}, 400)
+    run_id = _clean(payload.get("run_id"), 64)
     db = await _db()
     try:
+        run = None
+        if run_id:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "delivery"})
+            if run_error:
+                return run_error
         company = await (await db.execute(
             "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
             (company_id,)
@@ -224,9 +242,9 @@ async def generate_prospect_demo(company_id: str, request: Request):
         name = f"{brief['business_name']} · Concept demo"
         await db.execute(
             """INSERT INTO agency_prospect_demos
-            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at)
-            VALUES(?,?,?,?, 'draft',1,?,?,?)""",
-            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp)
+            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at,run_id)
+            VALUES(?,?,?,?, 'draft',1,?,?,?,?)""",
+            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp,run_id)
         )
         await db.execute(
             """INSERT INTO agency_prospect_demo_versions
@@ -234,10 +252,17 @@ async def generate_prospect_demo(company_id: str, request: Request):
             VALUES(?,?,1,?,?,?)""",
             (version_id,demo_id,encoded,"Generated locally from the reviewed prospect brief",stamp)
         )
+        if run:
+            from sellbird.agency_acquisition import _save_run_artifact
+            await _save_run_artifact(db,run,"prospect_demo",demo_id,"prospect-demo-v1",{
+                "demo_id":demo_id,"name":name,"model":model,"version":1,
+                "brief":brief,"project_data":project_data,
+                "note":"Private local concept demo. Nothing was published or sent.",
+            })
         await db.commit()
         return {
             "success": True, "demo": {"id":demo_id,"company_id":company_id,"name":name,
-                "model":model,"status":"draft","current_version":1,"created_at":stamp},
+                "model":model,"status":"draft","current_version":1,"created_at":stamp,"run_id":run_id},
             "version": {"id":version_id,"version":1},
             "note":"Private local concept draft only. No hosting, publication, contact or external AI call occurred."
         }
