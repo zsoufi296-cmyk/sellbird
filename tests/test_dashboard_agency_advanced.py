@@ -385,7 +385,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
-    assert {x["artifact_type"] for x in first_artifacts}=={"attachment","research_report","message"}
+    assert {x["artifact_type"] for x in first_artifacts}=={"attachment","research_report","message","proposal","invoice","contract"}
     assert second_artifacts==[]
     saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
     assert saved_message["content"]["status"]=="draft"
