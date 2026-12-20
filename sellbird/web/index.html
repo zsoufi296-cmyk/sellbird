@@ -634,6 +634,7 @@
       <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client"><option value="">Choose a client…</option></select></div>
       <div class="form-group"><label class="form-label" for="proposal-project">Project (optional)</label><select class="form-input" id="proposal-project"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
+      <div class="form-group"><label class="form-label" for="proposal-run">Link to operation (optional)</label><select class="form-input" id="proposal-run"><option value="">No operation link</option></select></div>
     </div>
     <div id="proposal-lines">
       <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
@@ -663,6 +664,7 @@
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client"><option value="">Choose a client…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (optional)</label><select class="form-input" id="invoice-project"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-title">Invoice title</label><input class="form-input" id="invoice-title" maxlength="180" placeholder="Website delivery"></div>
+      <div class="form-group"><label class="form-label" for="invoice-run">Link to operation (optional)</label><select class="form-input" id="invoice-run"><option value="">No operation link</option></select></div>
     </div>
     <div id="invoice-lines">
       <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
@@ -687,6 +689,7 @@
       <div class="form-group"><label class="form-label" for="contract-project">Project (optional)</label><select class="form-input" id="contract-project"><option value="">No project</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="contract-title">Contract title</label><input class="form-input" id="contract-title" maxlength="180" placeholder="Website services agreement"></div>
       <div class="form-group"><label class="form-label" for="contract-amount">Amount (USD)</label><input class="form-input" id="contract-amount" type="number" min="0" step="0.01" placeholder="4500"></div>
+      <div class="form-group"><label class="form-label" for="contract-run">Link to operation (optional)</label><select class="form-input" id="contract-run"><option value="">No operation link</option></select></div>
     </div>
     <div class="form-group"><label class="form-label" for="contract-terms">Scope and terms</label><textarea class="form-input" id="contract-terms" maxlength="20000" rows="3" placeholder="Scope, deliverables, payment schedule and responsibilities"></textarea></div>
     <button class="btn btn-primary" id="contract-add" type="button" onclick="addAgencyContract()">Save contract draft</button>
@@ -749,6 +752,7 @@
         <input class="form-input" id="website-slug" maxlength="100" placeholder="acme-site">
       </div>
     </div>
+    <div class="form-group"><label class="form-label" for="website-run">Link to website operation (optional)</label><select class="form-input" id="website-run"><option value="">No operation link</option></select></div>
     <button class="btn btn-secondary" type="button" id="website-add" onclick="addAgencyWebsite()">Create blank website draft</button>
     <div class="subhead">Generate a website with a local AI model</div>
     <p class="muted">Uses Ollama on this computer only. No paid API key is needed, but Ollama and the selected model must already be installed. Generated copy is an editable draft and must be reviewed.</p>
@@ -776,6 +780,7 @@
     <div class="form-row">
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-client">Client</label><select class="form-input" id="asset-client" onchange="loadAgencyAssets()"><option value="">Choose a client…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-project">Project filter (optional)</label><select class="form-input" id="asset-project" onchange="loadAgencyAssets()"><option value="">All projects</option></select></div>
+      <div class="form-group"><label class="form-label" for="asset-run">Attach to operation (optional)</label><select class="form-input" id="asset-run"><option value="">No operation link</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="asset-file">File (PNG, JPEG, WEBP or PDF; max 8 MB)</label><input class="form-input" id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf"></div>
     </div>
     <div class="row-actions">
