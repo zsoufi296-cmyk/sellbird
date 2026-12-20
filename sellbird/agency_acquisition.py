@@ -344,7 +344,7 @@ async def list_global_lead_contacts(company_id: str):
             return JSONResponse({"error":"company not found"},404)
         rows = await (await db.execute(
             """SELECT id,first_name,last_name,title,seniority,department,email,
-                      email_status,phone,linkedin_url,source,source_url,status,
+                      email_verified,email_status,phone,linkedin_url,source,source_url,status,
                       created_at,updated_at
                FROM prospects WHERE company_id=? ORDER BY updated_at DESC LIMIT 200""",
             (company_id,)
