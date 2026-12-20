@@ -1919,3 +1919,15 @@ def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, 
         "operation": "late cost", "amount": "1", "currency": "USD", "work_run_id": run_a,
     })
     assert closed_cost.status_code == 409
+
+    async def direct_late_cost():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_cost_events
+                (id,run_id,provider,operation,currency,amount_micros,note,created_at,work_run_id)
+                VALUES('late-cost',NULL,'test','late cost','USD',1000000,'','2026-12-20',?)""",
+                (run_a,))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="costs can only be recorded"):
+        asyncio.run(direct_late_cost())
