@@ -84,6 +84,20 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_client
       ON agency_invoices(client_id, created_at DESC);
+    CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_project_insert
+    BEFORE INSERT ON agency_invoices
+    WHEN NEW.project_id IS NULL OR NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'invoice must reference a project belonging to its client'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_project_update
+    BEFORE UPDATE OF project_id,client_id ON agency_invoices
+    WHEN NEW.project_id IS NULL OR NOT EXISTS(
+      SELECT 1 FROM agency_projects p
+      WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
+    )
+    BEGIN SELECT RAISE(ABORT,'invoice must reference a project belonging to its client'); END;
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_status
       ON agency_invoices(status, currency);
     """)
@@ -189,14 +203,15 @@ async def create_invoice(request: Request):
     try:
         if not await _exists(db, "agency_clients", client_id):
             return JSONResponse({"error": "client not found"}, 404)
-        if project_id:
-            row = await (await db.execute(
-                "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
-            )).fetchone()
-            if not row:
-                return JSONResponse({"error": "project not found"}, 404)
-            if row["client_id"] != client_id:
-                return JSONResponse({"error": "project does not belong to this client"}, 400)
+        if not project_id:
+            return JSONResponse({"error": "project_id is required for every invoice"}, 400)
+        row = await (await db.execute(
+            "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error": "project not found"}, 404)
+        if row["client_id"] != client_id:
+            return JSONResponse({"error": "project does not belong to this client"}, 400)
         if proposal_id:
             proposal_table = await (await db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"
