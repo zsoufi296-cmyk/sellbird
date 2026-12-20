@@ -19,11 +19,14 @@ permissions:
 jobs:
   cla:
     runs-on: ubuntu-latest
+    # This repository is a personal fork. The CLA belongs to the upstream
+    # Voyage Studios project and must only be enforced in the upstream repository.
     if: >-
-      (github.event_name == 'pull_request_target') ||
-      (github.event.issue.pull_request &&
-        (github.event.comment.body == 'recheck' ||
-         github.event.comment.body == 'I have read the Sellbird CLA and I agree to it.'))
+      github.repository == 'ethanplusai/sellbird' &&
+      ((github.event_name == 'pull_request_target') ||
+       (github.event.issue.pull_request &&
+         (github.event.comment.body == 'recheck' ||
+          github.event.comment.body == 'I have read the Sellbird CLA and I agree to it.')))
     steps:
       - uses: contributor-assistant/github-action@v2.6.1
         env:
