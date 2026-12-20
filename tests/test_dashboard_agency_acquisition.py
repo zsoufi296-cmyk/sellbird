@@ -1,5 +1,6 @@
 """Evidence-led agency acquisition API tests. All company data is fictional."""
 import asyncio
+import aiosqlite
 import csv
 import io
 import sqlite3
@@ -1730,6 +1731,19 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
     assert "A two only service" in personalized_a2.json()["report_text"]
     assert "A one only service" not in personalized_a2.json()["report_text"]
 
+    async def direct_cross_company_evidence():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_company_observations
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES('wrong-company-fact',?,'leak','foreign','test','https://other.example',1.0,
+                       '2026-12-20T00:00:00','2026-12-20T00:00:00',?)""",
+                (acquisition_env["other_company_id"],run_a1["id"]))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+        asyncio.run(direct_cross_company_evidence())
+
     assert client.post(
         f"/api/agency/work-runs/{run_a1['id']}/artifacts",
         json={"artifact_type": "lead_decision", "record_id": decision_a2.json()["id"]},
@@ -1757,6 +1771,18 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
     )
     assert late_write.status_code == 409
 
+    async def direct_late_evidence():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_company_observations
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES('late-closed-fact',?,'late','late','test','https://existing.example',1.0,
+                       '2026-12-20T00:00:00','2026-12-20T00:00:00',?)""",
+                (acquisition_env["company_id"],run_a1["id"]))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+        asyncio.run(direct_late_evidence())
 
 
 def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquisition_env, monkeypatch):
