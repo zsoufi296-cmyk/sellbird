@@ -1867,6 +1867,18 @@ def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquis
     demo = generated.json()["demo"]
     assert demo["run_id"] == run["id"]
 
+    async def mutate_demo_owner():
+        db = await prospect_demos._db()
+        try:
+            await db.execute(
+                "UPDATE agency_prospect_demos SET run_id='' WHERE id=?",
+                (demo["id"],),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="prospect demo ownership is immutable"):
+        asyncio.run(mutate_demo_owner())
+
     listed = client.get(f"/api/agency/leads/{company_id}/demos?run_id={run['id']}")
     assert [item["id"] for item in listed.json()["items"]] == [demo["id"]]
     artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
