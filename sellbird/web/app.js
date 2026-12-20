@@ -6631,6 +6631,9 @@ async function assignAgencyRunService(){
  await loadAgencyRunWorkspace();
 }
 async function createAgencyWorkRun(){
+ const button=document.getElementById('run-create');
+ if(button?.disabled)return;
+ if(button)button.disabled=true;
  const client_id=document.getElementById('run-client')?.value||'';
  const project_id=document.getElementById('run-project')?.value||'';
  const client_service_id=document.getElementById('run-assignment')?.value||'';
@@ -6639,10 +6642,11 @@ async function createAgencyWorkRun(){
  const query=document.getElementById('run-query')?.value.trim()||'';
  if(!client_id||!project_id||!client_service_id||!title){showToast('Choose a client, project and assigned service, then enter an operation title.','error');return;}
  const result=await api('/api/agency/work-runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,client_service_id,run_type,title,query})});
- if(!result||!result.run){showToast(failMsg(result,'Could not create this operation.'),'error');return;}
+ if(!result||!result.run){if(button)button.disabled=false;showToast(failMsg(result,'Could not create this operation.'),'error');return;}
  document.getElementById('run-title').value='';
  document.getElementById('run-query').value='';
  showToast('A separate operation was created for this client.','success');
+ if(button)button.disabled=false;
  await loadAgencyRunWorkspace();
 }
 async function runAgencyResearchPipeline(runId,companyId){
