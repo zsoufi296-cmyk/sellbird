@@ -655,17 +655,24 @@ async def create_run_artifact(run_id:str,r:Request):
  if len(content_json.encode("utf-8"))>500000:
   return JSONResponse({"error":"artifact content exceeds 500 KB"},413)
  if artifact_type=="message":
-  recipient=clean(content.get("recipient_email"),254)
-  subject=clean(content.get("subject"),250)
+  recipient_raw=content.get("recipient_email")
+  subject_raw=content.get("subject")
   body=content.get("body")
-  if not _EMAIL_RE.fullmatch(recipient) or not subject or not isinstance(body,str) or not body.strip():
+  if (not isinstance(recipient_raw,str) or len(recipient_raw)>254
+      or not isinstance(subject_raw,str) or len(subject_raw)>250
+      or not isinstance(body,str) or len(body)>30000):
+   return JSONResponse({"error":"recipient_email, subject or body exceeds its allowed length or has an invalid type"},400)
+  recipient=recipient_raw.strip().lower()
+  subject=subject_raw.strip()
+  if not _EMAIL_RE.fullmatch(recipient) or not subject or not body.strip():
    return JSONResponse({"error":"message drafts require a valid recipient_email, subject and body"},400)
   attachment_ids=content.get("attachment_ids",[])
-  if not isinstance(attachment_ids,list) or len(attachment_ids)>20 or any(not isinstance(x,str) or not x.strip() for x in attachment_ids):
-   return JSONResponse({"error":"attachment_ids must be a list of at most 20 artifact IDs"},400)
+  if (not isinstance(attachment_ids,list) or len(attachment_ids)>20
+      or any(not isinstance(x,str) or not x or len(x)>64 or x!=x.strip() for x in attachment_ids)):
+   return JSONResponse({"error":"attachment_ids must be a list of at most 20 valid artifact IDs"},400)
   if len(set(attachment_ids))!=len(attachment_ids):
    return JSONResponse({"error":"duplicate message attachment IDs are not allowed"},400)
-  content={**content,"recipient_email":recipient,"subject":subject,"body":body[:30000],"attachment_ids":attachment_ids,"status":"draft"}
+  content={**content,"recipient_email":recipient,"subject":subject,"body":body.strip(),"attachment_ids":attachment_ids,"status":"draft"}
   content_json=json.dumps(content,ensure_ascii=False,separators=(",",":"))
  d=await dbopen()
  try:
