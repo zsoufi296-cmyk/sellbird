@@ -119,11 +119,13 @@ def _normalize_items(items):
         subtotal += line_total
         if subtotal > 999999999999:
             raise ValueError("invoice total is too large")
+        service_id = _clean(item.get("service_id"),64)
         normalized.append({
             "description": description,
             "quantity": str(quantity),
             "unit_price_minor": unit_minor,
             "line_total_minor": line_total,
+            "service_id": service_id or None,
         })
     return normalized, subtotal
 
@@ -190,6 +192,36 @@ async def create_invoice(request: Request):
                 return JSONResponse({"error": "project not found"}, 404)
             if row["client_id"] != client_id:
                 return JSONResponse({"error": "project does not belong to this client"}, 400)
+        for line in items:
+            service_id = line.get("service_id") or ""
+            if not service_id:
+                continue  # Legacy/general invoice line; it cannot be attached to a service-specific run.
+            if not project_id:
+                return JSONResponse({"error":"a project must be selected when invoice lines are tied to catalogue services"},400)
+            try:
+                service = await (await db.execute(
+                    "SELECT id,currency,active FROM agency_services WHERE id=?",
+                    (service_id,),
+                )).fetchone()
+            except aiosqlite.OperationalError:
+                return JSONResponse({"error":"service catalogue is not initialized"},409)
+            if not service:
+                return JSONResponse({"error":"invoice line references an unknown service"},404)
+            if not service["active"]:
+                return JSONResponse({"error":"inactive services cannot be added to new invoice lines"},400)
+            if service["currency"] != currency:
+                return JSONResponse({"error":"invoice line service currency does not match invoice currency"},400)
+            if project_id:
+                try:
+                    assigned = await (await db.execute(
+                        """SELECT 1 FROM agency_client_services
+                           WHERE client_id=? AND project_id=? AND service_id=? AND active=1""",
+                        (client_id,project_id,service_id),
+                    )).fetchone()
+                except aiosqlite.OperationalError:
+                    return JSONResponse({"error":"client service assignments are not initialized"},409)
+                if not assigned:
+                    return JSONResponse({"error":"invoice line service is not assigned to this client project"},400)
         if proposal_id:
             proposal_table = await (await db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"
@@ -197,17 +229,29 @@ async def create_invoice(request: Request):
             if not proposal_table:
                 return JSONResponse({"error": "proposal not found"}, 404)
             row = await (await db.execute(
-                "SELECT id,client_id,project_id,currency FROM agency_proposals WHERE id=?",
+                "SELECT id,client_id,project_id,currency,items_json FROM agency_proposals WHERE id=?",
                 (proposal_id,)
             )).fetchone()
             if not row:
                 return JSONResponse({"error": "proposal not found"}, 404)
             if row["client_id"] != client_id:
                 return JSONResponse({"error": "proposal does not belong to this client"}, 400)
+            if row["project_id"] and not project_id:
+                return JSONResponse({"error": "the proposal's delivery project must be selected on the invoice"}, 400)
             if project_id and row["project_id"] and row["project_id"] != project_id:
                 return JSONResponse({"error": "proposal belongs to a different project"}, 400)
             if row["currency"] != currency:
                 return JSONResponse({"error": "proposal currency does not match invoice currency"}, 400)
+            try:
+                proposal_lines=json.loads(row["items_json"])
+            except (TypeError,ValueError):
+                return JSONResponse({"error":"proposal line items are unreadable"},400)
+            if not isinstance(proposal_lines,list) or any(not isinstance(item,dict) for item in proposal_lines):
+                return JSONResponse({"error":"proposal line items are malformed"},400)
+            proposal_services={_clean(item.get("service_id"),64) for item in proposal_lines}
+            invoice_services={_clean(item.get("service_id"),64) for item in items}
+            if proposal_services != invoice_services:
+                return JSONResponse({"error":"invoice line services must match the linked proposal services"},400)
 
         invoice_id = _id()
         stamp = _now()

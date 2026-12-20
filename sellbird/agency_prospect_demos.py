@@ -48,7 +48,8 @@ async def _db():
       current_version INTEGER NOT NULL DEFAULT 1,
       brief_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_company
       ON agency_prospect_demos(company_id, created_at DESC);
@@ -62,6 +63,39 @@ async def _db():
       UNIQUE(demo_id, version)
     );
     """)
+    columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_prospect_demos)")).fetchall()}
+    if "run_id" not in columns:
+        try:
+            await db.execute("ALTER TABLE agency_prospect_demos ADD COLUMN run_id TEXT NOT NULL DEFAULT ''")
+        except aiosqlite.OperationalError:
+            columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_prospect_demos)")).fetchall()}
+            if "run_id" not in columns:
+                raise
+    await db.execute("CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run ON agency_prospect_demos(run_id,company_id,created_at DESC)")
+    work_runs = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
+    )).fetchone()
+    if work_runs:
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_scope
+            BEFORE INSERT ON agency_prospect_demos
+            WHEN NEW.run_id!='' AND NOT EXISTS(
+                SELECT 1 FROM agency_work_runs r
+                JOIN agency_clients c ON c.id=r.client_id
+                WHERE r.id=NEW.run_id AND r.subject_company_id=NEW.company_id
+                  AND c.company_id=NEW.company_id
+                  AND r.run_type IN ('website','delivery')
+                  AND r.status IN ('created','running')
+            )
+            BEGIN SELECT RAISE(ABORT,'prospect demo must belong to an open website or delivery run for this company'); END
+        """)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_prospect_demo_run_immutable
+            BEFORE UPDATE OF company_id,run_id ON agency_prospect_demos
+            WHEN OLD.company_id!=NEW.company_id OR OLD.run_id!=NEW.run_id
+            BEGIN SELECT RAISE(ABORT,'prospect demo ownership is immutable'); END
+        """)
+    await db.commit()
     return db
 
 
@@ -176,8 +210,15 @@ async def generate_prospect_demo(company_id: str, request: Request):
         payload = {}
     if not isinstance(payload, dict):
         return JSONResponse({"error": "request body must be an object"}, 400)
+    run_id = _clean(payload.get("run_id"), 64)
     db = await _db()
     try:
+        run = None
+        if run_id:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "delivery"})
+            if run_error:
+                return run_error
         company = await (await db.execute(
             "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
             (company_id,)
@@ -220,13 +261,18 @@ async def generate_prospect_demo(company_id: str, request: Request):
 
     db = await _db()
     try:
+        if run_id:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "delivery"})
+            if run_error:
+                return run_error
         demo_id, version_id, stamp = _id(), _id(), _now()
         name = f"{brief['business_name']} · Concept demo"
         await db.execute(
             """INSERT INTO agency_prospect_demos
-            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at)
-            VALUES(?,?,?,?, 'draft',1,?,?,?)""",
-            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp)
+            (id,company_id,name,model,status,current_version,brief_json,created_at,updated_at,run_id)
+            VALUES(?,?,?,?, 'draft',1,?,?,?,?)""",
+            (demo_id,company_id,name,model,json.dumps(brief,ensure_ascii=False),stamp,stamp,run_id)
         )
         await db.execute(
             """INSERT INTO agency_prospect_demo_versions
@@ -234,10 +280,17 @@ async def generate_prospect_demo(company_id: str, request: Request):
             VALUES(?,?,1,?,?,?)""",
             (version_id,demo_id,encoded,"Generated locally from the reviewed prospect brief",stamp)
         )
+        if run:
+            from sellbird.agency_acquisition import _save_run_artifact
+            await _save_run_artifact(db,run,"prospect_demo",demo_id,f"prospect-demo-{demo_id}-v1",{
+                "demo_id":demo_id,"name":name,"model":model,"version":1,
+                "brief":brief,"project_data":project_data,
+                "note":"Private local concept demo. Nothing was published or sent.",
+            })
         await db.commit()
         return {
             "success": True, "demo": {"id":demo_id,"company_id":company_id,"name":name,
-                "model":model,"status":"draft","current_version":1,"created_at":stamp},
+                "model":model,"status":"draft","current_version":1,"created_at":stamp,"run_id":run_id},
             "version": {"id":version_id,"version":1},
             "note":"Private local concept draft only. No hosting, publication, contact or external AI call occurred."
         }
@@ -246,13 +299,13 @@ async def generate_prospect_demo(company_id: str, request: Request):
 
 
 @router.get("/leads/{company_id}/demos")
-async def list_prospect_demos(company_id: str):
+async def list_prospect_demos(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at "
-            "FROM agency_prospect_demos WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
-            (company_id,)
+            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at,run_id "
+            "FROM agency_prospect_demos WHERE company_id=? AND (?='' OR run_id=?) ORDER BY created_at DESC LIMIT 50",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         return {"items":[dict(row) for row in rows]}
     finally:
@@ -410,10 +463,18 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
     try:
         await db.execute("BEGIN IMMEDIATE")
         demo = await (await db.execute(
-            "SELECT id,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
+            "SELECT id,company_id,run_id,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
         )).fetchone()
         if not demo:
             return JSONResponse({"error":"demo not found"},404)
+        run = None
+        if demo["run_id"]:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(
+                db, demo["company_id"], demo["run_id"], {"website", "delivery"}
+            )
+            if run_error:
+                return JSONResponse({"error":"the demo's linked client run is closed; create a new run before revising it"},409)
         version = int(demo["current_version"]) + 1
         version_id, stamp = _id(), _now()
         await db.execute(
@@ -424,6 +485,13 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
             "UPDATE agency_prospect_demos SET current_version=?,updated_at=? WHERE id=?",
             (version,stamp,demo_id)
         )
+        if run:
+            from sellbird.agency_acquisition import _save_run_artifact
+            await _save_run_artifact(db,run,"prospect_demo",version_id,
+                                     f"prospect-demo-{demo_id}-v{version}",{
+                "demo_id":demo_id,"version":version,"project_data":project_data,
+                "change_note":_clean(payload.get("change_note") or "Saved local demo revision",500),
+            })
         await db.commit()
         return {"success":True,"version":{"id":version_id,"version":version},
                 "note":"Saved a private local revision. Nothing was published."}

@@ -93,7 +93,8 @@ async def _db():
       fact_type TEXT NOT NULL, value_text TEXT NOT NULL DEFAULT '',
       value_num REAL, source_name TEXT NOT NULL DEFAULT '',
       evidence_url TEXT NOT NULL DEFAULT '', confidence REAL NOT NULL,
-      observed_at TEXT NOT NULL, created_at TEXT NOT NULL
+      observed_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_obs_company
       ON agency_company_observations(company_id, observed_at DESC);
@@ -102,14 +103,15 @@ async def _db():
       website TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft',
       score INTEGER, findings_json TEXT NOT NULL DEFAULT '[]',
       summary TEXT NOT NULL DEFAULT '', evidence_json TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL, run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_audits_company
       ON agency_website_audits(company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_lead_decisions (
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       decision TEXT NOT NULL, score INTEGER NOT NULL, reasons_json TEXT NOT NULL,
-      rules_version TEXT NOT NULL, created_at TEXT NOT NULL
+      rules_version TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_decisions_company
       ON agency_lead_decisions(company_id, created_at DESC);
@@ -117,13 +119,15 @@ async def _db():
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       service_recommendation TEXT NOT NULL, report_text TEXT NOT NULL,
       message_draft TEXT NOT NULL, follow_up_draft TEXT NOT NULL,
-      evidence_json TEXT NOT NULL, created_at TEXT NOT NULL
+      evidence_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_agency_personalization_company
       ON agency_personalization_drafts(company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_research_briefs (
       id TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
       version INTEGER NOT NULL, brief_json TEXT NOT NULL, created_at TEXT NOT NULL,
+      run_id TEXT NOT NULL DEFAULT '',
       UNIQUE(company_id, version)
     );
     CREATE INDEX IF NOT EXISTS idx_agency_research_company
@@ -133,7 +137,8 @@ async def _db():
       provider TEXT NOT NULL DEFAULT 'manual', operation TEXT NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD', amount_micros INTEGER NOT NULL,
       note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
-      source_run_id TEXT NOT NULL DEFAULT ''
+      source_run_id TEXT NOT NULL DEFAULT '',
+      work_run_id TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS agency_discovery_run_items (
       id TEXT PRIMARY KEY,
@@ -148,6 +153,13 @@ async def _db():
       ON agency_discovery_run_items(company_id, imported_at DESC);
     """)
     cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+    if "work_run_id" not in cost_columns:
+        try:
+            await db.execute("ALTER TABLE agency_cost_events ADD COLUMN work_run_id TEXT NOT NULL DEFAULT ''")
+        except aiosqlite.OperationalError:
+            cost_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_cost_events)")).fetchall()}
+            if "work_run_id" not in cost_columns:
+                raise
     if "source_run_id" not in cost_columns:
         try:
             await db.execute("ALTER TABLE agency_cost_events ADD COLUMN source_run_id TEXT NOT NULL DEFAULT ''")
@@ -157,7 +169,131 @@ async def _db():
             if "source_run_id" not in cost_columns:
                 raise
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_agency_cost_source_run ON agency_cost_events(source_run_id) WHERE source_run_id != ''")
+    # Additive run lineage keeps older company-wide records readable while new
+    # client-specific research artifacts are tied to an exact work_run_id.
+    for table in (
+        "agency_company_observations", "agency_website_audits",
+        "agency_lead_decisions", "agency_personalization_drafts",
+        "agency_research_briefs",
+    ):
+        columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+        if "run_id" not in columns:
+            try:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN run_id TEXT NOT NULL DEFAULT ''")
+            except aiosqlite.OperationalError:
+                columns = {row[1] for row in await (await db.execute(f"PRAGMA table_info({table})")).fetchall()}
+                if "run_id" not in columns:
+                    raise
+        await db.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_{table}_run ON {table}(run_id,company_id,created_at DESC)"
+        )
+    # Enforce work-run lineage in SQLite itself, not only in API handlers.
+    work_runs = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_work_runs'"
+    )).fetchone()
+    if work_runs:
+        run_columns = {row[1] for row in await (await db.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
+        if not {"subject_company_id","service_id"}.issubset(run_columns):
+            # Commit this connection's additive DDL before opening the separate
+            # run-schema migrator connection; otherwise SQLite can retain a
+            # write lock and the nested upgrade waits on its own caller.
+            await db.commit()
+            # Upgrade the earlier run foundation before installing triggers
+            # which reference the explicit company and catalogue service IDs.
+            from sellbird.agency_advanced import dbopen as _upgrade_agency_run_schema
+            upgraded_db = await _upgrade_agency_run_schema()
+            await upgraded_db.close()
+        for table in (
+            "agency_company_observations", "agency_website_audits",
+            "agency_lead_decisions", "agency_personalization_drafts",
+            "agency_research_briefs",
+        ):
+            scope_predicate = """NOT EXISTS(
+                SELECT 1 FROM agency_work_runs r
+                JOIN agency_clients c ON c.id=r.client_id
+                WHERE r.id=NEW.run_id
+                  AND r.subject_company_id=NEW.company_id
+                  AND c.company_id=NEW.company_id
+                  AND r.run_type IN ('research','website')
+                  AND r.status IN ('created','running')
+            )"""
+            await db.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS trg_{table}_run_scope
+                BEFORE INSERT ON {table}
+                WHEN NEW.run_id!='' AND {scope_predicate}
+                BEGIN SELECT RAISE(ABORT,'research evidence must belong to an open work run for this company'); END
+            """)
+            await db.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS trg_{table}_run_scope_update
+                BEFORE UPDATE OF run_id,company_id ON {table}
+                WHEN (OLD.run_id!=NEW.run_id OR OLD.company_id!=NEW.company_id)
+                  AND (NEW.run_id='' OR {scope_predicate})
+                BEGIN SELECT RAISE(ABORT,'research evidence ownership is immutable and must remain within an open work run'); END
+            """)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_cost_work_run_open
+            BEFORE INSERT ON agency_cost_events
+            WHEN NEW.work_run_id!='' AND NOT EXISTS(
+                SELECT 1 FROM agency_work_runs
+                WHERE id=NEW.work_run_id AND status IN ('created','running')
+            )
+            BEGIN SELECT RAISE(ABORT,'client work-run costs can only be recorded while the run is open'); END
+        """)
+        await db.execute("""
+            CREATE TRIGGER IF NOT EXISTS trg_agency_cost_work_run_open_update
+            BEFORE UPDATE OF work_run_id ON agency_cost_events
+            WHEN OLD.work_run_id!='' AND NEW.work_run_id!=OLD.work_run_id
+            BEGIN SELECT RAISE(ABORT,'client work-run cost ownership is immutable'); END
+        """)
+    await db.commit()
     return db
+
+
+
+
+async def _validate_client_work_run(db, company_id: str, run_id: str,
+                                    allowed_types: set[str]):
+    """Resolve a client run only when it targets this exact company's identity."""
+    run_id = _clean(run_id, 64)
+    if not run_id:
+        return None, None
+    try:
+        row = await (await db.execute(
+            """SELECT r.*,c.company_id AS linked_company_id
+               FROM agency_work_runs r
+               JOIN agency_clients c ON c.id=r.client_id
+               WHERE r.id=?""",
+            (run_id,),
+        )).fetchone()
+    except aiosqlite.OperationalError:
+        return None, JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
+    if not row:
+        return None, JSONResponse({"error": "client work run not found"}, 404)
+    if row["subject_company_id"] != company_id or row["linked_company_id"] != company_id:
+        return None, JSONResponse({"error": "this company does not belong to the selected client work run"}, 400)
+    if row["run_type"] not in allowed_types:
+        return None, JSONResponse({"error": "this operation type is not allowed for the selected work run"}, 400)
+    if row["status"] not in {"created", "running"}:
+        return None, JSONResponse({"error": "the selected work run is already closed"}, 409)
+    return row, None
+
+
+async def _save_run_artifact(db, run, artifact_type: str, record_id: str,
+                             artifact_key: str, content: dict):
+    """Attach a persisted acquisition output to its exact client/service/run."""
+    await db.execute(
+        """INSERT INTO agency_run_artifacts
+           (id,run_id,client_id,project_id,client_service_id,service_id,
+            artifact_type,artifact_key,record_id,content_json,created_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            _id(), run["id"], run["client_id"], run["project_id"],
+            run["client_service_id"], run["service_id"], artifact_type,
+            artifact_key, record_id,
+            json.dumps(content, ensure_ascii=False, separators=(",", ":")),
+            _now(),
+        ),
+    )
 
 
 def _lead_dict(row):
@@ -266,7 +402,7 @@ async def list_global_lead_contacts(company_id: str):
             return JSONResponse({"error":"company not found"},404)
         rows = await (await db.execute(
             """SELECT id,first_name,last_name,title,seniority,department,email,
-                      email_status,phone,linkedin_url,source,source_url,status,
+                      email_verified,email_status,phone,linkedin_url,source,source_url,status,
                       created_at,updated_at
                FROM prospects WHERE company_id=? ORDER BY updated_at DESC LIMIT 200""",
             (company_id,)
@@ -577,10 +713,14 @@ async def import_global_leads(request: Request):
 
 
 @router.post("/leads/{company_id}/research")
-async def build_company_research_brief(company_id: str):
-    """Synthesize existing sourced observations and audits; no web or AI calls."""
+async def build_company_research_brief(company_id: str, run_id: str = ""):
+    """Synthesize evidence for one company and, when supplied, one exact client run."""
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"research", "website"})
+        if run_error:
+            return run_error
+        scoped = bool(run)
         await db.execute("BEGIN IMMEDIATE")
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
@@ -593,20 +733,28 @@ async def build_company_research_brief(company_id: str):
         agency_rows = await (await db.execute(
             """SELECT fact_type,value_text,value_num,confidence,source_name,
                       evidence_url AS source_url,observed_at
-               FROM agency_company_observations WHERE company_id=?""",
-            (company_id,)
+               FROM agency_company_observations WHERE company_id=?
+                 AND (? = 0 OR run_id=?)""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchall()
         core_rows = await (await db.execute(
             """SELECT signal_code AS fact_type,value_text,value_num,confidence,
                       collector AS source_name,evidence_url AS source_url,observed_at
-               FROM observations WHERE company_id=? AND prospect_id=''""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                 AND (? = 0 OR run_id=?)""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchall()
         audit = await (await db.execute(
             """SELECT website,findings_json,created_at FROM agency_website_audits
-               WHERE company_id=? ORDER BY created_at DESC LIMIT 1""",
-            (company_id,)
+               WHERE company_id=? AND (? = 0 OR run_id=?)
+               ORDER BY created_at DESC LIMIT 1""",
+            (company_id, int(scoped), run_id if scoped else "")
         )).fetchone()
+        if scoped and not agency_rows and not core_rows and not audit:
+            await db.rollback()
+            return JSONResponse({
+                "error":"this client work run has no sourced observations or website audit; record evidence before generating a research brief"
+            },409)
         contact_row = await (await db.execute(
             "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
         )).fetchone()
@@ -625,11 +773,16 @@ async def build_company_research_brief(company_id: str):
         stamp = _now()
         await db.execute(
             """INSERT INTO agency_research_briefs
-            (id,company_id,version,brief_json,created_at) VALUES(?,?,?,?,?)""",
-            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp)
+            (id,company_id,version,brief_json,created_at,run_id) VALUES(?,?,?,?,?,?)""",
+            (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp,run_id if scoped else "")
         )
+        if run:
+            await _save_run_artifact(
+                db, run, "research_brief", brief_id, f"research-brief-v{version}",
+                {"brief": brief, "company_id": company_id, "version": version},
+            )
         await db.commit()
-        return {"brief_id":brief_id,"version":version,**brief}
+        return {"brief_id":brief_id,"version":version,"run_id":run_id if scoped else "",**brief}
     except Exception:
         await db.rollback()
         raise
@@ -638,13 +791,14 @@ async def build_company_research_brief(company_id: str):
 
 
 @router.get("/leads/{company_id}/research")
-async def get_company_research_brief(company_id: str):
+async def get_company_research_brief(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         row = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 1""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,run_id FROM agency_research_briefs
+               WHERE company_id=? AND (?='' OR run_id=?)
+               ORDER BY version DESC LIMIT 1""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchone()
         if not row:
             return JSONResponse({"error":"research brief not found"},404)
@@ -652,13 +806,13 @@ async def get_company_research_brief(company_id: str):
             brief = json.loads(row["brief_json"])
         except (TypeError,ValueError):
             return JSONResponse({"error":"saved research brief is unreadable"},500)
-        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],**brief}
+        return {"brief_id":row["id"],"version":row["version"],"created_at":row["created_at"],"run_id":row["run_id"],**brief}
     finally:
         await db.close()
 
 
 @router.get("/leads/{company_id}/research/versions")
-async def list_company_research_versions(company_id: str):
+async def list_company_research_versions(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         company = await (await db.execute(
@@ -667,9 +821,9 @@ async def list_company_research_versions(company_id: str):
         if not company:
             return JSONResponse({"error":"company not found"},404)
         rows = await (await db.execute(
-            """SELECT id,version,brief_json,created_at FROM agency_research_briefs
-               WHERE company_id=? ORDER BY version DESC LIMIT 50""",
-            (company_id,)
+            """SELECT id,version,brief_json,created_at,run_id FROM agency_research_briefs
+               WHERE company_id=? AND (?='' OR run_id=?) ORDER BY version DESC LIMIT 50""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         items = []
         for row in rows:
@@ -680,7 +834,7 @@ async def list_company_research_versions(company_id: str):
             except (TypeError,ValueError):
                 brief = {}
             items.append({
-                "brief_id":row["id"],"version":row["version"],
+                "brief_id":row["id"],"version":row["version"],"run_id":row["run_id"],
                 "created_at":row["created_at"],
                 "summary":_clean(brief.get("summary"),500),
                 "audit_status":_clean(brief.get("audit_status"),24),
@@ -753,18 +907,20 @@ async def list_lead_sources(company_id: str):
 
 
 @router.get("/leads/{company_id}/observations")
-async def list_observations(company_id: str):
+async def list_observations(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT * FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 500",
-            (company_id,)
+            """SELECT * FROM agency_company_observations WHERE company_id=?
+               AND (?='' OR run_id=?) ORDER BY observed_at DESC LIMIT 500""",
+            (company_id, _clean(run_id,64), _clean(run_id,64))
         )).fetchall()
         core_rows = await (await db.execute(
             """SELECT id,signal_code AS fact_type,value_text,value_num,collector AS source_name,
                       evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 500""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                 AND (?='' OR run_id=?) ORDER BY observed_at DESC LIMIT 500""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         items = [{**dict(row), "origin":"agency"} for row in rows]
         items.extend({**dict(row), "origin":"sellbird_signal"} for row in core_rows)
@@ -777,6 +933,7 @@ async def list_observations(company_id: str):
 @router.post("/leads/{company_id}/observations")
 async def add_observation(company_id: str, request: Request):
     payload = await request.json()
+    run_id = _clean(payload.get("run_id"), 64)
     try:
         fact_type = _clean(payload.get("fact_type"), 80)
         source_name = _clean(payload.get("source_name"), 120)
@@ -801,13 +958,16 @@ async def add_observation(company_id: str, request: Request):
         exists = await (await db.execute("SELECT id FROM companies WHERE id=?", (company_id,))).fetchone()
         if not exists:
             return JSONResponse({"error": "company not found"}, 404)
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"research", "website"})
+        if run_error:
+            return run_error
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_company_observations
-            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (item_id,company_id,fact_type,value_text,value_num,_clean(payload.get("source_name"),120),
-             evidence_url,confidence,observed_at,_now())
+             evidence_url,confidence,observed_at,_now(),run_id)
         )
         await db.commit()
         return {"id": item_id, "success": True}
@@ -818,6 +978,7 @@ async def add_observation(company_id: str, request: Request):
 @router.post("/leads/{company_id}/audits")
 async def save_website_audit(company_id: str, request: Request):
     payload = await request.json()
+    run_id = _clean(payload.get("run_id"), 64)
     findings = payload.get("findings", [])
     evidence = payload.get("evidence", [])
     if not isinstance(findings, list) or len(findings) > 200 or not isinstance(evidence, list) or len(evidence) > 200:
@@ -862,16 +1023,25 @@ async def save_website_audit(company_id: str, request: Request):
         registered_site = company["website"] or company["domain"] or ""
         if registered_site and _domain(registered_site) != _domain(website):
             return JSONResponse({"error":"audit website does not match the company's recorded domain"},400)
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "research"})
+        if run_error:
+            return run_error
         audit_id = _id()
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'recorded',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,run_id)
+            VALUES(?,?,?,'recorded',?,?,?,?,?,?)""",
             (audit_id,company_id,website,int(score) if score is not None else None,
              json.dumps(normalized_findings,ensure_ascii=False),
              _clean(payload.get("summary"),4000),
-             json.dumps(normalized_evidence,ensure_ascii=False),_now())
+             json.dumps(normalized_evidence,ensure_ascii=False),_now(),run_id)
         )
+        if run:
+            await _save_run_artifact(db,run,"website_audit",audit_id,f"website-audit-{audit_id}",{
+                "website":website,"score":int(score) if score is not None else None,
+                "findings":normalized_findings,"summary":_clean(payload.get("summary"),4000),
+                "evidence":normalized_evidence,
+            })
         await db.commit()
         return {"id": audit_id, "success": True, "status": "recorded",
                 "note": "Audit evidence recorded; this endpoint does not crawl or fetch the website."}
@@ -880,12 +1050,13 @@ async def save_website_audit(company_id: str, request: Request):
 
 
 @router.get("/leads/{company_id}/audits")
-async def list_website_audits(company_id: str):
+async def list_website_audits(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT * FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_website_audits WHERE company_id=?
+               AND (?='' OR run_id=?) ORDER BY created_at DESC LIMIT 100""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         items = []
         for row in rows:
@@ -923,23 +1094,30 @@ def _observation_is_fresh(observed_at) -> bool:
 
 
 @router.post("/leads/{company_id}/evaluate")
-async def evaluate_lead(company_id: str):
+async def evaluate_lead(company_id: str, run_id: str = ""):
     """Deterministic, explainable v1 rules. AI may advise later, never override gates."""
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"research", "website"})
+        if run_error:
+            return run_error
+        scoped = bool(run)
         company = await (await db.execute(
             "SELECT id,name,website,industry,location FROM companies WHERE id=?", (company_id,)
         )).fetchone()
         if not company:
             return JSONResponse({"error": "company not found"}, 404)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,value_num,confidence,observed_at FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC",
-            (company_id,)
+            """SELECT fact_type,value_text,value_num,confidence,observed_at
+               FROM agency_company_observations WHERE company_id=?
+                AND (?=0 OR run_id=?) ORDER BY observed_at DESC""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchall()
         core_observations = await (await db.execute(
             """SELECT signal_code AS fact_type,value_text,value_num,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                 AND (?=0 OR run_id=?) ORDER BY observed_at DESC""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchall()
         # Repeated scans/runs update the evidence timeline, not the score by
         # multiplying the same signal. Keep only the latest fact per code.
@@ -963,9 +1141,14 @@ async def evaluate_lead(company_id: str):
             if confidence >= 0.7:
                 credible_observations.append(item)
         audit = await (await db.execute(
-            "SELECT score,findings_json,created_at FROM agency_website_audits WHERE company_id=? ORDER BY created_at DESC LIMIT 1",
-            (company_id,)
+            """SELECT score,findings_json,created_at FROM agency_website_audits
+               WHERE company_id=? AND (?=0 OR run_id=?) ORDER BY created_at DESC LIMIT 1""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchone()
+        if scoped and not observations and not core_observations and not audit:
+            return JSONResponse({
+                "error":"this client work run has no sourced observations or website audit; qualification cannot be evidence-based"
+            },409)
         score, reasons = 0, []
         if company["website"]:
             score += 15; reasons.append({"rule":"has_website","points":15,"evidence":"Website recorded"})
@@ -1029,11 +1212,22 @@ async def evaluate_lead(company_id: str):
             decision = "review"
         decision_id = _id()
         await db.execute(
-            "INSERT INTO agency_lead_decisions(id,company_id,decision,score,reasons_json,rules_version,created_at) VALUES(?,?,?,?,?,?,?)",
-            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),LEAD_RULES_VERSION,_now())
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,run_id)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (decision_id,company_id,decision,score,json.dumps(reasons,ensure_ascii=False),
+             LEAD_RULES_VERSION,_now(),run_id if scoped else "")
         )
+        if run:
+            await _save_run_artifact(db,run,"lead_decision",decision_id,f"lead-decision-{decision_id}",{
+                "decision":decision,"score":score,"reasons":reasons,
+                "rules_version":LEAD_RULES_VERSION,
+                "fresh_observation_count":len(fresh_observations),
+                "stale_observation_count":stale_observation_count,
+            })
         await db.commit()
-        return {"id":decision_id,"company_id":company_id,"decision":decision,"score":score,
+        return {"id":decision_id,"company_id":company_id,"run_id":run_id if scoped else "",
+                "decision":decision,"score":score,
                 "reasons":reasons,"rules_version":LEAD_RULES_VERSION,
                 "fresh_observation_count":len(fresh_observations),
                 "stale_observation_count":stale_observation_count,
@@ -1043,12 +1237,13 @@ async def evaluate_lead(company_id: str):
 
 
 @router.get("/leads/{company_id}/decisions")
-async def list_lead_decisions(company_id: str):
+async def list_lead_decisions(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT * FROM agency_lead_decisions WHERE company_id=? ORDER BY created_at DESC LIMIT 100",
-            (company_id,)
+            """SELECT * FROM agency_lead_decisions WHERE company_id=?
+               AND (?='' OR run_id=?) ORDER BY created_at DESC LIMIT 100""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         return {"items":[{**dict(row),"reasons":json.loads(row["reasons_json"])} for row in rows]}
     finally:
@@ -1072,19 +1267,37 @@ async def record_discovery_cost(request: Request):
         if not operation:
             raise ValueError("operation is required")
         run_id = _clean(payload.get("run_id"),64)
+        work_run_id = _clean(payload.get("work_run_id"),64)
+        if run_id and work_run_id:
+            raise ValueError("a cost event must belong to either a global discovery run or one client work run, not both")
     except (ValueError,TypeError,InvalidOperation) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
     try:
         if run_id and not await (await db.execute("SELECT id FROM agency_discovery_runs WHERE id=?",(run_id,))).fetchone():
             return JSONResponse({"error":"discovery run not found"},404)
+        if work_run_id:
+            try:
+                work_run = await (await db.execute(
+                    "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+                )).fetchone()
+            except aiosqlite.OperationalError:
+                return JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
+            if not work_run:
+                return JSONResponse({"error":"client work run not found"},404)
+            if work_run["status"] not in {"created","running"}:
+                return JSONResponse({"error":"costs cannot be added to a closed client work run"},409)
         item_id = _id()
         await db.execute(
-            "INSERT INTO agency_cost_events(id,run_id,provider,operation,currency,amount_micros,note,created_at) VALUES(?,?,?,?,?,?,?,?)",
-            (item_id,run_id or None,_clean(payload.get("provider","manual"),80),operation,currency,micros,_clean(payload.get("note"),500),_now())
+            """INSERT INTO agency_cost_events
+               (id,run_id,provider,operation,currency,amount_micros,note,created_at,work_run_id)
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (item_id,run_id or None,_clean(payload.get("provider","manual"),80),operation,
+             currency,micros,_clean(payload.get("note"),500),_now(),work_run_id)
         )
         await db.commit()
-        return {"id":item_id,"amount":str(amount),"currency":currency,"success":True}
+        return {"id":item_id,"amount":str(amount),"currency":currency,
+                "work_run_id":work_run_id,"success":True}
     finally:
         await db.close()
 
@@ -1625,9 +1838,12 @@ def _analyse_html(final_url: str, html: str, elapsed_ms: int, byte_count: int):
 
 
 @router.post("/leads/{company_id}/scan")
-async def scan_company_website(company_id: str):
+async def scan_company_website(company_id: str, run_id: str = ""):
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "research"})
+        if run_error:
+            return run_error
         company = await (await db.execute(
             "SELECT id,name,website,domain FROM companies WHERE id=?", (company_id,)
         )).fetchone()
@@ -1649,16 +1865,19 @@ async def scan_company_website(company_id: str):
 
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "research"})
+        if run_error:
+            return run_error
         audit_id = _id()
         evidence = report.pop("evidence")
         skipped_pages = report.pop("skipped_pages")
         await db.execute(
             """INSERT INTO agency_website_audits
-            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at)
-            VALUES(?,?,?,'scanned',?,?,?,?,?)""",
+            (id,company_id,website,status,score,findings_json,summary,evidence_json,created_at,run_id)
+            VALUES(?,?,?,'scanned',?,?,?,?,?,?)""",
             (audit_id,company_id,report["pages"][0]["url"],report["score"],
              json.dumps(report["findings"],ensure_ascii=False),report["summary"],
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),_now(),run_id)
         )
         metrics = report["metrics"]
         observations = [
@@ -1671,13 +1890,21 @@ async def scan_company_website(company_id: str):
         for fact_type,value,confidence in observations:
             await db.execute(
                 """INSERT INTO agency_company_observations
-                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (_id(),company_id,fact_type,value,"safe_public_site_scanner",
-                 report["pages"][0]["url"],confidence,_now(),_now())
+                 report["pages"][0]["url"],confidence,_now(),_now(),run_id)
             )
+        if run:
+            await _save_run_artifact(db,run,"website_audit",audit_id,"website-audit",{
+                "website":report["pages"][0]["url"],"score":report["score"],
+                "summary":report["summary"],"findings":report["findings"],
+                "metrics":report["metrics"],"pages":report["pages"],
+                "evidence":evidence,"skipped_pages":skipped_pages,
+            })
         await db.commit()
-        return {"audit_id":audit_id,"company_id":company_id,"status":"scanned",
+        return {"audit_id":audit_id,"company_id":company_id,"run_id":run_id,
+                "status":"scanned",
                 "robots_checked":True,"http_status":report["pages"][0]["http_status"],**report,
                 "skipped_pages":skipped_pages,
                 "safety":"Up to five same-origin public HTML pages only. robots.txt was checked for each page; public IP pinning, same-host redirects, HTTPS downgrade protection, standard ports, bounded response sizes and per-request deadlines remain enforced. No scripts, assets, forms, login pages or private-network targets were accessed."}
@@ -1880,10 +2107,14 @@ async def list_cohort_members(cohort_id: str, snapshot_id: str = ""):
 # Human-review personalization draft endpoints follow the saved-cohort API above.
 
 @router.post("/leads/{company_id}/personalize")
-async def create_lead_personalization(company_id: str):
-    """Create editable local drafts from recorded evidence; never sends anything."""
+async def create_lead_personalization(company_id: str, run_id: str = ""):
+    """Create editable drafts from only the evidence stored in this client work run."""
     db = await _db()
     try:
+        run, run_error = await _validate_client_work_run(db, company_id, run_id, {"research", "website"})
+        if run_error:
+            return run_error
+        scoped = bool(run)
         company = await (await db.execute(
             "SELECT id,name,website,industry,location,description FROM companies WHERE id=?",
             (company_id,)
@@ -1891,24 +2122,32 @@ async def create_lead_personalization(company_id: str):
         if not company:
             return JSONResponse({"error":"company not found"},404)
         observations = await (await db.execute(
-            "SELECT fact_type,value_text,evidence_url,confidence,observed_at "
-            "FROM agency_company_observations WHERE company_id=? ORDER BY observed_at DESC LIMIT 30",
-            (company_id,)
+            """SELECT fact_type,value_text,evidence_url,confidence,observed_at
+               FROM agency_company_observations WHERE company_id=?
+                AND (?=0 OR run_id=?) ORDER BY observed_at DESC LIMIT 30""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchall()
         core_observations = await (await db.execute(
             """SELECT signal_code AS fact_type,value_text,value_num,evidence_url,confidence,observed_at
-               FROM observations WHERE company_id=? AND prospect_id='' ORDER BY observed_at DESC LIMIT 30""",
-            (company_id,)
+               FROM observations WHERE company_id=? AND prospect_id=''
+                AND (?=0 OR run_id=?) ORDER BY observed_at DESC LIMIT 30""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchall()
         audit = await (await db.execute(
-            "SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT score,summary,findings_json,evidence_json,created_at FROM agency_website_audits
+               WHERE company_id=? AND (?=0 OR run_id=?) ORDER BY created_at DESC LIMIT 1""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchone()
         decision = await (await db.execute(
-            "SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions "
-            "WHERE company_id=? ORDER BY created_at DESC LIMIT 1", (company_id,)
+            """SELECT decision,score,reasons_json,rules_version FROM agency_lead_decisions
+               WHERE company_id=? AND (?=0 OR run_id=?) ORDER BY created_at DESC LIMIT 1""",
+            (company_id,int(scoped),run_id if scoped else "")
         )).fetchone()
         facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
+        if scoped and not facts and not audit and not decision:
+            return JSONResponse({
+                "error":"this client work run has no sourced observations, audit or qualification decision; personalization is unavailable"
+            },409)
         # Keep every fact in the evidence ledger, but only let reasonably
         # confident observations drive a commercial recommendation.
         actionable_types = {
@@ -1966,14 +2205,21 @@ async def create_lead_personalization(company_id: str):
         item_id = _id()
         await db.execute(
             """INSERT INTO agency_personalization_drafts
-            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",
+            (id,company_id,service_recommendation,report_text,message_draft,follow_up_draft,evidence_json,created_at,run_id)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
             (item_id,company_id,service,report,message,followup,
-             json.dumps(evidence,ensure_ascii=False),_now())
+             json.dumps(evidence,ensure_ascii=False),_now(),run_id if scoped else "")
         )
+        if run:
+            await _save_run_artifact(db,run,"personalization",item_id,f"personalization-{item_id}",{
+                "service_recommendation":service,"report_text":report,
+                "message_draft":message,"follow_up_draft":followup,
+                "evidence":evidence,"decision":dict(decision) if decision else None,
+            })
         await db.commit()
         return {
-            "id":item_id,"company_id":company_id,"service_recommendation":service,
+            "id":item_id,"company_id":company_id,"run_id":run_id if scoped else "",
+            "service_recommendation":service,
             "report_text":report,"message_draft":message,"follow_up_draft":followup,
             "evidence":evidence,"decision":dict(decision) if decision else None,
             "note":"Saved as editable drafts only. Nothing was sent and no prospect was contacted."
@@ -1983,13 +2229,46 @@ async def create_lead_personalization(company_id: str):
 
 
 @router.get("/leads/{company_id}/personalizations")
-async def list_lead_personalizations(company_id: str):
+async def list_lead_personalizations(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT * FROM agency_personalization_drafts WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
-            (company_id,)
+            """SELECT * FROM agency_personalization_drafts WHERE company_id=?
+               AND (?='' OR run_id=?) ORDER BY created_at DESC LIMIT 50""",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         return {"items":[{**dict(row),"evidence":json.loads(row["evidence_json"])} for row in rows]}
+    finally:
+        await db.close()
+
+
+@router.get("/work-runs/{run_id}/costs")
+async def list_client_work_run_costs(run_id: str):
+    db = await _db()
+    try:
+        try:
+            run = await (await db.execute(
+                "SELECT id,client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",
+                (run_id,),
+            )).fetchone()
+        except aiosqlite.OperationalError:
+            return JSONResponse({"error":"client work-run storage is not initialized or needs migration"},409)
+        if not run:
+            return JSONResponse({"error":"client work run not found"},404)
+        rows = await (await db.execute(
+            """SELECT id,provider,operation,currency,amount_micros,note,created_at
+               FROM agency_cost_events WHERE work_run_id=? ORDER BY created_at,id""",
+            (run_id,),
+        )).fetchall()
+        totals = await (await db.execute(
+            """SELECT currency,COUNT(*) AS event_count,SUM(amount_micros) AS amount_micros
+               FROM agency_cost_events WHERE work_run_id=? GROUP BY currency ORDER BY currency""",
+            (run_id,),
+        )).fetchall()
+        return {
+            "run_id":run_id,
+            "items":[{**dict(row),"amount":str(Decimal(row["amount_micros"])/Decimal(1_000_000))} for row in rows],
+            "totals":[{**dict(row),"amount":str(Decimal(row["amount_micros"] or 0)/Decimal(1_000_000))} for row in totals],
+        }
     finally:
         await db.close()

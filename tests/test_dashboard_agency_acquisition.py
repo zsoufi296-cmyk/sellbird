@@ -1,5 +1,6 @@
 """Evidence-led agency acquisition API tests. All company data is fictional."""
 import asyncio
+import aiosqlite
 import csv
 import io
 import sqlite3
@@ -9,11 +10,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sellbird.agency_acquisition as acquisition
+import sellbird.agency_advanced as advanced
 import sellbird.agency_prospect_demos as prospect_demos
 import sellbird.agency_sales_pipeline as sales_pipeline
 from sellbird.agents.research import ResearchAgent
 import sellbird.dashboard as dash
 from sellbird.models.company import Company
+from sellbird.models.client import Client
+from sellbird.models.project import Project
 from sellbird.models.conversation import Conversation
 from sellbird.state import StateManager
 
@@ -34,6 +38,7 @@ def acquisition_env(tmp_path, monkeypatch):
     database = tmp_path / "data" / "sellbird.db"
     monkeypatch.setattr(dash, "DB_PATH", database)
     monkeypatch.setattr(acquisition, "DB", database)
+    monkeypatch.setattr(advanced, "DB", database)
     monkeypatch.setattr(prospect_demos, "DB", database)
     monkeypatch.setattr(sales_pipeline, "DB", database)
     dash.token_store.configure(tmp_path / "data" / "dashboard-token")
@@ -41,13 +46,28 @@ def acquisition_env(tmp_path, monkeypatch):
     async def seed():
         state = StateManager(db_path=str(database))
         await state.init_db()
-        return await state.add_company(Company(
+        company_id = await state.add_company(Company(
             name="Existing Fictional Studio", domain="existing.example",
             website="https://existing.example", industry="Consulting"
         ))
+        other_company_id = await state.add_company(Company(
+            name="Other Fictional Studio", domain="other.example",
+            website="https://other.example", industry="Consulting"
+        ))
+        client_id = await state.add_client(Client(company_id=company_id, status="active"))
+        project_id = await state.add_project(Project(client_id=client_id, name="Client A project"))
+        other_client_id = await state.add_client(Client(company_id=other_company_id, status="active"))
+        other_project_id = await state.add_project(Project(client_id=other_client_id, name="Client B project"))
+        return company_id, other_company_id, client_id, project_id, other_client_id, other_project_id
 
-    company_id = asyncio.run(seed())
-    return {"token": dash.token_store.get(), "company_id": company_id}
+    (company_id, other_company_id, client_id, project_id,
+     other_client_id, other_project_id) = asyncio.run(seed())
+    return {
+        "token": dash.token_store.get(), "company_id": company_id,
+        "other_company_id": other_company_id, "client_id": client_id,
+        "project_id": project_id, "other_client_id": other_client_id,
+        "other_project_id": other_project_id,
+    }
 
 
 @pytest.fixture
@@ -1614,3 +1634,357 @@ def test_import_batch_does_not_erase_an_existing_provider_identity(client):
     assert response.status_code == 400
     assert "different external_id" in response.json()["error"]
     assert client.get("/api/agency/leads?q=Identity").json()["items"] == []
+
+
+
+def test_client_run_research_evaluation_and_personalization_are_isolated(client, acquisition_env):
+    # One reusable service can be assigned separately to different clients.
+    service = client.post("/api/agency/services", json={
+        "name": "Research and audit", "category": "Research",
+        "currency": "USD", "price_minor": 12000,
+    })
+    assert service.status_code == 200
+    service_id = service.json()["item"]["id"]
+
+    def assign(client_id, project_id):
+        response = client.post("/api/agency/client-services", json={
+            "client_id": client_id, "project_id": project_id, "service_id": service_id,
+        })
+        assert response.status_code == 200
+        return response.json()["item"]["id"]
+
+    assignment_a = assign(acquisition_env["client_id"], acquisition_env["project_id"])
+    assignment_b = assign(acquisition_env["other_client_id"], acquisition_env["other_project_id"])
+
+    def create_run(client_id, project_id, assignment_id, title):
+        response = client.post("/api/agency/work-runs", json={
+            "client_id": client_id, "project_id": project_id,
+            "client_service_id": assignment_id,
+            "run_type": "research", "title": title,
+        })
+        assert response.status_code == 200
+        return response.json()["run"]
+
+    run_a1 = create_run(acquisition_env["client_id"], acquisition_env["project_id"], assignment_a, "A research one")
+    run_a2 = create_run(acquisition_env["client_id"], acquisition_env["project_id"], assignment_a, "A research two")
+    run_b = create_run(acquisition_env["other_client_id"], acquisition_env["other_project_id"], assignment_b, "B research")
+    assert run_a1["subject_company_id"] == acquisition_env["company_id"]
+    assert run_a1["service_id"] == service_id
+    assert run_a2["id"] != run_a1["id"]
+
+    wrong_owner = client.post(f"/api/agency/leads/{acquisition_env['company_id']}/research?run_id={run_b['id']}")
+    assert wrong_owner.status_code == 400
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/research?run_id={run_b['id']}"
+    ).status_code == 409
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/evaluate?run_id={run_b['id']}"
+    ).status_code == 409
+    assert client.post(
+        f"/api/agency/leads/{acquisition_env['other_company_id']}/personalize?run_id={run_b['id']}"
+    ).status_code == 409
+
+    def add_fact(run, value):
+        response = client.post(f"/api/agency/leads/{run['subject_company_id']}/observations", json={
+            "run_id": run["id"], "fact_type": "service_focus",
+            "value_text": value, "source_name": "Fictional verified project brief",
+            "evidence_url": "https://existing.example/services", "confidence": 0.95,
+        })
+        assert response.status_code == 200
+
+    add_fact(run_a1, "A one only service")
+    add_fact(run_a2, "A two only service")
+    add_fact(run_b, "B private service")
+
+    audit = client.post(f"/api/agency/leads/{acquisition_env['company_id']}/audits", json={
+        "run_id": run_a1["id"], "website": "https://existing.example",
+        "score": 61, "summary": "Audit from operation A1",
+        "findings": [{"category": "conversion", "severity": "medium",
+                      "title": "A1 finding", "detail": "A1-only observation"}],
+        "evidence": [{"url": "https://existing.example/contact",
+                      "description": "Public contact page"}],
+    })
+    assert audit.status_code == 200
+
+    brief_a1 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/research?run_id={run_a1['id']}"
+    )
+    brief_a2 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/research?run_id={run_a2['id']}"
+    )
+    assert brief_a1.status_code == 200 and brief_a2.status_code == 200
+    assert [x["value"] for x in brief_a1.json()["verified_facts"]] == ["A one only service"]
+    assert [x["value"] for x in brief_a2.json()["verified_facts"]] == ["A two only service"]
+    assert brief_a1.json()["audit_status"] == "fresh"
+    assert brief_a2.json()["audit_status"] == "missing"
+
+    decision_a1 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/evaluate?run_id={run_a1['id']}"
+    )
+    decision_a2 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/evaluate?run_id={run_a2['id']}"
+    )
+    assert decision_a1.status_code == 200 and decision_a2.status_code == 200
+    assert decision_a1.json()["run_id"] == run_a1["id"]
+    assert decision_a2.json()["run_id"] == run_a2["id"]
+
+    personalized_a1 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/personalize?run_id={run_a1['id']}"
+    )
+    personalized_a2 = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/personalize?run_id={run_a2['id']}"
+    )
+    assert personalized_a1.status_code == 200 and personalized_a2.status_code == 200
+    assert "A one only service" in personalized_a1.json()["report_text"]
+    assert "A two only service" not in personalized_a1.json()["report_text"]
+    assert "A two only service" in personalized_a2.json()["report_text"]
+    assert "A one only service" not in personalized_a2.json()["report_text"]
+
+    async def direct_cross_company_evidence():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_company_observations
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES('wrong-company-fact',?,'leak','foreign','test','https://other.example',1.0,
+                       '2026-12-20T00:00:00','2026-12-20T00:00:00',?)""",
+                (acquisition_env["other_company_id"],run_a1["id"]))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+        asyncio.run(direct_cross_company_evidence())
+
+    async def mutate_fact_owner():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_company_observations SET company_id=? WHERE run_id=?",
+                (acquisition_env["other_company_id"],run_a1["id"]),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence ownership is immutable"):
+        asyncio.run(mutate_fact_owner())
+
+    async def detach_fact_from_run():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_company_observations SET run_id='' WHERE run_id=?",
+                (run_a1["id"],),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence ownership is immutable"):
+        asyncio.run(detach_fact_from_run())
+
+    assert client.post(
+        f"/api/agency/work-runs/{run_a1['id']}/artifacts",
+        json={"artifact_type": "lead_decision", "record_id": decision_a2.json()["id"]},
+    ).status_code == 400
+
+    artifacts_a1 = client.get(f"/api/agency/work-runs/{run_a1['id']}/artifacts").json()["items"]
+    artifacts_a2 = client.get(f"/api/agency/work-runs/{run_a2['id']}/artifacts").json()["items"]
+    artifacts_b = client.get(f"/api/agency/work-runs/{run_b['id']}/artifacts").json()["items"]
+    assert {x["artifact_type"] for x in artifacts_a1} == {
+        "research_brief", "website_audit", "lead_decision", "personalization"
+    }
+    assert {x["artifact_type"] for x in artifacts_a2} == {
+        "research_brief", "lead_decision", "personalization"
+    }
+    assert artifacts_b == []
+
+    running = client.patch(f"/api/agency/work-runs/{run_a1['id']}", json={"status": "running"})
+    assert running.status_code == 200
+    completed = client.patch(f"/api/agency/work-runs/{run_a1['id']}", json={"status": "completed"})
+    assert completed.status_code == 200
+    late_write = client.post(
+        f"/api/agency/leads/{acquisition_env['company_id']}/observations",
+        json={"run_id": run_a1["id"], "fact_type": "late", "value_text": "late",
+              "source_name": "test", "confidence": 1.0},
+    )
+    assert late_write.status_code == 409
+
+    async def direct_late_evidence():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_company_observations
+                (id,company_id,fact_type,value_text,source_name,evidence_url,confidence,observed_at,created_at,run_id)
+                VALUES('late-closed-fact',?,'late','late','test','https://existing.example',1.0,
+                       '2026-12-20T00:00:00','2026-12-20T00:00:00',?)""",
+                (acquisition_env["company_id"],run_a1["id"]))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+        asyncio.run(direct_late_evidence())
+
+
+def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquisition_env, monkeypatch):
+    company_id = acquisition_env["company_id"]
+    monkeypatch.setattr(prospect_demos.site_generator, "generate_site_copy", lambda brief, model: {
+        "headline": "Private run-specific concept",
+        "subheadline": "A private draft for one exact client operation.",
+        "about": "This content is generated only for the selected run.",
+        "services": ["Consulting"],
+        "cta": "Request information",
+        "contact_heading": "Discuss your goals",
+    })
+    service = client.post("/api/agency/services", json={
+        "name": "Website concept", "category": "Website",
+        "currency": "USD", "price_minor": 15000,
+    })
+    assert service.status_code == 200
+    assignment = client.post("/api/agency/client-services", json={
+        "client_id": acquisition_env["client_id"],
+        "project_id": acquisition_env["project_id"],
+        "service_id": service.json()["item"]["id"],
+    })
+    assert assignment.status_code == 200
+    run_response = client.post("/api/agency/work-runs", json={
+        "client_id": acquisition_env["client_id"],
+        "project_id": acquisition_env["project_id"],
+        "client_service_id": assignment.json()["item"]["id"],
+        "run_type": "website", "title": "Private concept demo",
+    })
+    assert run_response.status_code == 200
+    run = run_response.json()["run"]
+
+    wrong_run = client.post(f"/api/agency/work-runs", json={
+        "client_id": acquisition_env["other_client_id"],
+        "project_id": acquisition_env["other_project_id"],
+        "client_service_id": assignment.json()["item"]["id"],
+        "run_type": "website", "title": "Cross-client demo attempt",
+    })
+    assert wrong_run.status_code == 400
+
+    generated = client.post(f"/api/agency/leads/{company_id}/demos/generate", json={
+        "run_id": run["id"],
+        "industry": "Consulting",
+        "description": "A consultancy providing strategy and implementation support.",
+        "services": ["Consulting"],
+        "contact_email": "hello@acme.example",
+    })
+    assert generated.status_code == 200
+    demo = generated.json()["demo"]
+    assert demo["run_id"] == run["id"]
+
+    async def mutate_demo_owner():
+        db = await prospect_demos._db()
+        try:
+            await db.execute(
+                "UPDATE agency_prospect_demos SET run_id='' WHERE id=?",
+                (demo["id"],),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="prospect demo ownership is immutable"):
+        asyncio.run(mutate_demo_owner())
+
+    listed = client.get(f"/api/agency/leads/{company_id}/demos?run_id={run['id']}")
+    assert [item["id"] for item in listed.json()["items"]] == [demo["id"]]
+    artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
+    assert [item["artifact_type"] for item in artifacts] == ["prospect_demo"]
+
+    version = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": [{"name": "Home", "component": {
+            "tagName": "main", "components": [
+                {"tagName": "h1", "components": [{"type": "textnode", "content": "Revised"}]}
+            ],
+        }}]},
+        "change_note": "Client-specific revision",
+    })
+    assert version.status_code == 200
+    run_artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
+    assert {item["artifact_type"] for item in run_artifacts} == {"prospect_demo"}
+    assert len(run_artifacts) == 2
+
+    assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "running"}).status_code == 200
+    assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "completed"}).status_code == 200
+    late_revision = client.post(f"/api/agency/demos/{demo['id']}/versions", json={
+        "project_data": {"pages": [{"name": "Home", "component": {"tagName": "main"}}]},
+    })
+    assert late_revision.status_code == 409
+
+
+
+def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, acquisition_env):
+    service = client.post("/api/agency/services", json={
+        "name": "Metered research", "category": "Research",
+        "currency": "USD", "price_minor": 100,
+    })
+    assert service.status_code == 200
+    service_id = service.json()["item"]["id"]
+
+    def make_run(client_id, project_id, title):
+        assignment = client.post("/api/agency/client-services", json={
+            "client_id": client_id, "project_id": project_id, "service_id": service_id,
+        })
+        assert assignment.status_code == 200
+        response = client.post("/api/agency/work-runs", json={
+            "client_id": client_id, "project_id": project_id,
+            "client_service_id": assignment.json()["item"]["id"],
+            "run_type": "other", "title": title,
+        })
+        assert response.status_code == 200
+        return response.json()["run"]["id"]
+
+    run_a = make_run(acquisition_env["client_id"], acquisition_env["project_id"], "Client A cost run")
+    run_b = make_run(acquisition_env["other_client_id"], acquisition_env["other_project_id"], "Client B cost run")
+
+    a_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "public research", "provider": "manual",
+        "amount": "0.0025", "currency": "USD", "work_run_id": run_a,
+    })
+    b_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "local processing", "provider": "manual",
+        "amount": "0.007", "currency": "EUR", "work_run_id": run_b,
+    })
+    assert a_cost.status_code == 200 and b_cost.status_code == 200
+    ambiguous = client.post("/api/agency/discovery/costs", json={
+        "operation": "ambiguous cost", "amount": "1", "currency": "USD",
+        "run_id": "global-run-id", "work_run_id": run_a,
+    })
+    assert ambiguous.status_code == 400
+
+    a_ledger = client.get(f"/api/agency/work-runs/{run_a}/costs")
+    b_ledger = client.get(f"/api/agency/work-runs/{run_b}/costs")
+    assert a_ledger.status_code == 200 and b_ledger.status_code == 200
+    assert [item["id"] for item in a_ledger.json()["items"]] == [a_cost.json()["id"]]
+    assert [item["id"] for item in b_ledger.json()["items"]] == [b_cost.json()["id"]]
+    assert a_ledger.json()["totals"] == [{
+        "currency": "USD", "event_count": 1, "amount_micros": 2500, "amount": "0.0025"
+    }]
+    assert b_ledger.json()["totals"] == [{
+        "currency": "EUR", "event_count": 1, "amount_micros": 7000, "amount": "0.007"
+    }]
+
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "running"}).status_code == 200
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "running"}).status_code == 400
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "completed"}).status_code == 200
+    closed_cost = client.post("/api/agency/discovery/costs", json={
+        "operation": "late cost", "amount": "1", "currency": "USD", "work_run_id": run_a,
+    })
+    assert closed_cost.status_code == 409
+
+    async def direct_late_cost():
+        db = await acquisition._db()
+        try:
+            await db.execute("""INSERT INTO agency_cost_events
+                (id,run_id,provider,operation,currency,amount_micros,note,created_at,work_run_id)
+                VALUES('late-cost',NULL,'test','late cost','USD',1000000,'','2026-12-20',?)""",
+                (run_a,))
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="costs can only be recorded"):
+        asyncio.run(direct_late_cost())
+
+    async def detach_cost_from_run():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_cost_events SET work_run_id='' WHERE work_run_id=?",
+                (run_a,),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="cost ownership is immutable"):
+        asyncio.run(detach_cost_from_run())

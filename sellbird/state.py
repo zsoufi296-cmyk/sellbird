@@ -771,6 +771,34 @@ MIGRATIONS: list[str] = [
       ON outbox(agency_client_id, agency_run_id, status)
       WHERE agency_run_id != '';
     """,
+    # ── v29: explicit catalogue service on agency outbox records ──
+    """
+    ALTER TABLE outbox ADD COLUMN agency_service_id TEXT NOT NULL DEFAULT '';
+    """,
+    # ── v30: one outbox queue entry per immutable agency message artifact ──
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_outbox_message_artifact
+      ON outbox(agency_message_artifact_id)
+      WHERE agency_message_artifact_id != '';
+    """,
+    # ── v31: serialize active/sent agency messages per client contact ──
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_contact_outbox_message
+      ON outbox(agency_client_id, prospect_id)
+      WHERE agency_client_id != '' AND prospect_id != ''
+        AND status IN ('pending_review','approved','sending','sent');
+    """,
+    # ── v32: retain the duplicate guard for uncertain provider outcomes ──
+    """
+    DROP INDEX IF EXISTS uq_agency_client_contact_outbox_message;
+    CREATE UNIQUE INDEX uq_agency_client_contact_outbox_message
+      ON outbox(agency_client_id, prospect_id)
+      WHERE agency_client_id != '' AND prospect_id != ''
+        AND (
+          status IN ('pending_review','approved','sending','sent')
+          OR (status='failed' AND error LIKE 'may have gone out:%')
+        );
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
@@ -2560,6 +2588,7 @@ class StateManager:
         agency_client_id: str = "",
         agency_project_id: str = "",
         agency_client_service_id: str = "",
+        agency_service_id: str = "",
         agency_run_id: str = "",
         agency_message_artifact_id: str = "",
     ) -> str | None:
@@ -2574,15 +2603,15 @@ class StateManager:
                    (id, campaign_id, prospect_id, conversation_id, step, kind,
                     to_email, subject, body, status, send_at, provider,
                     thread_ref, in_reply_to, mailbox_id, agency_client_id,
-                    agency_project_id, agency_client_service_id, agency_run_id,
-                    agency_message_artifact_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    agency_project_id, agency_client_service_id, agency_service_id,
+                    agency_run_id, agency_message_artifact_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     item_id, campaign_id, prospect_id, conversation_id,
                     int(step), kind, _norm(to_email), subject, body,
                     status, send_at, provider, thread_ref, in_reply_to, mailbox_id or "",
                     agency_client_id, agency_project_id, agency_client_service_id,
-                    agency_run_id, agency_message_artifact_id,
+                    agency_service_id, agency_run_id, agency_message_artifact_id,
                 ),
             )
             if cursor.rowcount > 0 and approved_by:
@@ -2737,7 +2766,7 @@ class StateManager:
         """Fail closed for an agency email unless every client/run/artifact link matches."""
         fields = (
             "agency_client_id", "agency_project_id", "agency_client_service_id",
-            "agency_run_id", "agency_message_artifact_id",
+            "agency_service_id", "agency_run_id", "agency_message_artifact_id",
         )
         values = [str(item.get(field) or "").strip() for field in fields]
         if not any(values):
@@ -2756,12 +2785,13 @@ class StateManager:
                               a.run_id,a.artifact_type,a.content_json,
                               r.status AS run_status,r.client_id AS run_client_id,
                               r.project_id AS run_project_id,
-                              r.client_service_id AS run_service_id
+                              r.client_service_id AS run_service_id,
+                              r.service_id AS run_catalogue_service_id
                        FROM agency_run_artifacts a
                        JOIN agency_work_runs r ON r.id=a.run_id
                        JOIN agency_clients ac ON ac.id=r.client_id
                        WHERE a.id=?""",
-                    (values[4],),
+                    (values[5],),
                 )).fetchone()
                 if not row:
                     return False, "message artifact or its work run does not exist"
@@ -2769,10 +2799,11 @@ class StateManager:
                     row["client_id"] != values[0]
                     or row["project_id"] != values[1]
                     or row["client_service_id"] != values[2]
-                    or row["run_id"] != values[3]
+                    or row["run_id"] != values[4]
                     or row["run_client_id"] != values[0]
                     or row["run_project_id"] != values[1]
                     or row["run_service_id"] != values[2]
+                    or row["run_catalogue_service_id"] != values[3]
                     or row["artifact_type"] != "message"
                 ):
                     return False, "message artifact belongs to a different client, project, service or run"
@@ -2800,19 +2831,10 @@ class StateManager:
                     return False, "saved message attachment list is invalid"
                 if attachment_ids:
                     return False, "the configured mail provider interface is plain-text only; messages with attachments cannot be sent"
-                for attachment_id in attachment_ids:
-                    if not isinstance(attachment_id, str):
-                        return False, "saved message attachment list contains an invalid identifier"
-                    attachment = await (await db.execute(
-                        """SELECT 1 FROM agency_run_artifacts
-                           WHERE id=? AND run_id=? AND client_id=? AND project_id=?
-                             AND client_service_id=? AND artifact_type='attachment'""",
-                        (attachment_id, values[3], values[0], values[1], values[2]),
-                    )).fetchone()
-                    if not attachment:
-                        return False, "an attached file is not part of the same client work run"
+                if content.get("recipient_prospect_id") != str(item.get("prospect_id") or ""):
+                    return False, "saved message does not identify the exact approved recipient contact"
                 prospect = await (await db.execute(
-                    """SELECT p.email FROM prospects p
+                    """SELECT p.email,p.email_verified,p.email_status FROM prospects p
                        JOIN agency_clients ac ON ac.company_id=p.company_id
                        WHERE p.id=? AND ac.id=?""",
                     (item.get("prospect_id"), values[0]),
@@ -2823,6 +2845,8 @@ class StateManager:
                     != str(item.get("to_email") or "").strip().lower()
                 ):
                     return False, "recipient contact does not belong to this client or email address does not match"
+                if not bool(prospect["email_verified"]) or str(prospect["email_status"] or "").lower() != "verified":
+                    return False, "client email recipient must have a verified email status before sending"
                 return True, ""
         except Exception as exc:
             logging.getLogger(__name__).warning(

@@ -6525,6 +6525,7 @@ async function loadAgencyOperations() {
   if(!Array.isArray(companies)||!Array.isArray(clients)||!Array.isArray(projects)||!Array.isArray(tasks)||!services||!proposals||!milestones||!invoices||!contracts||!finance||!appointments) return;
   const previousRunClient=document.getElementById('run-client')?.value||'';
   _agencyOps={clients,projects,services:services.items||[]};
+  refreshAgencyLineServiceOptions();
   renderAgencyClients(clients,companies);
   renderAgencyProjects(projects);
   renderAgencyTasks(tasks);
@@ -6589,6 +6590,7 @@ async function loadAgencyRunWorkspace(){
  if(!runs||!Array.isArray(runs.items)||!assignments||!Array.isArray(assignments.items)){
   list.innerHTML=offlineState();return;
  }
+ const runsWithArtifacts=runs.items.slice(0,100);
  const previousAssignment=document.getElementById('run-assignment')?.value||'';
  const projectNames=new Map(_agencyOps.projects.map(p=>[p.id,p.name]));
  fillSelect('run-assignment',assignments.items,a=>a.service_name+' — '+(projectNames.get(a.project_id)||'Project'),'Choose an assigned service…');
@@ -6597,7 +6599,7 @@ async function loadAgencyRunWorkspace(){
   if(previousAssignment&&assignments.items.some(a=>a.id===previousAssignment))assignmentSelect.value=previousAssignment;
   else if(assignments.items.length)assignmentSelect.value=assignments.items[0].id;
  }
- renderAgencyWorkRuns(runs.items);
+ renderAgencyWorkRuns(runsWithArtifacts);
 }
 
 function renderAgencyWorkRuns(items){
@@ -6606,12 +6608,45 @@ function renderAgencyWorkRuns(items){
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Operation</th><th>Service / project</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+
  items.map(run=>{
   const open=['created','running'].includes(run.status);
+  const messageArtifactId=run.latest_message_artifact_id||'';
   const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'running\')">Start</button> ':'')+
-   (open&&run.run_type==='research'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add research report</button> ':'')+
-   (open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
-   (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\'completed\')">Complete</button> ':'');
-  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
+   (open&&run.run_type==='research'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyResearchPipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Build research package</button> ':'')+
+   (open&&run.run_type==='website'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyWebsitePipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Scan and audit website</button> ':'')+
+   (['created','running','completed'].includes(run.status)?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
+   (run.status==='completed'&&messageArtifactId?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifactId)+')">Queue message for approval</button> ':'')+
+   (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button> ':'');
+  const costActions=(open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunCost('+jsq(run.id)+')">Add cost</button> ':'')+
+   '<button class="btn btn-secondary btn-sm" type="button" onclick="viewAgencyRunCosts('+jsq(run.id)+')">View costs</button>';
+  return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.service_name||run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+costActions+'</td></tr>';
  }).join('')+'</tbody></table></div>';
+}
+async function addAgencyRunCost(runId){
+ const amount=window.prompt('Cost amount (decimal, for example 0.025):');
+ if(amount===null)return;
+ const amountText=amount.trim();
+ if(!/^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/.test(amountText)){
+  showToast('Enter a non-negative decimal with up to six fractional digits.','error');return;
+ }
+ const currency=(window.prompt('Currency code (USD, EUR, GBP…):','USD')||'USD').trim().toUpperCase();
+ if(!/^[A-Z]{3}$/.test(currency)){showToast('Currency must be a three-letter code.','error');return;}
+ const provider=(window.prompt('Provider / source:','manual')||'manual').trim();
+ const operation=(window.prompt('What operation caused this cost?','research')||'research').trim();
+ if(!operation){showToast('A cost operation description is required.','error');return;}
+ const result=await api('/api/agency/discovery/costs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+  amount:amountText,currency,provider,operation,work_run_id:runId
+ })});
+ if(!result||!result.success){showToast(failMsg(result,'Could not record this run cost.'),'error');return;}
+ showToast('Cost recorded against this exact work run.','success');
+ await loadAgencyRunWorkspace();
+}
+async function viewAgencyRunCosts(runId){
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/costs');
+ if(!result||!Array.isArray(result.items)||!Array.isArray(result.totals)){
+  showToast(failMsg(result,'Could not load this operation cost ledger.'),'error');return;
+ }
+ const totals=result.totals.length?result.totals.map(item=>item.currency+' '+item.amount).join(' · '):'No cost recorded';
+ const entries=result.items.map(item=>item.created_at+' · '+item.provider+' · '+item.operation+' · '+item.currency+' '+item.amount).join('\n');
+ window.alert('This operation\n'+totals+'\n\n'+(entries||'No cost events yet.'));
 }
 function projectNamesForRun(projectId){
  const project=_agencyOps.projects.find(p=>p.id===projectId);return project?project.name:'Project';
@@ -6627,20 +6662,58 @@ async function assignAgencyRunService(){
  await loadAgencyRunWorkspace();
 }
 async function createAgencyWorkRun(){
+ const button=document.getElementById('run-create');
+ if(button?.disabled)return;
+ if(button)button.disabled=true;
  const client_id=document.getElementById('run-client')?.value||'';
  const project_id=document.getElementById('run-project')?.value||'';
  const client_service_id=document.getElementById('run-assignment')?.value||'';
  const run_type=document.getElementById('run-type')?.value||'research';
  const title=document.getElementById('run-title')?.value.trim()||'';
  const query=document.getElementById('run-query')?.value.trim()||'';
- if(!client_id||!project_id||!client_service_id||!title){showToast('Choose a client, project and assigned service, then enter an operation title.','error');return;}
+ if(!client_id||!project_id||!client_service_id||!title){if(button)button.disabled=false;showToast('Choose a client, project and assigned service, then enter an operation title.','error');return;}
  const result=await api('/api/agency/work-runs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,client_service_id,run_type,title,query})});
- if(!result||!result.run){showToast(failMsg(result,'Could not create this operation.'),'error');return;}
+ if(!result||!result.run){if(button)button.disabled=false;showToast(failMsg(result,'Could not create this operation.'),'error');return;}
  document.getElementById('run-title').value='';
  document.getElementById('run-query').value='';
  showToast('A separate operation was created for this client.','success');
+ if(button)button.disabled=false;
  await loadAgencyRunWorkspace();
 }
+async function runAgencyResearchPipeline(runId,companyId){
+ if(!runId||!companyId){showToast('This operation is missing its client company link.','error');return;}
+ const start=await api('/api/agency/work-runs/'+encodeURIComponent(runId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'running'})});
+ if(!start||!start.success){showToast(failMsg(start,'Could not start this research operation.'),'error');return;}
+ const base='/api/agency/leads/'+encodeURIComponent(companyId);
+ const brief=await api(base+'/research?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!brief||!brief.brief_id){showToast(failMsg(brief,'Research brief was not saved. The operation remains open for review.'),'error');await loadAgencyRunWorkspace();return;}
+ const decision=await api(base+'/evaluate?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!decision||!decision.id){showToast(failMsg(decision,'The research brief is saved, but qualification did not complete.'),'error');await loadAgencyRunWorkspace();return;}
+ const personalized=await api(base+'/personalize?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!personalized||!personalized.id){showToast(failMsg(personalized,'Research and qualification are saved, but personalization did not complete.'),'error');await loadAgencyRunWorkspace();return;}
+ const finish=await api('/api/agency/work-runs/'+encodeURIComponent(runId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'completed',result_summary:'Research brief, qualification decision and editable personalization drafts saved for this exact client run.'})});
+ if(!finish||!finish.success){showToast(failMsg(finish,'Outputs were saved but the operation could not be closed.'),'error');await loadAgencyRunWorkspace();return;}
+ showToast('Research package, decision and drafts saved to this client operation. Nothing was sent.','success');
+ await loadAgencyRunWorkspace();
+}
+
+async function runAgencyWebsitePipeline(runId,companyId){
+ if(!runId||!companyId){showToast('This operation is missing its client company link.','error');return;}
+ const start=await api('/api/agency/work-runs/'+encodeURIComponent(runId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'running'})});
+ if(!start||!start.success){showToast(failMsg(start,'Could not start this website operation.'),'error');return;}
+ const base='/api/agency/leads/'+encodeURIComponent(companyId);
+ const audit=await api(base+'/scan?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!audit||!audit.audit_id){showToast(failMsg(audit,'The public website audit did not complete. The operation remains open.'),'error');await loadAgencyRunWorkspace();return;}
+ const decision=await api(base+'/evaluate?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!decision||!decision.id){showToast(failMsg(decision,'The website audit is saved, but qualification did not complete.'),'error');await loadAgencyRunWorkspace();return;}
+ const personalized=await api(base+'/personalize?run_id='+encodeURIComponent(runId),{method:'POST'});
+ if(!personalized||!personalized.id){showToast(failMsg(personalized,'The audit and decision are saved, but personalization did not complete.'),'error');await loadAgencyRunWorkspace();return;}
+ const finish=await api('/api/agency/work-runs/'+encodeURIComponent(runId),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'completed',result_summary:'Public website audit, qualification decision and editable personalization drafts saved for this exact client run.'})});
+ if(!finish||!finish.success){showToast(failMsg(finish,'Outputs were saved but the operation could not be closed.'),'error');await loadAgencyRunWorkspace();return;}
+ showToast('Website audit and client-specific follow-up drafts saved. Nothing was sent or published.','success');
+ await loadAgencyRunWorkspace();
+}
+
 async function addAgencyRunReport(runId){
  const report=window.prompt('Enter the client-specific research report. Check all facts and sources before saving.');
  if(!report||!report.trim())return;
@@ -6654,15 +6727,31 @@ async function addAgencyRunReport(runId){
  await loadAgencyRunWorkspace();
 }
 async function addAgencyRunMessageDraft(runId){
- const recipient_email=window.prompt('Recipient email address:');if(!recipient_email||!recipient_email.trim())return;
+ const runResponse=await api('/api/agency/work-runs?client_id='+encodeURIComponent(document.getElementById('run-client')?.value||''));
+ const run=runResponse?.items?.find(item=>item.id===runId);
+ if(!run||!run.subject_company_id){showToast('Could not resolve the exact client company for this operation.','error');return;}
+ const contactResponse=await api('/api/agency/leads/'+encodeURIComponent(run.subject_company_id)+'/contacts');
+ const verified=(contactResponse?.items||[]).filter(person=>person.email_verified&&String(person.email_status||'').toLowerCase()==='verified'&&person.email);
+ if(!verified.length){showToast('No verified contact exists for this client company. Add and verify a contact before drafting outreach.','error');return;}
+ const choices=verified.map((person,index)=>(index+1)+'. '+[person.first_name,person.last_name].filter(Boolean).join(' ')+' — '+person.email+' ('+person.id+')').join('\n');
+ const choice=window.prompt('Choose a verified contact by number:\n'+choices);
+ if(choice===null)return;
+ const selected=verified[Number(choice)-1];
+ if(!selected){showToast('Choose a valid contact number from the list.','error');return;}
  const subject=window.prompt('Message subject:');if(!subject||!subject.trim())return;
  const body=window.prompt('Message body:');if(!body||!body.trim())return;
  const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/artifacts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
   artifact_type:'message',artifact_key:'message-'+Date.now(),
-  content:{recipient_email:recipient_email.trim(),subject:subject.trim(),body:body.trim()}
+  content:{recipient_prospect_id:selected.id,recipient_email:selected.email,subject:subject.trim(),body:body.trim()}
  })});
  if(!result||!result.id){showToast(failMsg(result,'Could not save this message draft.'),'error');return;}
- showToast('Message saved as a draft only. Nothing was sent.','success');
+ showToast('Message saved as a draft for the selected verified contact. Nothing was sent.','success');
+ await loadAgencyRunWorkspace();
+}
+async function queueAgencyRunMessage(runId,artifactId){
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/messages/'+encodeURIComponent(artifactId)+'/queue',{method:'POST'});
+ if(!result||!result.success){showToast(failMsg(result,'Could not queue this message for approval.'),'error');return;}
+ showToast('Message placed in the Outbox for human approval. Nothing was sent.','success');
  await loadAgencyRunWorkspace();
 }
 async function updateAgencyWorkRun(runId,status){
@@ -6725,9 +6814,24 @@ function renderAgencyProposals(items){
  if(!_agencyProposals.length){el.innerHTML=emptyState(icon('file-text'),'No proposals yet','Create a draft quotation for one of your agency clients.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Proposal</th><th>Client</th><th>Total</th><th>Valid until</th><th>Status / export</th></tr></thead><tbody>'+_agencyProposals.map(p=>'<tr><td><b>'+escHtml(p.title)+'</b><div class="muted">'+escHtml(p.id)+'</div></td><td>'+escHtml(p.client_name)+'</td><td>'+escHtml(moneyMinor(p.total_minor,p.currency))+'</td><td>'+escHtml(p.valid_until||'—')+'</td><td><select class="form-input" onchange="updateAgencyProposal('+jsq(p.id)+',this.value)">'+['draft','approved','rejected','expired'].map(v=>'<option value="'+v+'"'+(p.status===v?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="btn btn-secondary btn-sm" type="button" onclick="printAgencyDocument(\'proposal\','+jsq(p.id)+')">Print / PDF</button></td></tr>').join('')+'</tbody></table></div>';
 }
+function agencyLineServiceOptions(selected=''){
+ const options=_agencyOps.services.filter(service=>service.active).map(service=>
+  '<option value="'+escHtml(service.id)+'"'+(service.id===selected?' selected':'')+'>'+
+  escHtml(service.name+(service.category?' — '+service.category:''))+'</option>'
+ ).join('');
+ return '<option value="">General line (no service link)</option>'+options;
+}
+function refreshAgencyLineServiceOptions(){
+ document.querySelectorAll('#proposal-lines [data-line-service],#invoice-lines [data-line-service]').forEach(select=>{
+  const previous=select.value;
+  select.innerHTML=agencyLineServiceOptions(previous);
+  if(previous&&[...select.options].some(option=>option.value===previous))select.value=previous;
+ });
+}
 function agencyLineRow(){
  return '<div class="form-row agency-line-row" style="align-items:end;margin:8px 0">'+
  '<div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Service or deliverable"></div>'+
+ '<div class="form-group" style="flex:2"><label class="form-label">Catalogue service</label><select class="form-input" data-line-service>'+agencyLineServiceOptions()+'</select></div>'+
  '<div class="form-group"><label class="form-label">Quantity</label><input class="form-input" data-line-quantity type="number" min="0.01" step="0.01" value="1"></div>'+
  '<div class="form-group"><label class="form-label">Unit price (USD)</label><input class="form-input" data-line-price type="number" min="0" step="0.01" placeholder="1500"></div>'+
  '<button class="btn btn-ghost btn-sm" type="button" aria-label="Remove line" onclick="this.closest(\'.agency-line-row\').remove()">Remove</button></div>';
@@ -6740,8 +6844,9 @@ function readAgencyLineItems(containerId){
   const description=row.querySelector('[data-line-description]').value.trim();
   const quantity=Number(row.querySelector('[data-line-quantity]').value);
   const price=Number(row.querySelector('[data-line-price]').value);
+  const service_id=row.querySelector('[data-line-service]')?.value||null;
   if(!description||!Number.isFinite(quantity)||quantity<=0||!Number.isFinite(price)||price<0)return null;
-  items.push({description,quantity,unit_price_minor:Math.round(price*100)});
+  items.push({description,quantity,unit_price_minor:Math.round(price*100),service_id});
  }
  return items.length?items:null;
 }
