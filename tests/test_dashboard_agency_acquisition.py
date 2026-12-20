@@ -1882,6 +1882,7 @@ def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, 
     }]
 
     assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "running"}).status_code == 200
+    assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "running"}).status_code == 400
     assert client.patch(f"/api/agency/work-runs/{run_a}", json={"status": "completed"}).status_code == 200
     closed_cost = client.post("/api/agency/discovery/costs", json={
         "operation": "late cost", "amount": "1", "currency": "USD", "work_run_id": run_a,
