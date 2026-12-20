@@ -6542,7 +6542,7 @@ async function loadAgencyOperations() {
   fillSelect('task-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('proposal-project',projects,p=>p.name,'Choose a project…');
+  refreshAgencyProposalProjectOptions();
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   refreshAgencyInvoiceProjectOptions();
@@ -6551,7 +6551,7 @@ async function loadAgencyOperations() {
   fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('asset-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('asset-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
+  refreshAgencyAssetProjectOptions();
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
@@ -6589,6 +6589,24 @@ function refreshAgencyContractProjectOptions(){
  const previous=select.value;
  const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
  fillSelect('contract-project',projects,p=>p.name,'Choose a project for this client…');
+ if(previous&&projects.some(p=>p.id===previous))select.value=previous;
+}
+
+function refreshAgencyProposalProjectOptions(){
+ const clientId=document.getElementById('proposal-client')?.value||'';
+ const select=document.getElementById('proposal-project');if(!select)return;
+ const previous=select.value;
+ const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
+ fillSelect('proposal-project',projects,p=>p.name,'Choose a project for this client…');
+ if(previous&&projects.some(p=>p.id===previous))select.value=previous;
+}
+
+function refreshAgencyAssetProjectOptions(){
+ const clientId=document.getElementById('asset-client')?.value||'';
+ const select=document.getElementById('asset-project');if(!select)return;
+ const previous=select.value;
+ const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
+ fillSelect('asset-project',projects,p=>p.name,'Choose a project for this client…');
  if(previous&&projects.some(p=>p.id===previous))select.value=previous;
 }
 
