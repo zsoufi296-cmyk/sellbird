@@ -440,6 +440,9 @@
         <input class="form-input" id="agency-acq-source" maxlength="80" value="manual_import"></div>
       <div class="form-group"><label class="form-label" for="agency-acq-query">Search query / cohort note</label>
         <input class="form-input" id="agency-acq-query" maxlength="500" placeholder="Real estate agencies in Dubai"></div>
+      <div class="form-group"><label class="form-label" for="agency-acq-work-run">Link to client operation (optional)</label>
+        <select class="form-input" id="agency-acq-work-run"><option value="">Global Leads — not client-scoped</option></select>
+        <p class="muted">Choose a client operation in the Independent client work runs section first. Imported results and their report will belong only to that operation.</p></div>
     </div>
     <button class="btn btn-primary" type="button" onclick="importAgencyAcquisitionLeads()">Import into Global Leads</button>
     <div id="agency-acq-import-result" aria-live="polite"></div>
