@@ -107,15 +107,22 @@ def _sniff(extension, content):
 
 @router.get("/assets")
 async def list_assets(client_id: str, project_id: str = ""):
+    if not client_id or not project_id:
+        return JSONResponse({"success": False, "message": "client_id and project_id are required."}, 400)
     db = await _db()
     try:
-        query = "SELECT id,client_id,project_id,original_name,media_type,size_bytes,sha256,created_at FROM agency_assets WHERE client_id=?"
-        params = [client_id]
-        if project_id:
-            query += " AND project_id=?"
-            params.append(project_id)
-        query += " ORDER BY created_at DESC"
-        rows = await (await db.execute(query, tuple(params))).fetchall()
+        project = await (await db.execute(
+            "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
+        )).fetchone()
+        if not project:
+            return JSONResponse({"success": False, "message": "Project not found."}, 404)
+        if project["client_id"] != client_id:
+            return JSONResponse({"success": False, "message": "Project does not belong to this client."}, 400)
+        rows = await (await db.execute(
+            """SELECT id,client_id,project_id,original_name,media_type,size_bytes,sha256,created_at
+               FROM agency_assets WHERE client_id=? AND project_id=? ORDER BY created_at DESC""",
+            (client_id, project_id)
+        )).fetchall()
         return {"items": [dict(row) for row in rows]}
     finally:
         await db.close()
