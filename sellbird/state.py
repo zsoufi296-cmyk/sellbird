@@ -885,6 +885,24 @@ class StateManager:
             company.id = _new_id()
         company.domain = _norm(company.domain)
         async with self._connect() as db:
+            # Serialize the fallback identity check so two simultaneous imports
+            # without a domain or provider ID cannot create duplicate businesses.
+            await db.execute("BEGIN IMMEDIATE")
+            if not company.domain and not company.external_id:
+                async with db.execute(
+                    """SELECT id FROM companies
+                       WHERE lower(trim(name))=lower(trim(?))
+                         AND lower(trim(location))=lower(trim(?))
+                         AND COALESCE(domain,'')=''
+                         AND COALESCE(external_id,'')=''
+                       ORDER BY rowid LIMIT 1""",
+                    (company.name, company.location),
+                ) as cur:
+                    existing = await cur.fetchone()
+                if existing:
+                    company.id = existing[0]
+                    await db.commit()
+                    return company.id
             cursor = await db.execute(
                 """INSERT OR IGNORE INTO companies
                    (id, name, domain, website, description, industry,
@@ -904,7 +922,7 @@ class StateManager:
             )
             await db.commit()
             if cursor.rowcount == 0:
-                # Uniqueness conflict: hand back the existing record's id.
+                # Domain/provider identity uniqueness is enforced by SQLite.
                 for column, value in (("domain", company.domain),
                                       ("external_id", company.external_id)):
                     if not value:
