@@ -204,3 +204,34 @@ async def test_agent_access_off_setting_uses_active_workspace_database(monkeypat
     monkeypatch.setattr(dash, "_state", lambda: WorkspaceState())
     with use_home(home):
         assert await dash._agent_is_off() is True
+
+
+@pytest.mark.asyncio
+async def test_dashboard_query_db_reads_active_workspace_database(monkeypatch, tmp_path):
+    import sqlite3
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="hosted")
+    home.db_path.parent.mkdir(parents=True)
+    with sqlite3.connect(home.db_path) as db:
+        db.execute("CREATE TABLE workspace_probe(value TEXT)")
+        db.execute("INSERT INTO workspace_probe VALUES('workspace-a')")
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "unrelated-default" / "sellbird.db")
+
+    with use_home(home):
+        assert await dash.query_db("SELECT value FROM workspace_probe") == [{"value": "workspace-a"}]
+
+
+def test_extra_inboxes_are_checked_in_active_workspace(monkeypatch, tmp_path):
+    import sqlite3
+    import sellbird.dashboard as dash
+
+    home = Home.for_root(tmp_path / "workspace", mode="hosted")
+    home.db_path.parent.mkdir(parents=True)
+    with sqlite3.connect(home.db_path) as db:
+        db.execute("CREATE TABLE mailboxes(id TEXT PRIMARY KEY, state TEXT)")
+        db.execute("INSERT INTO mailboxes VALUES('workspace-mailbox','connected')")
+    monkeypatch.setattr(dash, "DB_PATH", tmp_path / "unrelated-default" / "sellbird.db")
+
+    with use_home(home):
+        assert dash._extra_inboxes_connected() is True
