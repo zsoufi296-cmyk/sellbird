@@ -1761,6 +1761,11 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert message["content"]["recipient_prospect_id"]==contact_id
     assert message["content"]["recipient_email"]=="alex@existing.example"
     assert "Client A run two" not in message["content"]["body"]
+    manual_message=client.post(f"/api/agency/work-runs/{run_a1}/artifacts",json={
+        "artifact_type":"message","artifact_key":"manual-contact-email",
+        "content":{"recipient_email":"alex@existing.example","subject":"Manual client draft","body":"A manually prepared client message."},
+    })
+    assert manual_message.status_code==200,manual_message.text
     assert "Client B run one" not in str(artifacts_a1)
 
     assert client.patch(f"/api/agency/work-runs/{run_a1}",json={"status":"running"}).status_code==200
@@ -1783,11 +1788,22 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert queued.status_code==200,queued.text
     assert queued.json()["status"]=="pending_review"
     assert "Nothing was sent" in queued.json()["message"]
+    manual_queue_url=f"/api/agency/work-runs/{run_a1}/messages/{manual_message.json()['id']}/queue"
+    manual_queued=client.post(manual_queue_url)
+    assert manual_queued.status_code==200,manual_queued.text
+    assert manual_queued.json()["status"]=="pending_review"
+    assert client.post(manual_queue_url).status_code==409
     async def read_queued_service_id():
         state=StateManager(db_path=str(dash.DB_PATH))
         return await state.get_outbox_item(queued.json()["outbox_id"])
     queued_record=asyncio.run(read_queued_service_id())
     assert queued_record["agency_service_id"]==service_id
+    async def read_manual_queued_message():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        return await state.get_outbox_item(manual_queued.json()["outbox_id"])
+    manual_queued_record=asyncio.run(read_manual_queued_message())
+    assert manual_queued_record["prospect_id"]==contact_id
+    assert manual_queued_record["agency_run_id"]==run_a1
     assert client.post(queue_url).status_code==409
 
     async def verify_outbox_human_approval():
