@@ -621,8 +621,10 @@ async def create_run_artifact(run_id:str,r:Request):
  try:
   run=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not run:return JSONResponse({"error":"work run not found"},404)
-  if run["status"] not in {"created","running"}:
-   return JSONResponse({"error":"artifacts cannot be added to a closed work run"},409)
+  if run["status"] not in {"created","running"} and not (
+   run["status"]=="completed" and artifact_type=="message"
+  ):
+   return JSONResponse({"error":"only append-only client message drafts may be added after a work run is completed"},409)
   if artifact_type=="message":
    if content.get("recipient_prospect_id"):
     prospect=await (await d.execute("""SELECT p.email FROM prospects p
