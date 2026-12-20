@@ -2773,7 +2773,7 @@ class StateManager:
                        JOIN agency_work_runs r ON r.id=a.run_id
                        JOIN agency_clients ac ON ac.id=r.client_id
                        WHERE a.id=?""",
-                    (values[4],),
+                    (values[5],),
                 )).fetchone()
                 if not row:
                     return False, "message artifact or its work run does not exist"
