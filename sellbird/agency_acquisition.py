@@ -6,6 +6,7 @@ calls a paid provider. Discovery records are imported or entered by the operator
 """
 import csv
 import io
+import ipaddress
 import json
 import re
 import uuid
