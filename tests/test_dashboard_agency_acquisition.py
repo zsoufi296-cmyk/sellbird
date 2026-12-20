@@ -1831,3 +1831,34 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
         item=await state.get_outbox_item(queued.json()["outbox_id"])
         return await state.validate_agency_outbox_item(item)
     assert asyncio.run(recheck_email_verification())[0] is False
+
+
+
+def test_agency_sender_fails_closed_when_run_ownership_validation_fails(monkeypatch):
+    """The native sender must enforce agency scope before it can send."""
+    from sellbird.agents import sender as sender_module
+
+    class State:
+        async def validate_agency_outbox_item(self, item):
+            return False, "client/run ownership mismatch"
+
+    async def no_sending_mode_sync(config, state):
+        return None
+
+    monkeypatch.setattr(sender_module, "sync_sending_mode", no_sending_mode_sync)
+    sender = object.__new__(sender_module.Sender)
+    sender.config = object()
+    sender.state = State()
+    item = {
+        "agency_client_id": "client-a",
+        "agency_project_id": "project-a",
+        "agency_client_service_id": "assignment-a",
+        "agency_service_id": "service-a",
+        "agency_run_id": "run-a",
+        "agency_message_artifact_id": "artifact-a",
+        "prospect_id": "prospect-a",
+    }
+
+    result = asyncio.run(sender._blocked(item, object(), allow_risky=False))
+
+    assert result == ("failed", "agency scope: client/run ownership mismatch")
