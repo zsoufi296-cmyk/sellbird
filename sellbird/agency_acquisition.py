@@ -281,6 +281,19 @@ async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id:
             (discovery_id,provider,query,work_run_id,"completed",len(companies),
              int(report_data.get("new_companies") or 0),int(report_data.get("known_companies") or 0),stamp,stamp)
         )
+        try:
+            actual_cost = float(report_data.get("actual_cost") or 0.0)
+        except (TypeError,ValueError):
+            actual_cost = 0.0
+        if actual_cost < 0 or not __import__("math").isfinite(actual_cost):
+            raise ValueError("discovery report contains an invalid actual cost")
+        await db.execute(
+            """INSERT OR IGNORE INTO agency_cost_events
+            (run_id,provider,operation,currency,amount_micros,note,created_at,source_run_id)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (discovery_id,provider,"external_discovery","USD",int(round(actual_cost*1_000_000)),
+             "Linked to client work run "+work_run_id,stamp,source_run_id)
+        )
         for company in companies:
             await db.execute(
                 """INSERT OR IGNORE INTO agency_discovery_run_items
