@@ -435,7 +435,6 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     finally:
         connection.close()
 
-    from sellbird.state import StateManager
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
         common={
