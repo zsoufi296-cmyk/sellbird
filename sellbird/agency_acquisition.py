@@ -736,9 +736,9 @@ async def import_global_leads(request: Request):
             # Name/location is only a fallback identity when neither a domain
             # nor a provider ID exists. Never merge two known, different domains
             # just because the display name and city happen to match.
-            if not existing and not domain and not external_id:
+            if not existing and not domain and not external_id and location:
                 existing = batch_by_name_location.get((name.casefold(), location.casefold()))
-            if not existing and not domain and not external_id:
+            if not existing and not domain and not external_id and location:
                 existing = await (await db.execute(
                     "SELECT id,domain,external_id FROM companies "
                     "WHERE lower(trim(name))=lower(trim(?)) "
@@ -791,7 +791,7 @@ async def import_global_leads(request: Request):
                 batch_by_domain[domain] = identity_row
             if external_id:
                 batch_by_external_id[external_id] = identity_row
-            if not domain and not external_id:
+            if not domain and not external_id and location:
                 batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
             discovered_companies.append({
                 "company_id":company_id,"name":name,"domain":domain,"website":website,
