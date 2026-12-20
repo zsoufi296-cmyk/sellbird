@@ -134,9 +134,54 @@ async def dbopen():
  # by the earlier work-run foundation. CREATE TABLE IF NOT EXISTS alone does
  # not update SQLite CHECK constraints, so preserve every existing row while
  # rebuilding this child table when the old allowed-value list is detected.
- # Discard an orphaned staging table left by an interrupted migration;
- # the authoritative source remains agency_run_artifacts until the swap commits.
- await d.execute("DROP TABLE IF EXISTS agency_run_artifacts__new")
+ # Recover a staging table from an interrupted migration. The CREATE TABLE
+ # above recreates the destination if the process stopped after dropping the
+ # old table; copy every staged row back before removing the staging table.
+ staging_exists=await (await d.execute(
+  "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts__new'"
+ )).fetchone()
+ if staging_exists:
+  staging_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts__new)")).fetchall()}
+  target_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
+  recovery_columns=("id","run_id","client_id","project_id","client_service_id","service_id",
+                    "artifact_type","artifact_key","record_id","content_json","created_at")
+  if not set(recovery_columns).issubset(staging_columns) or not set(recovery_columns).issubset(target_columns):
+   raise RuntimeError("interrupted agency artifact migration has an unexpected schema; preserve the staging table and repair manually")
+  conflict=await (await d.execute("""
+   SELECT s.id FROM agency_run_artifacts__new s
+   JOIN agency_run_artifacts t ON t.id=s.id
+   WHERE t.run_id!=s.run_id OR t.client_id!=s.client_id OR t.project_id!=s.project_id
+    OR t.client_service_id!=s.client_service_id OR t.service_id!=s.service_id
+    OR t.artifact_type!=s.artifact_type OR t.artifact_key!=s.artifact_key
+    OR t.record_id!=s.record_id OR t.content_json!=s.content_json OR t.created_at!=s.created_at
+   LIMIT 1
+  """)).fetchone()
+  if conflict:
+   raise RuntimeError("interrupted agency artifact migration has conflicting duplicate IDs; preserve both tables for manual repair")
+  key_conflict=await (await d.execute("""
+   SELECT s.id FROM agency_run_artifacts__new s
+   JOIN agency_run_artifacts t
+    ON t.run_id=s.run_id AND t.artifact_type=s.artifact_type AND t.artifact_key=s.artifact_key
+   WHERE t.id!=s.id LIMIT 1
+  """)).fetchone()
+  if key_conflict:
+   raise RuntimeError("interrupted agency artifact migration has conflicting artifact keys; preserve both tables for manual repair")
+  await d.execute("""
+   INSERT OR IGNORE INTO agency_run_artifacts
+    (id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+     artifact_key,record_id,content_json,created_at)
+   SELECT id,run_id,client_id,project_id,client_service_id,service_id,artifact_type,
+          artifact_key,record_id,content_json,created_at
+   FROM agency_run_artifacts__new
+  """)
+  missing=await (await d.execute("""
+   SELECT s.id FROM agency_run_artifacts__new s
+   LEFT JOIN agency_run_artifacts t ON t.id=s.id
+   WHERE t.id IS NULL LIMIT 1
+  """)).fetchone()
+  if missing:
+   raise RuntimeError("interrupted agency artifact migration could not restore every staged row")
+  await d.execute("DROP TABLE agency_run_artifacts__new")
  schema_row=await (await d.execute(
   "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
  )).fetchone()
