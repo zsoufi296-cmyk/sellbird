@@ -685,9 +685,9 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  table_sql={
   "website":("""SELECT p.client_id,p.id AS project_id FROM agency_websites w
                JOIN agency_projects p ON p.id=w.project_id WHERE w.id=?""",(record_id,)),
-  "proposal":("SELECT client_id,project_id FROM agency_proposals WHERE id=?",(record_id,)),
-  "invoice":("SELECT client_id,project_id FROM agency_invoices WHERE id=?",(record_id,)),
-  "contract":("SELECT client_id,project_id FROM agency_contracts WHERE id=?",(record_id,)),
+  "proposal":("SELECT client_id,project_id,items_json FROM agency_proposals WHERE id=?",(record_id,)),
+  "invoice":("SELECT client_id,project_id,items_json FROM agency_invoices WHERE id=?",(record_id,)),
+  "contract":("SELECT client_id,project_id,proposal_id FROM agency_contracts WHERE id=?",(record_id,)),
   "attachment":("SELECT client_id,project_id FROM agency_assets WHERE id=?",(record_id,)),
   "research_report":("SELECT company_id,run_id FROM agency_research_briefs WHERE id=?",(record_id,)),
   "research_brief":("SELECT company_id,run_id FROM agency_research_briefs WHERE id=?",(record_id,)),
@@ -712,6 +712,35 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  else:
   if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
    return False,f"{artifact_type} does not belong to this run's client and project"
+  if artifact_type in {"proposal","invoice"}:
+   try:
+    lines=json.loads(row["items_json"])
+   except (TypeError,ValueError):
+    return False,f"{artifact_type} line items are unreadable"
+   if not isinstance(lines,list) or not lines:
+    return False,f"{artifact_type} has no service-scoped line items"
+   line_services={clean(line.get("service_id"),64) for line in lines if isinstance(line,dict)}
+   if len(line_services)!=1 or "" in line_services or None in line_services or next(iter(line_services))!=run["service_id"]:
+    return False,f"{artifact_type} line items do not all match this work run's assigned service"
+  elif artifact_type=="contract":
+   proposal_id=clean(row["proposal_id"],64)
+   if not proposal_id:
+    return False,"a contract must be linked to a service-scoped proposal before attaching it to a work run"
+   proposal=await (await d.execute(
+    "SELECT client_id,project_id,items_json FROM agency_proposals WHERE id=?",
+    (proposal_id,)
+   )).fetchone()
+   if not proposal or proposal["client_id"]!=run["client_id"] or proposal["project_id"]!=run["project_id"]:
+    return False,"the contract proposal does not belong to this exact client project"
+   try:
+    lines=json.loads(proposal["items_json"])
+   except (TypeError,ValueError):
+    return False,"the contract proposal line items are unreadable"
+   if not isinstance(lines,list) or not lines:
+    return False,"the contract proposal has no service-scoped line items"
+   line_services={clean(line.get("service_id"),64) for line in lines if isinstance(line,dict)}
+   if len(line_services)!=1 or "" in line_services or None in line_services or next(iter(line_services))!=run["service_id"]:
+    return False,"the contract proposal does not match this work run's assigned service"
  existing=await (await d.execute(
   """SELECT run_id FROM agency_run_artifacts
      WHERE artifact_type=? AND record_id=? ORDER BY created_at LIMIT 1""",
