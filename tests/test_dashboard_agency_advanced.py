@@ -16,6 +16,44 @@ from sellbird.state import StateManager
 
 ORIGIN="http://127.0.0.1:5555"
 
+def test_existing_run_artifact_table_migrates_prospect_demo_type(tmp_path,monkeypatch):
+    database=tmp_path/"legacy.db"
+    connection=sqlite3.connect(database)
+    try:
+        connection.execute("CREATE TABLE agency_clients(id TEXT PRIMARY KEY,company_id TEXT,created_at TEXT)")
+        connection.execute("CREATE TABLE agency_projects(id TEXT PRIMARY KEY,client_id TEXT)")
+        connection.execute("""CREATE TABLE agency_run_artifacts(
+            id TEXT PRIMARY KEY,run_id TEXT NOT NULL,client_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,client_service_id TEXT NOT NULL,service_id TEXT NOT NULL,
+            artifact_type TEXT NOT NULL CHECK(artifact_type IN
+             ('research_report','website','proposal','invoice','contract','message','attachment','automation','other')),
+            artifact_key TEXT NOT NULL,record_id TEXT NOT NULL DEFAULT '',
+            content_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,
+            UNIQUE(run_id,artifact_type,artifact_key),
+            FOREIGN KEY(run_id,client_id,project_id,client_service_id,service_id)
+             REFERENCES agency_work_runs(id,client_id,project_id,client_service_id,service_id) ON DELETE CASCADE
+        )""")
+        connection.commit()
+    finally:
+        connection.close()
+    monkeypatch.setattr(advanced,"_db_path",lambda:database)
+
+    async def migrate_and_read():
+        db=await advanced.dbopen()
+        try:
+            schema=await (await db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
+            )).fetchone()
+            foreign_keys=await (await db.execute("PRAGMA foreign_key_list(agency_run_artifacts)")).fetchall()
+            return schema["sql"],[row["table"] for row in foreign_keys]
+        finally:
+            await db.close()
+
+    schema,foreign_tables=asyncio.run(migrate_and_read())
+    assert "'prospect_demo'" in schema
+    assert "agency_work_runs" in foreign_tables
+
+
 @pytest.fixture
 def advanced_env(tmp_path,monkeypatch):
     (tmp_path/"data").mkdir()
