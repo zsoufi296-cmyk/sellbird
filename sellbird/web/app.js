@@ -6589,6 +6589,9 @@ async function loadAgencyRunWorkspace(){
  if(!runs||!Array.isArray(runs.items)||!assignments||!Array.isArray(assignments.items)){
   list.innerHTML=offlineState();return;
  }
+ const visibleRuns=runs.items.slice(0,50);
+ const runArtifacts=await Promise.all(visibleRuns.map(run=>api('/api/agency/work-runs/'+encodeURIComponent(run.id)+'/artifacts')));
+ const runsWithArtifacts=visibleRuns.map((run,index)=>({...run,artifacts:Array.isArray(runArtifacts[index]?.items)?runArtifacts[index].items:[]}));
  const previousAssignment=document.getElementById('run-assignment')?.value||'';
  const projectNames=new Map(_agencyOps.projects.map(p=>[p.id,p.name]));
  fillSelect('run-assignment',assignments.items,a=>a.service_name+' — '+(projectNames.get(a.project_id)||'Project'),'Choose an assigned service…');
@@ -6597,7 +6600,7 @@ async function loadAgencyRunWorkspace(){
   if(previousAssignment&&assignments.items.some(a=>a.id===previousAssignment))assignmentSelect.value=previousAssignment;
   else if(assignments.items.length)assignmentSelect.value=assignments.items[0].id;
  }
- renderAgencyWorkRuns(runs.items);
+ renderAgencyWorkRuns(runsWithArtifacts);
 }
 
 function renderAgencyWorkRuns(items){
@@ -6606,10 +6609,12 @@ function renderAgencyWorkRuns(items){
  el.innerHTML='<div class="table-card"><table><thead><tr><th>Operation</th><th>Service / project</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+
  items.map(run=>{
   const open=['created','running'].includes(run.status);
+  const messageArtifact=(run.artifacts||[]).filter(item=>item.artifact_type==='message').slice(-1)[0];
   const actions=(run.status==='created'?'<button class="btn btn-secondary btn-sm" type="button" onclick="updateAgencyWorkRun('+jsq(run.id)+',\\'running\\')">Start</button> ':'')+
    (open&&run.run_type==='research'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyResearchPipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Build research package</button> ':'')+
    (open&&run.run_type==='website'?'<button class="btn btn-primary btn-sm" type="button" onclick="runAgencyWebsitePipeline('+jsq(run.id)+','+jsq(run.subject_company_id)+')">Scan and audit website</button> ':'')+
    (open?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunMessageDraft('+jsq(run.id)+')">Draft message</button> ':'')+
+   (run.status==='completed'&&messageArtifact?'<button class="btn btn-secondary btn-sm" type="button" onclick="queueAgencyRunMessage('+jsq(run.id)+','+jsq(messageArtifact.id)+')">Queue message for approval</button> ':'')+
    (run.status==='running'?'<button class="btn btn-secondary btn-sm" type="button" onclick="addAgencyRunReport('+jsq(run.id)+')">Add manual report</button> ':'');
   return '<tr><td><b>'+escHtml(run.title)+'</b><div class="muted">'+escHtml(run.run_type)+' · '+escHtml(run.id)+'</div><div class="muted">'+escHtml(run.query||'')+'</div></td><td>'+escHtml(projectNamesForRun(run.project_id))+'<div class="muted">'+escHtml(run.client_service_id)+'</div></td><td>'+escHtml(run.created_at||'—')+'</td><td>'+escHtml(run.status)+'</td><td>'+actions+'</td></tr>';
  }).join('')+'</tbody></table></div>';
@@ -6689,15 +6694,31 @@ async function addAgencyRunReport(runId){
  await loadAgencyRunWorkspace();
 }
 async function addAgencyRunMessageDraft(runId){
- const recipient_email=window.prompt('Recipient email address:');if(!recipient_email||!recipient_email.trim())return;
+ const runResponse=await api('/api/agency/work-runs?client_id='+encodeURIComponent(document.getElementById('run-client')?.value||''));
+ const run=runResponse?.items?.find(item=>item.id===runId);
+ if(!run||!run.subject_company_id){showToast('Could not resolve the exact client company for this operation.','error');return;}
+ const contactResponse=await api('/api/agency/leads/'+encodeURIComponent(run.subject_company_id)+'/contacts');
+ const verified=(contactResponse?.items||[]).filter(person=>person.email_verified&&String(person.email_status||'').toLowerCase()==='verified'&&person.email);
+ if(!verified.length){showToast('No verified contact exists for this client company. Add and verify a contact before drafting outreach.','error');return;}
+ const choices=verified.map((person,index)=>(index+1)+'. '+[person.first_name,person.last_name].filter(Boolean).join(' ')+' — '+person.email+' ('+person.id+')').join('\n');
+ const choice=window.prompt('Choose a verified contact by number:\n'+choices);
+ if(choice===null)return;
+ const selected=verified[Number(choice)-1];
+ if(!selected){showToast('Choose a valid contact number from the list.','error');return;}
  const subject=window.prompt('Message subject:');if(!subject||!subject.trim())return;
  const body=window.prompt('Message body:');if(!body||!body.trim())return;
  const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/artifacts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
   artifact_type:'message',artifact_key:'message-'+Date.now(),
-  content:{recipient_email:recipient_email.trim(),subject:subject.trim(),body:body.trim()}
+  content:{recipient_prospect_id:selected.id,recipient_email:selected.email,subject:subject.trim(),body:body.trim()}
  })});
  if(!result||!result.id){showToast(failMsg(result,'Could not save this message draft.'),'error');return;}
- showToast('Message saved as a draft only. Nothing was sent.','success');
+ showToast('Message saved as a draft for the selected verified contact. Nothing was sent.','success');
+ await loadAgencyRunWorkspace();
+}
+async function queueAgencyRunMessage(runId,artifactId){
+ const result=await api('/api/agency/work-runs/'+encodeURIComponent(runId)+'/messages/'+encodeURIComponent(artifactId)+'/queue',{method:'POST'});
+ if(!result||!result.success){showToast(failMsg(result,'Could not queue this message for approval.'),'error');return;}
+ showToast('Message placed in the Outbox for human approval. Nothing was sent.','success');
  await loadAgencyRunWorkspace();
 }
 async function updateAgencyWorkRun(runId,status){
