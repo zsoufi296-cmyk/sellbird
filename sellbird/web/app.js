@@ -2549,12 +2549,14 @@ async function loadAgencyWebsites() {
   }
   const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
   fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
-  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'All projects');
+  refreshAgencyDocumentProjects('asset');
+  await loadAgencyRunFormOptions('asset');
   projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
     projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
       '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
   projectSelect.disabled = !projects.length;
   document.getElementById('website-add').disabled = !projects.length;
+  await loadAgencyRunFormOptions('website');
   if (!websites.length) {
     list.innerHTML = emptyState(icon('companies'), 'No website drafts yet',
       "Create a draft inside a delivery project, then open it in the visual editor to build and export the customer's site.");
