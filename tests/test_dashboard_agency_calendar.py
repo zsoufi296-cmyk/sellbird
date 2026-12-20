@@ -105,6 +105,19 @@ def test_appointment_database_trigger_rejects_cross_client_project(client, calen
                  "2027-03-01T09:00:00+00:00","2027-03-01T10:00:00+00:00","now","now"),
             )
     finally:
+        connection.execute(
+            """INSERT INTO agency_appointments
+               (id,client_id,project_id,title,start_at,end_at,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            ("valid-appointment",calendar_env["client_id"],calendar_env["project_id"],
+             "Valid appointment","2027-03-01T09:00:00+00:00",
+             "2027-03-01T10:00:00+00:00","now","now"),
+        )
+        with pytest.raises(sqlite3.IntegrityError,match="appointment project must belong to its client"):
+            connection.execute(
+                "UPDATE agency_appointments SET project_id=? WHERE id=?",
+                (calendar_env["other_project_id"],"valid-appointment"),
+            )
         connection.close()
 
 
