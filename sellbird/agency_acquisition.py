@@ -752,6 +752,11 @@ async def build_company_research_brief(company_id: str, run_id: str = ""):
                ORDER BY created_at DESC LIMIT 1""",
             (company_id, int(scoped), run_id if scoped else "")
         )).fetchone()
+        if scoped and not agency_rows and not core_rows and not audit:
+            await db.rollback()
+            return JSONResponse({
+                "error":"this client work run has no sourced observations or website audit; record evidence before generating a research brief"
+            },409)
         contact_row = await (await db.execute(
             "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
         )).fetchone()
@@ -1142,6 +1147,10 @@ async def evaluate_lead(company_id: str, run_id: str = ""):
                WHERE company_id=? AND (?=0 OR run_id=?) ORDER BY created_at DESC LIMIT 1""",
             (company_id,int(scoped),run_id if scoped else "")
         )).fetchone()
+        if scoped and not observations and not core_observations and not audit:
+            return JSONResponse({
+                "error":"this client work run has no sourced observations or website audit; qualification cannot be evidence-based"
+            },409)
         score, reasons = 0, []
         if company["website"]:
             score += 15; reasons.append({"rule":"has_website","points":15,"evidence":"Website recorded"})
@@ -2137,6 +2146,10 @@ async def create_lead_personalization(company_id: str, run_id: str = ""):
             (company_id,int(scoped),run_id if scoped else "")
         )).fetchone()
         facts = [dict(item) for item in observations] + [dict(item) for item in core_observations]
+        if scoped and not facts and not audit and not decision:
+            return JSONResponse({
+                "error":"this client work run has no sourced observations, audit or qualification decision; personalization is unavailable"
+            },409)
         # Keep every fact in the evidence ledger, but only let reasonably
         # confident observations drive a commercial recommendation.
         actionable_types = {
