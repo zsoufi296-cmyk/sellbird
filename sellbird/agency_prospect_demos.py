@@ -238,6 +238,11 @@ async def generate_prospect_demo(company_id: str, request: Request):
 
     db = await _db()
     try:
+        if run_id:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(db, company_id, run_id, {"website", "delivery"})
+            if run_error:
+                return run_error
         demo_id, version_id, stamp = _id(), _id(), _now()
         name = f"{brief['business_name']} · Concept demo"
         await db.execute(
@@ -271,13 +276,13 @@ async def generate_prospect_demo(company_id: str, request: Request):
 
 
 @router.get("/leads/{company_id}/demos")
-async def list_prospect_demos(company_id: str):
+async def list_prospect_demos(company_id: str, run_id: str = ""):
     db = await _db()
     try:
         rows = await (await db.execute(
-            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at "
-            "FROM agency_prospect_demos WHERE company_id=? ORDER BY created_at DESC LIMIT 50",
-            (company_id,)
+            "SELECT id,company_id,name,model,status,current_version,created_at,updated_at,run_id "
+            "FROM agency_prospect_demos WHERE company_id=? AND (?='' OR run_id=?) ORDER BY created_at DESC LIMIT 50",
+            (company_id,_clean(run_id,64),_clean(run_id,64))
         )).fetchall()
         return {"items":[dict(row) for row in rows]}
     finally:
@@ -435,10 +440,18 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
     try:
         await db.execute("BEGIN IMMEDIATE")
         demo = await (await db.execute(
-            "SELECT id,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
+            "SELECT id,company_id,run_id,current_version FROM agency_prospect_demos WHERE id=?", (demo_id,)
         )).fetchone()
         if not demo:
             return JSONResponse({"error":"demo not found"},404)
+        run = None
+        if demo["run_id"]:
+            from sellbird.agency_acquisition import _validate_client_work_run
+            run, run_error = await _validate_client_work_run(
+                db, demo["company_id"], demo["run_id"], {"website", "delivery"}
+            )
+            if run_error:
+                return JSONResponse({"error":"the demo's linked client run is closed; create a new run before revising it"},409)
         version = int(demo["current_version"]) + 1
         version_id, stamp = _id(), _now()
         await db.execute(
@@ -449,6 +462,13 @@ async def save_prospect_demo_version(demo_id: str, request: Request):
             "UPDATE agency_prospect_demos SET current_version=?,updated_at=? WHERE id=?",
             (version,stamp,demo_id)
         )
+        if run:
+            from sellbird.agency_acquisition import _save_run_artifact
+            await _save_run_artifact(db,run,"prospect_demo_version",version_id,
+                                     f"prospect-demo-v{version}",{
+                "demo_id":demo_id,"version":version,"project_data":project_data,
+                "change_note":_clean(payload.get("change_note") or "Saved local demo revision",500),
+            })
         await db.commit()
         return {"success":True,"version":{"id":version_id,"version":version},
                 "note":"Saved a private local revision. Nothing was published."}
