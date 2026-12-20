@@ -177,6 +177,13 @@ def test_contract_draft_review_manual_acceptance_and_immutability(client,advance
 
 
 def test_contract_rejects_cross_client_projects_and_invalid_currency(client,advanced_env):
+    missing_project=client.post("/api/agency/contracts",json={
+        "client_id":advanced_env["client_id"],
+        "title":"Missing project","amount_minor":100,
+    })
+    assert missing_project.status_code==400
+    assert "project" in missing_project.json()["error"]
+
     wrong=client.post("/api/agency/contracts",json={
         "client_id":advanced_env["client_id"],
         "project_id":advanced_env["other_project_id"],
