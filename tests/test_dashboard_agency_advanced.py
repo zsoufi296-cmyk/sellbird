@@ -476,6 +476,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     })
     assert queue_message.status_code==200
 
+    stop_message=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","artifact_key":"stop-status-email",
+        "content":{"recipient_email":"client@example.com","subject":"Stop status test","body":"This must not enter the outbox."},
+    })
+    assert stop_message.status_code==200
+
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
     closed_discovery=asyncio.run(acquisition.validate_discovery_work_run(first_id))
@@ -524,6 +530,22 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     )
     assert queued.status_code==200
     assert queued.json()["status"]=="pending_review"
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute("UPDATE prospects SET status='opted_out' WHERE id=?",(advanced_env["prospect_id"],))
+        connection.commit()
+    finally:
+        connection.close()
+    blocked_stop=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{stop_message.json()['id']}/queue"
+    )
+    assert blocked_stop.status_code==409
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute("UPDATE prospects SET status='new' WHERE id=?",(advanced_env["prospect_id"],))
+        connection.commit()
+    finally:
+        connection.close()
 
     async def queue_and_validate():
         state=StateManager(db_path=str(advanced.DB))
