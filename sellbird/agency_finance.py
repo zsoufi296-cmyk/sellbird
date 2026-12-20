@@ -104,6 +104,28 @@ async def _db():
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_status
       ON agency_invoices(status, currency);
     """)
+    proposal_table = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"
+    )).fetchone()
+    if proposal_table:
+        await db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_proposal_project_insert
+        BEFORE INSERT ON agency_invoices
+        WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM agency_proposals p
+          WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+            AND p.project_id=NEW.project_id
+        )
+        BEGIN SELECT RAISE(ABORT,'invoice proposal must belong to the same client project'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_proposal_project_update
+        BEFORE UPDATE OF proposal_id,project_id,client_id ON agency_invoices
+        WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM agency_proposals p
+          WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+            AND p.project_id=NEW.project_id
+        )
+        BEGIN SELECT RAISE(ABORT,'invoice proposal must belong to the same client project'); END;
+        """)
     return db
 
 
