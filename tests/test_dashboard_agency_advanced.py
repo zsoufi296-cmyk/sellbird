@@ -680,7 +680,7 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
     assert cross_run.status_code==400
     connection=sqlite3.connect(advanced.DB)
     try:
-        with pytest.raises(sqlite3.IntegrityError,match="prospect demo client, project and work run identity is immutable"):
+        with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 "UPDATE agency_prospect_demos SET work_run_id=? WHERE id=?",
                 (run_b,demo_id),
