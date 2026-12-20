@@ -1823,7 +1823,8 @@ def test_prospect_demo_and_revisions_remain_bound_to_the_work_run(client, acquis
     })
     assert version.status_code == 200
     run_artifacts = client.get(f"/api/agency/work-runs/{run['id']}/artifacts").json()["items"]
-    assert {item["artifact_type"] for item in run_artifacts} == {"prospect_demo", "prospect_demo_version"}
+    assert {item["artifact_type"] for item in run_artifacts} == {"prospect_demo"}
+    assert len(run_artifacts) == 2
 
     assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "running"}).status_code == 200
     assert client.patch(f"/api/agency/work-runs/{run['id']}", json={"status": "completed"}).status_code == 200
