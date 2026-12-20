@@ -261,6 +261,14 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
                   "source_url":"https://provider.example/result/two"}],
     })
     assert discovered_b.status_code==200
+    discovery_artifacts_a=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
+    discovery_artifacts_b=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
+    discovery_report_a=next(item for item in discovery_artifacts_a if item["artifact_key"].startswith("discovery-"))
+    discovery_report_b=next(item for item in discovery_artifacts_b if item["artifact_key"].startswith("discovery-"))
+    assert discovery_report_a["content"]["brief"]["work_run_id"]==first_id
+    assert discovery_report_a["content"]["brief"]["companies"][0]["name"]=="Run One Prospect"
+    assert discovery_report_b["content"]["brief"]["work_run_id"]==second_id
+    assert discovery_report_b["content"]["brief"]["companies"][0]["name"]=="Run Two Prospect"
     first_discovery=client.get(f"/api/agency/leads?work_run_id={first_id}").json()["items"]
     second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
     assert [item["name"] for item in first_discovery]==["Run One Prospect"]
@@ -361,7 +369,8 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert {x["artifact_type"] for x in second_artifacts}=={"research_report"}
     assert all(x["run_id"]==first_id for x in first_artifacts)
     assert all(x["run_id"]==second_id for x in second_artifacts)
-    second_report=second_artifacts[0]["content"]["brief"]["verified_facts"]
+    second_brief_artifact=next(item for item in second_artifacts if item["artifact_key"]=="research-brief")
+    second_report=second_brief_artifact["content"]["brief"]["verified_facts"]
     assert "Run two private finding" in [item["value"] for item in second_report]
     assert "Run one private finding" not in [item["value"] for item in second_report]
     saved_message=next(x for x in first_artifacts if x["artifact_type"]=="message")
