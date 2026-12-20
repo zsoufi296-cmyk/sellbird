@@ -63,8 +63,8 @@ and the installed-wheel check have passed.
 The `tests` workflow is stored at `.github/workflows/tests.yml` in the
 repository root. It runs for pull requests, pushes to `main`, and can be
 started manually from the Actions page with the branch selector set to the
-current pull-request branch (currently `work/run-isolation-integration`). The development branch is tested through its
-pull-request event to avoid running the same six-job matrix twice on every
+active pull-request source branch. The development branch is tested through
+its pull-request event to avoid running the same six-job matrix twice on every
 commit.
 
 If no run appears after a push or pull-request update:
