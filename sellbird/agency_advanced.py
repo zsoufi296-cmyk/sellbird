@@ -83,7 +83,7 @@ async def dbopen():
   client_service_id TEXT NOT NULL,
   service_id TEXT NOT NULL DEFAULT '',
   artifact_type TEXT NOT NULL CHECK(artifact_type IN
-   ('research_report','research_brief','website','website_audit','prospect_demo','prospect_demo_version','lead_decision','personalization','proposal','invoice','contract','message','attachment','automation','other')),
+   ('research_report','research_brief','website','website_audit','prospect_demo','lead_decision','personalization','proposal','invoice','contract','message','attachment','automation','other')),
   artifact_key TEXT NOT NULL,
   record_id TEXT NOT NULL DEFAULT '',
   content_json TEXT NOT NULL DEFAULT '{}',
@@ -437,7 +437,7 @@ async def update_contract(contract_id:str,r:Request):
 # Client-scoped service execution. Every run is a separate operation and every
 # output is attached to the exact client, project, service assignment and run.
 _RUN_TYPES={"research","website","automation","delivery","other"}
-_ARTIFACT_TYPES={"research_report","research_brief","website","website_audit","prospect_demo","prospect_demo_version","lead_decision","personalization","proposal","invoice","contract","message","attachment","automation","other"}
+_ARTIFACT_TYPES={"research_report","research_brief","website","website_audit","prospect_demo","lead_decision","personalization","proposal","invoice","contract","message","attachment","automation","other"}
 _EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[.][A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 
 
@@ -566,9 +566,11 @@ async def _validate_run_record(d,run,artifact_type,record_id):
   "website_audit":("SELECT company_id,run_id FROM agency_website_audits WHERE id=?",(record_id,)),
   "lead_decision":("SELECT company_id,run_id FROM agency_lead_decisions WHERE id=?",(record_id,)),
   "personalization":("SELECT company_id,run_id FROM agency_personalization_drafts WHERE id=?",(record_id,)),
-  "prospect_demo":("SELECT company_id,run_id FROM agency_prospect_demos WHERE id=?",(record_id,)),
-  "prospect_demo_version":("""SELECT d.company_id,d.run_id FROM agency_prospect_demo_versions v
-                              JOIN agency_prospect_demos d ON d.id=v.demo_id WHERE v.id=?""",(record_id,)),
+  "prospect_demo":("""SELECT company_id,run_id FROM agency_prospect_demos WHERE id=?
+                         UNION ALL
+                         SELECT d.company_id,d.run_id FROM agency_prospect_demo_versions v
+                         JOIN agency_prospect_demos d ON d.id=v.demo_id WHERE v.id=? LIMIT 1""",
+                  (record_id,record_id)),
  }
  if artifact_type not in table_sql:return False,"unsupported linked artifact type"
  try:
@@ -576,7 +578,7 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  except aiosqlite.OperationalError:
   return False,"the referenced artifact store is not initialized"
  if not row:return False,f"{artifact_type} record not found"
- if artifact_type in {"research_report","research_brief","website_audit","lead_decision","personalization","prospect_demo","prospect_demo_version"}:
+ if artifact_type in {"research_report","research_brief","website_audit","lead_decision","personalization","prospect_demo"}:
   if row["company_id"]!=run["subject_company_id"] or row["run_id"]!=run["id"]:
    return False,f"{artifact_type} was not produced for this exact client company and work run"
  else:
