@@ -155,6 +155,9 @@ def test_invoice_cannot_skip_approval_or_reopen_void(client, finance_env):
     "2027-04-02extra",
     "2027-04-020",
     "2027-02-30",
+    " 2027-04-02",
+    "2027-04-02 ",
+    " ",
 ])
 @pytest.mark.parametrize("date_field", ["issue_date", "due_date"])
 def test_invoice_rejects_noncanonical_or_trailing_date_data(client, finance_env, bad_date, date_field):
