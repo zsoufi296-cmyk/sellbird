@@ -500,7 +500,7 @@ async def update_contract(contract_id:str,r:Request):
 # Client-scoped service execution. Every run is a separate operation and every
 # output is attached to the exact client, project, service assignment and run.
 _RUN_TYPES={"research","website","automation","delivery","other"}
-_ARTIFACT_TYPES={"research_report","website","proposal","invoice","contract","message","attachment","automation","other"}
+_ARTIFACT_TYPES={"research_report","website","prospect_demo","proposal","invoice","contract","message","attachment","automation","other"}
 _EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[.][A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 
 
@@ -617,6 +617,7 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  table_sql={
   "website":("""SELECT p.client_id,p.id AS project_id FROM agency_websites w
                JOIN agency_projects p ON p.id=w.project_id WHERE w.id=?""",(record_id,)),
+  "prospect_demo":("SELECT c.id AS client_id,d.project_id,d.work_run_id FROM agency_prospect_demos d JOIN agency_clients c ON c.company_id=d.company_id WHERE d.id=?",(record_id,)),
   "proposal":("SELECT client_id,project_id FROM agency_proposals WHERE id=?",(record_id,)),
   "invoice":("SELECT client_id,project_id FROM agency_invoices WHERE id=?",(record_id,)),
   "contract":("SELECT client_id,project_id FROM agency_contracts WHERE id=?",(record_id,)),
@@ -629,6 +630,8 @@ async def _validate_run_record(d,run,artifact_type,record_id):
  if not row:return False,f"{artifact_type} record not found"
  if row["client_id"]!=run["client_id"] or row["project_id"]!=run["project_id"]:
   return False,f"{artifact_type} does not belong to this run's client and project"
+ if artifact_type=="prospect_demo" and row["work_run_id"]!=run["id"]:
+  return False,"prospect demo must belong to this exact work run"
  existing=await (await d.execute(
   """SELECT run_id FROM agency_run_artifacts
      WHERE artifact_type=? AND record_id=? ORDER BY created_at LIMIT 1""",
