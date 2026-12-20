@@ -369,7 +369,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert {x["artifact_type"] for x in second_artifacts}=={"research_report"}
     assert all(x["run_id"]==first_id for x in first_artifacts)
     assert all(x["run_id"]==second_id for x in second_artifacts)
-    second_brief_artifact=next(item for item in second_artifacts if item["artifact_key"]=="research-brief")
+    second_brief_artifact=next(item for item in second_artifacts if item["artifact_key"]=="research-brief-v1")
     second_report=second_brief_artifact["content"]["brief"]["verified_facts"]
     assert "Run two private finding" in [item["value"] for item in second_report]
     assert "Run one private finding" not in [item["value"] for item in second_report]
