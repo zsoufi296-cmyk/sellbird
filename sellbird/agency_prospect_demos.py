@@ -69,8 +69,6 @@ async def _db():
     );
     CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_company
       ON agency_prospect_demos(company_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_agency_prospect_demos_run
-      ON agency_prospect_demos(work_run_id, company_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS agency_prospect_demo_versions (
       id TEXT PRIMARY KEY,
       demo_id TEXT NOT NULL REFERENCES agency_prospect_demos(id) ON DELETE CASCADE,
