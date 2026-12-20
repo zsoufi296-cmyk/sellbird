@@ -309,6 +309,9 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         "source":"test-provider","work_run_id":"missing-run",
         "leads":[{"name":"Orphan Prospect","website":"https://orphan-prospect.example"}],
     }).status_code==404
+    assert client.post("/api/discover/run",json={
+        "provider":"osm","work_run_id":"missing-run",
+    }).status_code==404
 
     # A research run cannot complete before its required report exists.
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
