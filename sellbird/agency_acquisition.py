@@ -181,7 +181,7 @@ async def _validate_work_run(db, work_run_id: str, company_id: str):
         return None
     try:
         row = await (await db.execute(
-            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,
+            """SELECT r.id,r.client_id,r.project_id,r.client_service_id,r.service_id,
                       r.run_type,r.status,ac.company_id
                FROM agency_work_runs r
                JOIN agency_clients ac ON ac.id=r.client_id
