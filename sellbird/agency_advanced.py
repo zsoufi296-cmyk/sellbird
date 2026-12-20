@@ -356,6 +356,12 @@ async def create_contract(r:Request):
    if proposal["client_id"]!=c:return JSONResponse({"error":"proposal does not belong to this client"},400)
    if p and proposal["project_id"] and proposal["project_id"]!=p:return JSONResponse({"error":"proposal belongs to a different project"},400)
    if proposal["currency"]!=currency or proposal["total_minor"]!=amount:return JSONResponse({"error":"contract currency and amount must match its proposal"},400)
+   if run_context:
+    proposal_run=await (await d.execute(
+     """SELECT run_id FROM agency_run_artifacts
+        WHERE artifact_type='proposal' AND record_id=?""",(proposal_id,))).fetchone()
+    if not proposal_run or proposal_run["run_id"]!=run_id:
+     return JSONResponse({"error":"proposal is not attached to this exact work run"},400)
   i=ident(); stamp=now()
   await d.execute("""INSERT INTO agency_contracts
    (id,client_id,project_id,proposal_id,title,status,currency,amount_minor,terms,created_at,updated_at)
