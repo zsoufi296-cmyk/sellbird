@@ -674,6 +674,9 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
         "artifact_type":"prospect_demo","record_id":demo_id,
     })
     assert linked.status_code==200
+    assert client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"running"}).status_code==200
+    completed=client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"completed"})
+    assert completed.status_code==200
     cross_run=client.post(f"/api/agency/work-runs/{run_b}/artifacts",json={
         "artifact_type":"prospect_demo","record_id":demo_id,
     })
