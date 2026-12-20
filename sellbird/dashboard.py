@@ -4211,6 +4211,13 @@ async def start_discovery(request: Request):
         from sellbird.pipeline import run_prospecting
 
         body = await request.json()
+        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        if work_run_id:
+            from sellbird.agency_acquisition import validate_discovery_work_run
+            work_run_check = await validate_discovery_work_run(work_run_id)
+            if isinstance(work_run_check, JSONResponse):
+                return work_run_check
+
         provider = body.get("provider") or ""
         if provider not in PROVIDERS:
             return JSONResponse({"success": False,
