@@ -19,4 +19,4 @@
 - POST /api/agency/assets (multipart fields: client_id, optional project_id, file)
 - GET /api/agency/assets/{id}/download
 
-The upload parser uses `python-multipart`. Tests use fictional client data and small signature-valid fixtures; the full test suite has not yet been run.
+The upload parser uses `python-multipart`. Tests use fictional client data and small signature-valid fixtures. The repository's GitHub Actions matrix runs the full test suite on Ubuntu, macOS and Windows with Python 3.11 and 3.12; verify the latest pull-request run before release.
