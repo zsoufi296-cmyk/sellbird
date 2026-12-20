@@ -332,6 +332,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
 
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"running"}).status_code==200
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed"}).status_code==409
+    async def bypass_completion_guard():
+        state=StateManager(db_path=str(advanced.DB))
+        async with state._connect() as db:
+            await db.execute("UPDATE agency_work_runs SET status='completed' WHERE id=?",(first_id,))
+    with pytest.raises(aiosqlite.IntegrityError,match="completion requires"):
+        asyncio.run(bypass_completion_guard())
     attachment=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"attachment","artifact_key":"brief-image","record_id":asset_id,
     })
@@ -369,6 +375,13 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert plain_message.status_code==200
 
     assert client.patch(f"/api/agency/work-runs/{first_id}",json={"status":"completed","result_summary":"Report prepared"}).status_code==200
+    assert client.patch(f"/api/agency/work-runs/{first_id}",json={"result_summary":"Rewrite after close"}).status_code==400
+    async def mutate_terminal_run():
+        state=StateManager(db_path=str(advanced.DB))
+        async with state._connect() as db:
+            await db.execute("UPDATE agency_work_runs SET result_summary='direct mutation' WHERE id=?",(first_id,))
+    with pytest.raises(aiosqlite.IntegrityError,match="terminal work runs"):
+        asyncio.run(mutate_terminal_run())
 
     first_artifacts=client.get(f"/api/agency/work-runs/{first_id}/artifacts").json()["items"]
     second_artifacts=client.get(f"/api/agency/work-runs/{second_id}/artifacts").json()["items"]
