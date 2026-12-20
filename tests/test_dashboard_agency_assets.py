@@ -101,7 +101,8 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
 
 
 def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
-    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 200
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 400
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"] + "&project_id=" + asset_env["project_id"]).status_code == 200
     connection=sqlite3.connect(assets.DB)
     try:
         with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
