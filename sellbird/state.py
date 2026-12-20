@@ -775,6 +775,12 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE outbox ADD COLUMN agency_service_id TEXT NOT NULL DEFAULT '';
     """,
+    # ── v30: one outbox queue entry per immutable agency message artifact ──
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_outbox_message_artifact
+      ON outbox(agency_message_artifact_id)
+      WHERE agency_message_artifact_id != '';
+    """,
 ]
 
 # The deal on a person (set_deal) and the agent's request log.
