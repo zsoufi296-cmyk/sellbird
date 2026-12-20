@@ -4166,7 +4166,10 @@ async def estimate_discovery(request: Request):
 
         body = await request.json()
         provider = body.get("provider") or ""
-        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        try:
+            work_run_id = _parse_discovery_work_run_id(body.get("work_run_id"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if work_run_id:
             from sellbird.agency_acquisition import validate_discovery_work_run
             work_run_check = await validate_discovery_work_run(work_run_id)
@@ -4189,6 +4192,21 @@ async def estimate_discovery(request: Request):
         }
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+def _parse_discovery_work_run_id(raw):
+    """Validate an optional agency work-run ID without silently changing it."""
+    if raw is None or raw == "":
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("work_run_id must be a string")
+    if raw != raw.strip():
+        raise ValueError("work_run_id must not contain surrounding whitespace")
+    if len(raw) > 64:
+        raise ValueError("work_run_id must be at most 64 characters")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", raw):
+        raise ValueError("work_run_id contains invalid characters")
+    return raw
 
 
 def _parse_discovery_spend_cap(raw):
@@ -4222,7 +4240,10 @@ async def start_discovery(request: Request):
         from sellbird.pipeline import run_prospecting
 
         body = await request.json()
-        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        try:
+            work_run_id = _parse_discovery_work_run_id(body.get("work_run_id"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if work_run_id:
             from sellbird.agency_acquisition import validate_discovery_work_run
             work_run_check = await validate_discovery_work_run(work_run_id)
