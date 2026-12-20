@@ -140,3 +140,39 @@ def test_brain_reads_prompts_and_skills_from_the_current_home(tmp_path):
     with use_home(Home.for_root(tmp_path)):
         assert brain.load_prompt("writer", name="Dana") == "hi Dana"
         assert brain.load_skill("tone") == "be brief"
+
+
+def test_agency_modules_use_the_active_workspace_database(tmp_path):
+    """Agency records and uploaded assets must stay inside each Home."""
+    from sellbird import (
+        agency_advanced, agency_acquisition, agency_assets, agency_calendar,
+        agency_finance, agency_prospect_demos, agency_reports,
+        agency_sales_pipeline,
+    )
+
+    modules = (
+        agency_advanced, agency_acquisition, agency_assets, agency_calendar,
+        agency_finance, agency_prospect_demos, agency_reports,
+        agency_sales_pipeline,
+    )
+    home_a = Home.for_root(tmp_path / "workspace-a", mode="hosted")
+    home_b = Home.for_root(tmp_path / "workspace-b", mode="hosted")
+
+    with use_home(home_a):
+        for module in modules:
+            assert module._db_path() == home_a.db_path
+        assert agency_assets._asset_root() == home_a.data_dir / "agency-assets"
+
+    with use_home(home_b):
+        for module in modules:
+            assert module._db_path() == home_b.db_path
+        assert agency_assets._asset_root() == home_b.data_dir / "agency-assets"
+
+
+def test_agency_database_explicit_test_override_is_preserved(monkeypatch, tmp_path):
+    from sellbird import agency_assets
+
+    override = tmp_path / "test-only.db"
+    monkeypatch.setattr(agency_assets, "DB", override)
+    with use_home(Home.for_root(tmp_path / "hosted")):
+        assert agency_assets._db_path() == override
