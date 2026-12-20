@@ -722,9 +722,9 @@ async def _validate_run_record(d,run,artifact_type,record_id):
     lines=json.loads(row["items_json"])
    except (TypeError,ValueError):
     return False,f"{artifact_type} line items are unreadable"
-   if not isinstance(lines,list) or not lines:
-    return False,f"{artifact_type} has no service-scoped line items"
-   line_services={clean(line.get("service_id"),64) for line in lines if isinstance(line,dict)}
+   if not isinstance(lines,list) or not lines or any(not isinstance(line,dict) for line in lines):
+    return False,f"{artifact_type} line items are missing or malformed"
+   line_services={clean(line.get("service_id"),64) for line in lines}
    if len(line_services)!=1 or "" in line_services or None in line_services or next(iter(line_services))!=run["service_id"]:
     return False,f"{artifact_type} line items do not all match this work run's assigned service"
   elif artifact_type=="contract":
@@ -741,9 +741,9 @@ async def _validate_run_record(d,run,artifact_type,record_id):
     lines=json.loads(proposal["items_json"])
    except (TypeError,ValueError):
     return False,"the contract proposal line items are unreadable"
-   if not isinstance(lines,list) or not lines:
-    return False,"the contract proposal has no service-scoped line items"
-   line_services={clean(line.get("service_id"),64) for line in lines if isinstance(line,dict)}
+   if not isinstance(lines,list) or not lines or any(not isinstance(line,dict) for line in lines):
+    return False,"the contract proposal line items are missing or malformed"
+   line_services={clean(line.get("service_id"),64) for line in lines}
    if len(line_services)!=1 or "" in line_services or None in line_services or next(iter(line_services))!=run["service_id"]:
     return False,"the contract proposal does not match this work run's assigned service"
  existing=await (await d.execute(
