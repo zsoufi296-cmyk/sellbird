@@ -350,7 +350,12 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
                             source: str = "", work_run_id: str = "", limit: int = 100, offset: int = 0):
     db = await _db()
     try:
-        clauses, params = [], []
+        # Agency clients are already in the delivery workspace, not acquisition
+        # prospects. Keep them out of the global lead list even when a discovery
+        # provider observes the same company during a client-scoped research run.
+        clauses, params = [
+            "NOT EXISTS (SELECT 1 FROM agency_clients ac WHERE ac.company_id=companies.id)"
+        ], []
         q = _clean(q, 160)
         if q:
             clauses.append("(name LIKE ? OR domain LIKE ? OR website LIKE ?)")
