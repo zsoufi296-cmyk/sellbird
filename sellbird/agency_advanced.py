@@ -156,6 +156,8 @@ async def dbopen():
   "SELECT sql FROM sqlite_master WHERE type='table' AND name='agency_run_artifacts'"
  )).fetchone()
  if artifact_schema and "'prospect_demo'" not in str(artifact_schema["sql"] or ""):
+  # Finish the legacy-column backfill before changing SQLite FK enforcement.
+  await d.commit()
   # Upgrade databases created before prospect demos became work-run artifacts.
   await d.execute("PRAGMA foreign_keys=OFF")
   try:
