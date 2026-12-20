@@ -60,5 +60,6 @@ def test_discovery_import_can_be_scoped_to_an_open_client_operation():
 
     assert 'id="agency-acq-work-run"' in html
     assert "work_run_id: document.getElementById('agency-acq-work-run')?.value || ''" in javascript
+    assert "function discoverBody()" in javascript
     assert "runs.items.filter(run=>['created','running'].includes(run.status))" in javascript
     assert "fillSelect('agency-acq-work-run'" in javascript
