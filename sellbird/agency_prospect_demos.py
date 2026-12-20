@@ -65,7 +65,7 @@ async def _agency_work_run(db, work_run_id):
     if not exists:
         return None
     return await (await db.execute(
-        "SELECT id,client_id,project_id,status FROM agency_work_runs WHERE id=?",
+        "SELECT id,client_id,project_id,run_type,status FROM agency_work_runs WHERE id=?",
         (work_run_id,)
     )).fetchone()
 
@@ -274,6 +274,8 @@ async def generate_prospect_demo(company_id: str, request: Request):
                 return JSONResponse({"error": "work run not found"}, 404)
             if not client_link or run["client_id"] != client_link["id"]:
                 return JSONResponse({"error": "work run does not belong to this company's client"}, 400)
+            if run["run_type"] != "website":
+                return JSONResponse({"error": "private prospect demos must be created in a website work run"}, 400)
             if run["status"] not in {"created", "running"}:
                 return JSONResponse({"error": "website demos cannot be added to a closed work run"}, 409)
         elif client_link:
