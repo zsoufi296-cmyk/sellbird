@@ -415,8 +415,8 @@ async def create_contract(r:Request):
  title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
  try: amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
- if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
-  return JSONResponse({"error":"client, title and three-letter currency are required"},400)
+ if not c or not p or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
+  return JSONResponse({"error":"client, project, title and three-letter currency are required"},400)
  d=await dbopen()
  try:
   await _ensure_contracts(d)
