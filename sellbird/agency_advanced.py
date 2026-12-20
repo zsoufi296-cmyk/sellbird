@@ -97,39 +97,6 @@ async def dbopen():
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_run_artifact_record
   ON agency_run_artifacts(artifact_type,record_id)
   WHERE record_id != '';
- CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_active_service
- BEFORE INSERT ON agency_work_runs
- WHEN NOT EXISTS(
-  SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
-  WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
-   AND s.project_id=NEW.project_id AND s.active=1 AND v.active=1
- )
- BEGIN SELECT RAISE(ABORT,'work run must use an active service assigned to its client and project'); END;
- CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_company
- BEFORE INSERT ON agency_work_runs
- WHEN NOT EXISTS(
-  SELECT 1 FROM agency_clients c
-  WHERE c.id=NEW.client_id AND c.company_id=NEW.subject_company_id
- )
- BEGIN SELECT RAISE(ABORT,'work run subject company must belong to its client'); END;
- CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_service
- BEFORE INSERT ON agency_work_runs
- WHEN NOT EXISTS(
-  SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
-  WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
-   AND s.project_id=NEW.project_id AND s.service_id=NEW.service_id
-   AND s.active=1 AND v.active=1
- )
- BEGIN SELECT RAISE(ABORT,'work run service id must match the assigned active service'); END;
- CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_service
- BEFORE INSERT ON agency_run_artifacts
- WHEN NOT EXISTS(
-  SELECT 1 FROM agency_work_runs r
-  WHERE r.id=NEW.run_id AND r.client_id=NEW.client_id
-   AND r.project_id=NEW.project_id AND r.client_service_id=NEW.client_service_id
-   AND r.service_id=NEW.service_id
- )
- BEGIN SELECT RAISE(ABORT,'artifact ownership must match the exact work run and service'); END;
  """)
  # Additive compatibility columns for databases created before the explicit
  # subject-company/service fields existed.
@@ -222,6 +189,36 @@ async def dbopen():
   )
  await d.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_run_artifact_record ON agency_run_artifacts(artifact_type,record_id) WHERE record_id!=''")
  await d.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_work_runs_full_scope ON agency_work_runs(id,client_id,project_id,client_service_id,service_id)")
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_active_service
+  BEFORE INSERT ON agency_work_runs
+  WHEN NOT EXISTS(
+   SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
+   WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
+    AND s.project_id=NEW.project_id AND s.active=1 AND v.active=1
+  )
+  BEGIN SELECT RAISE(ABORT,'work run must use an active service assigned to its client and project'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_company
+  BEFORE INSERT ON agency_work_runs
+  WHEN NOT EXISTS(
+   SELECT 1 FROM agency_clients c
+   WHERE c.id=NEW.client_id AND c.company_id=NEW.subject_company_id
+  )
+  BEGIN SELECT RAISE(ABORT,'work run subject company must belong to its client'); END
+ """)
+ await d.execute("""
+  CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_service
+  BEFORE INSERT ON agency_work_runs
+  WHEN NOT EXISTS(
+   SELECT 1 FROM agency_client_services s JOIN agency_services v ON v.id=s.service_id
+   WHERE s.id=NEW.client_service_id AND s.client_id=NEW.client_id
+    AND s.project_id=NEW.project_id AND s.service_id=NEW.service_id
+    AND s.active=1 AND v.active=1
+  )
+  BEGIN SELECT RAISE(ABORT,'work run service id must match the assigned active service'); END
+ """)
  await d.execute("""
   CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_service
   BEFORE INSERT ON agency_run_artifacts
