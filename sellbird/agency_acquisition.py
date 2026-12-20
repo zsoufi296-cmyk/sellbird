@@ -48,6 +48,21 @@ def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
 
 
+def _strict_work_run_id(value, *, required=False):
+    """Validate run identity without coercion, trimming, or silent truncation."""
+    if value is None or value == "":
+        if required:
+            raise ValueError("work_run_id is required")
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("work_run_id must be a string")
+    if len(value) > 64:
+        raise ValueError("work_run_id must be at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError("work_run_id contains invalid whitespace or characters")
+    return value
+
+
 def _domain(value):
     raw = _clean(value, 2048)
     if not raw:
@@ -200,7 +215,10 @@ async def _db():
 
 async def _validate_work_run(db, work_run_id: str, company_id: str):
     """Return a client-scoped run or None; reject missing/cross-company links."""
-    run_id = _clean(work_run_id, 64)
+    try:
+        run_id = _strict_work_run_id(work_run_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     if not run_id:
         return None
     try:
@@ -228,7 +246,10 @@ def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
 
 async def validate_discovery_work_run(work_run_id: str):
     """Fail before any provider call unless this exact client operation is open."""
-    run_id = _clean(work_run_id, 64)
+    try:
+        run_id = _strict_work_run_id(work_run_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     if not run_id:
         return None
     db = await _db()
@@ -248,10 +269,8 @@ async def validate_discovery_work_run(work_run_id: str):
 async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id: str,
                                                 report_data: dict):
     """Persist one core collector run and its evidence as one client-owned report."""
-    work_run_id = _clean(work_run_id,64)
-    source_run_id = _clean(source_run_id,64)
-    if not work_run_id or not source_run_id:
-        raise ValueError("work_run_id and source_run_id are required")
+    work_run_id = _strict_work_run_id(work_run_id, required=True)
+    source_run_id = _strict_work_run_id(source_run_id, required=True)
     db = await _db()
     discovery_id = _id()
     stamp = _now()
