@@ -225,6 +225,96 @@ def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
     return (f" AND {column}=?", [value]) if value else ("", [])
 
 
+async def validate_discovery_work_run(work_run_id: str):
+    """Fail before any provider call unless this exact client operation is open."""
+    run_id = _clean(work_run_id, 64)
+    if not run_id:
+        return None
+    db = await _db()
+    try:
+        row = await (await db.execute(
+            "SELECT id,status FROM agency_work_runs WHERE id=?", (run_id,)
+        )).fetchone()
+        if not row:
+            return JSONResponse({"error":"work run not found"},404)
+        if row["status"] not in {"created","running"}:
+            return JSONResponse({"error":"work run is closed; external discovery cannot start"},409)
+        return dict(row)
+    finally:
+        await db.close()
+
+
+async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id: str,
+                                                report_data: dict):
+    """Persist one core collector run and its evidence as one client-owned report."""
+    work_run_id = _clean(work_run_id,64)
+    source_run_id = _clean(source_run_id,64)
+    if not work_run_id or not source_run_id:
+        raise ValueError("work_run_id and source_run_id are required")
+    db = await _db()
+    discovery_id = _id()
+    stamp = _now()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        work_run = await (await db.execute(
+            "SELECT id,client_id,project_id,client_service_id,service_id,status "
+            "FROM agency_work_runs WHERE id=?", (work_run_id,)
+        )).fetchone()
+        if not work_run:
+            raise ValueError("work run not found")
+        if work_run["status"] not in {"created","running"}:
+            raise ValueError("work run is closed; discovery results cannot be attached")
+        rows = await (await db.execute(
+            """SELECT DISTINCT c.id,c.name,c.domain,c.website,c.description,c.industry,
+                      c.company_size,c.location,c.source,c.source_url,c.phone,c.external_id
+               FROM companies c JOIN observations o ON o.company_id=c.id
+               WHERE o.run_id=? ORDER BY c.name,c.id""",
+            (source_run_id,)
+        )).fetchall()
+        companies = [dict(row) for row in rows]
+        query = _clean(report_data.get("query"),500)
+        provider = _clean(report_data.get("provider"),80) or "unknown"
+        await db.execute(
+            """INSERT INTO agency_discovery_runs
+            (id,source,query,work_run_id,status,records_seen,records_added,records_updated,started_at,completed_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (discovery_id,provider,query,work_run_id,"completed",len(companies),
+             int(report_data.get("new_companies") or 0),int(report_data.get("known_companies") or 0),stamp,stamp)
+        )
+        for company in companies:
+            await db.execute(
+                """INSERT OR IGNORE INTO agency_discovery_run_items
+                (id,run_id,company_id,source,source_url,external_id,query,work_run_id,imported_at)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (_id(),discovery_id,company["id"],provider,company.get("source_url") or "",
+                 company.get("external_id") or "",query,work_run_id,stamp)
+            )
+        brief = {
+            "title":"External discovery report","work_run_id":work_run_id,
+            "discovery_run_id":discovery_id,"source_run_id":source_run_id,
+            "query":query,"source":provider,"summary":report_data,
+            "companies":companies,
+            "note":"Provider discovery results linked to this exact client operation. No company was contacted.",
+        }
+        await db.execute(
+            """INSERT INTO agency_run_artifacts
+            (id,run_id,client_id,project_id,client_service_id,service_id,
+             artifact_type,artifact_key,record_id,content_json,created_at)
+            VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+            (_id(),work_run_id,work_run["client_id"],work_run["project_id"],
+             work_run["client_service_id"],work_run["service_id"],
+             "external-discovery-"+discovery_id,json.dumps({"brief":brief},ensure_ascii=False),stamp)
+        )
+        await db.commit()
+        return {"discovery_run_id":discovery_id,"work_run_id":work_run_id,
+                "companies":len(companies),"artifact_created":True}
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
 def _lead_dict(row):
     item = dict(row)
     return item
