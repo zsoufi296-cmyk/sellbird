@@ -196,6 +196,8 @@ async def create_invoice(request: Request):
             service_id = line.get("service_id") or ""
             if not service_id:
                 continue  # Legacy/general invoice line; it cannot be attached to a service-specific run.
+            if not project_id:
+                return JSONResponse({"error":"a project must be selected when invoice lines are tied to catalogue services"},400)
             try:
                 service = await (await db.execute(
                     "SELECT id,currency,active FROM agency_services WHERE id=?",
@@ -227,7 +229,7 @@ async def create_invoice(request: Request):
             if not proposal_table:
                 return JSONResponse({"error": "proposal not found"}, 404)
             row = await (await db.execute(
-                "SELECT id,client_id,project_id,currency FROM agency_proposals WHERE id=?",
+                "SELECT id,client_id,project_id,currency,items_json FROM agency_proposals WHERE id=?",
                 (proposal_id,)
             )).fetchone()
             if not row:
@@ -238,6 +240,16 @@ async def create_invoice(request: Request):
                 return JSONResponse({"error": "proposal belongs to a different project"}, 400)
             if row["currency"] != currency:
                 return JSONResponse({"error": "proposal currency does not match invoice currency"}, 400)
+            try:
+                proposal_lines=json.loads(row["items_json"])
+            except (TypeError,ValueError):
+                return JSONResponse({"error":"proposal line items are unreadable"},400)
+            if not isinstance(proposal_lines,list) or any(not isinstance(item,dict) for item in proposal_lines):
+                return JSONResponse({"error":"proposal line items are malformed"},400)
+            proposal_services={_clean(item.get("service_id"),64) for item in proposal_lines}
+            invoice_services={_clean(item.get("service_id"),64) for item in items}
+            if proposal_services != invoice_services:
+                return JSONResponse({"error":"invoice line services must match the linked proposal services"},400)
 
         invoice_id = _id()
         stamp = _now()
