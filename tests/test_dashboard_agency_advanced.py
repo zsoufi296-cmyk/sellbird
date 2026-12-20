@@ -135,7 +135,6 @@ def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_
                 ("cross-client-proposal",advanced_env["client_id"],
                  advanced_env["other_project_id"],"Invalid cross-client proposal","now","now"),
             )
-    finally:
         connection.execute(
             """INSERT INTO agency_proposals
                (id,client_id,project_id,title,created_at,updated_at)
@@ -148,6 +147,7 @@ def test_proposal_database_trigger_rejects_cross_client_project(client,advanced_
                 "UPDATE agency_proposals SET project_id=? WHERE id=?",
                 (advanced_env["other_project_id"],"valid-proposal"),
             )
+    finally:
         connection.close()
 
 
