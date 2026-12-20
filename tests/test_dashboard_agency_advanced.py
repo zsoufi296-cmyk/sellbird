@@ -351,6 +351,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_discovery=client.get(f"/api/agency/leads?work_run_id={second_id}").json()["items"]
     assert [item["name"] for item in first_discovery]==["Run One Prospect"]
     assert [item["name"] for item in second_discovery]==["Run Two Prospect"]
+    # The bulk export must use the same client exclusion as the interactive list.
+    exported_leads=client.get("/api/agency/leads/export.csv")
+    assert exported_leads.status_code==200
+    assert "Run One Prospect" in exported_leads.text
+    assert "Run Two Prospect" in exported_leads.text
+    assert "Acme" not in exported_leads.text
     assert client.post("/api/agency/leads/import",json={
         "source":"test-provider","work_run_id":"missing-run",
         "leads":[{"name":"Orphan Prospect","website":"https://orphan-prospect.example"}],
