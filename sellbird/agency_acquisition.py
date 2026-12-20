@@ -733,12 +733,15 @@ async def import_global_leads(request: Request):
                 raise ValueError("external_id is already linked to a different company domain")
 
             existing = by_domain or by_external_id
-            # Name/location is only a fallback identity when neither a domain
-            # nor a provider ID exists. Never merge two known, different domains
-            # just because the display name and city happen to match.
-            if not existing and not domain and not external_id and location:
-                existing = batch_by_name_location.get((name.casefold(), location.casefold()))
-            if not existing and not domain and not external_id and location:
+            # Name/location can enrich an identity-less legacy row, but must
+            # never merge two companies that already have different domains or
+            # provider IDs. The in-batch map contains only identity-less rows.
+            name_fallback_key = (name.casefold(), location.casefold())
+            matched_name_fallback = False
+            if not existing and location:
+                existing = batch_by_name_location.get(name_fallback_key)
+                matched_name_fallback = bool(existing)
+            if not existing and location:
                 existing = await (await db.execute(
                     "SELECT id,domain,external_id FROM companies "
                     "WHERE lower(trim(name))=lower(trim(?)) "
@@ -746,6 +749,7 @@ async def import_global_leads(request: Request):
                     "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
                     "ORDER BY rowid LIMIT 1", (name, location)
                 )).fetchone()
+                matched_name_fallback = bool(existing)
 
             description = _clean(record.get("description"), 2000)
             phone = _clean(record.get("phone"), 80)
@@ -791,8 +795,10 @@ async def import_global_leads(request: Request):
                 batch_by_domain[domain] = identity_row
             if external_id:
                 batch_by_external_id[external_id] = identity_row
+            if matched_name_fallback and (domain or external_id):
+                batch_by_name_location.pop(name_fallback_key, None)
             if not domain and not external_id and location:
-                batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
+                batch_by_name_location[name_fallback_key] = identity_row
             discovered_companies.append({
                 "company_id":company_id,"name":name,"domain":domain,"website":website,
                 "industry":industry,"location":location,"source":record_source,
