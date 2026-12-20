@@ -114,12 +114,12 @@ async def dbopen():
   except aiosqlite.OperationalError:
    run_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_work_runs)")).fetchall()}
    if "service_id" not in run_columns: raise
- await d.execute("""UPDATE agency_work_runs SET service_id=(
+ await d.execute("""UPDATE agency_work_runs SET service_id=COALESCE((
    SELECT service_id FROM agency_client_services s
    WHERE s.id=agency_work_runs.client_service_id
      AND s.client_id=agency_work_runs.client_id
      AND s.project_id=agency_work_runs.project_id
- ) WHERE service_id=''""")
+ ),'') WHERE service_id=''""")
  artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
  if "service_id" not in artifact_columns:
   try:
@@ -127,13 +127,13 @@ async def dbopen():
   except aiosqlite.OperationalError:
    artifact_columns={row[1] for row in await (await d.execute("PRAGMA table_info(agency_run_artifacts)")).fetchall()}
    if "service_id" not in artifact_columns: raise
- await d.execute("""UPDATE agency_run_artifacts SET service_id=(
+ await d.execute("""UPDATE agency_run_artifacts SET service_id=COALESCE((
    SELECT service_id FROM agency_work_runs r
    WHERE r.id=agency_run_artifacts.run_id
      AND r.client_id=agency_run_artifacts.client_id
      AND r.project_id=agency_run_artifacts.project_id
      AND r.client_service_id=agency_run_artifacts.client_service_id
- ) WHERE service_id=''""")
+ ),'') WHERE service_id=''""")
  await d.executescript("""
  CREATE UNIQUE INDEX IF NOT EXISTS uq_agency_client_services_full_identity
   ON agency_client_services(id,client_id,project_id,service_id);
