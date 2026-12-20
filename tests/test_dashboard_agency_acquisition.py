@@ -1762,8 +1762,20 @@ def test_client_run_research_evaluation_and_personalization_are_isolated(client,
             )
         finally:
             await db.close()
-    with pytest.raises(aiosqlite.IntegrityError,match="research evidence must belong"):
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence ownership is immutable"):
         asyncio.run(mutate_fact_owner())
+
+    async def detach_fact_from_run():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_company_observations SET run_id='' WHERE run_id=?",
+                (run_a1["id"],),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="research evidence ownership is immutable"):
+        asyncio.run(detach_fact_from_run())
 
     assert client.post(
         f"/api/agency/work-runs/{run_a1['id']}/artifacts",
@@ -1952,3 +1964,15 @@ def test_run_costs_are_attributed_and_listed_per_exact_client_operation(client, 
             await db.close()
     with pytest.raises(aiosqlite.IntegrityError,match="costs can only be recorded"):
         asyncio.run(direct_late_cost())
+
+    async def detach_cost_from_run():
+        db = await acquisition._db()
+        try:
+            await db.execute(
+                "UPDATE agency_cost_events SET work_run_id='' WHERE work_run_id=?",
+                (run_a,),
+            )
+        finally:
+            await db.close()
+    with pytest.raises(aiosqlite.IntegrityError,match="cost ownership is immutable"):
+        asyncio.run(detach_cost_from_run())
