@@ -138,8 +138,24 @@ def test_local_model_website_generation_creates_editable_mult_page_draft(client,
         "cta": "Talk to us",
         "contact_heading": "Start a conversation",
     })
+    service=client.post("/api/agency/services",json={
+        "name":"Local website generation","category":"Web","currency":"USD","price_minor":100000,
+    })
+    assert service.status_code==200
+    assignment=client.post("/api/agency/client-services",json={
+        "client_id":website_env["client_id"],"project_id":website_env["project_id"],
+        "service_id":service.json()["item"]["id"],
+    })
+    assert assignment.status_code==200
+    run=client.post("/api/agency/work-runs",json={
+        "client_id":website_env["client_id"],"project_id":website_env["project_id"],
+        "client_service_id":assignment.json()["item"]["id"],
+        "run_type":"website","title":"Generated website draft",
+    })
+    assert run.status_code==200
+    run_id=run.json()["run"]["id"]
     response = client.post("/api/agency/websites/generate", json={
-        "project_id": website_env["project_id"],
+        "project_id": website_env["project_id"],"run_id":run_id,
         "name": "Acme property website",
         "slug": "acme-property",
         "model": "qwen2.5:3b",
@@ -158,6 +174,12 @@ def test_local_model_website_generation_creates_editable_mult_page_draft(client,
     assert result["success"] is True
     assert result["website"]["current_version"] == 1
     assert result["model"] == "qwen2.5:3b"
+    assert result["run_id"] == run_id
+    assert result["artifact_id"]
+    linked=client.get(f"/api/agency/work-runs/{run_id}/artifacts").json()["items"]
+    assert len(linked)==1
+    assert linked[0]["artifact_type"]=="website"
+    assert linked[0]["record_id"]==result["website"]["id"]
     versions = client.get(
         f"/api/agency/websites/{result['website']['id']}/versions/1"
     ).json()
