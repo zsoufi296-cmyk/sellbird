@@ -13,8 +13,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from sellbird.paths import PROJECT_ROOT
+from sellbird.agency_storage import resolve_database_path
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
+_DEFAULT_DB = DB
+
+
+def _db_path():
+    return resolve_database_path(DB, _DEFAULT_DB)
 router = APIRouter(prefix="/api/agency", tags=["agency-finance"])
 
 
@@ -51,8 +57,9 @@ def _minor(value):
 
 
 async def _db():
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    db = await aiosqlite.connect(DB, timeout=15)
+    db_path = _db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db = await aiosqlite.connect(db_path, timeout=15)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys=ON")
     await db.executescript("""
