@@ -37,8 +37,8 @@ def _clean(value, limit=500):
 
 
 def _date(value):
-    # Validate the complete supplied value; never truncate malformed suffixes.
-    value = str(value or "").strip()
+    # Validate the complete supplied value; never trim or truncate malformed input.
+    value = "" if value is None else str(value)
     if value:
         parsed = date.fromisoformat(value)
         if parsed.isoformat() != value:
