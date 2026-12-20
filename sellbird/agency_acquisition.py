@@ -704,7 +704,7 @@ async def build_company_research_brief(company_id: str, run_id: str = ""):
         )
         if run:
             await _save_run_artifact(
-                db, run, "research_brief", brief_id, "research-brief",
+                db, run, "research_brief", brief_id, f"research-brief-v{version}",
                 {"brief": brief, "company_id": company_id, "version": version},
             )
         await db.commit()
@@ -961,7 +961,7 @@ async def save_website_audit(company_id: str, request: Request):
              json.dumps(normalized_evidence,ensure_ascii=False),_now(),run_id)
         )
         if run:
-            await _save_run_artifact(db,run,"website_audit",audit_id,"website-audit",{
+            await _save_run_artifact(db,run,"website_audit",audit_id,f"website-audit-{audit_id}",{
                 "website":website,"score":int(score) if score is not None else None,
                 "findings":normalized_findings,"summary":_clean(payload.get("summary"),4000),
                 "evidence":normalized_evidence,
@@ -1139,7 +1139,7 @@ async def evaluate_lead(company_id: str, run_id: str = ""):
              LEAD_RULES_VERSION,_now(),run_id if scoped else "")
         )
         if run:
-            await _save_run_artifact(db,run,"lead_decision",decision_id,"lead-decision",{
+            await _save_run_artifact(db,run,"lead_decision",decision_id,f"lead-decision-{decision_id}",{
                 "decision":decision,"score":score,"reasons":reasons,
                 "rules_version":LEAD_RULES_VERSION,
                 "fresh_observation_count":len(fresh_observations),
@@ -2109,7 +2109,7 @@ async def create_lead_personalization(company_id: str, run_id: str = ""):
              json.dumps(evidence,ensure_ascii=False),_now(),run_id if scoped else "")
         )
         if run:
-            await _save_run_artifact(db,run,"personalization",item_id,"personalization",{
+            await _save_run_artifact(db,run,"personalization",item_id,f"personalization-{item_id}",{
                 "service_recommendation":service,"report_text":report,
                 "message_draft":message,"follow_up_draft":followup,
                 "evidence":evidence,"decision":dict(decision) if decision else None,
