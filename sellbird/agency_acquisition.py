@@ -59,19 +59,23 @@ def _strict_lead_text(value, field, limit):
     return value.strip()
 
 
-def _strict_work_run_id(value, *, required=False):
-    """Validate run identity without coercion, trimming, or silent truncation."""
+def _strict_identifier(value, field, *, required=False):
+    """Validate an opaque database identifier without coercion or truncation."""
     if value is None or value == "":
         if required:
-            raise ValueError("work_run_id is required")
+            raise ValueError(f"{field} is required")
         return ""
     if not isinstance(value, str):
-        raise ValueError("work_run_id must be a string")
+        raise ValueError(f"{field} must be a string")
     if len(value) > 64:
-        raise ValueError("work_run_id must be at most 64 characters")
+        raise ValueError(f"{field} must be at most 64 characters")
     if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
-        raise ValueError("work_run_id contains invalid whitespace or characters")
+        raise ValueError(f"{field} contains invalid whitespace or characters")
     return value
+
+
+def _strict_work_run_id(value, *, required=False):
+    return _strict_identifier(value, "work_run_id", required=required)
 
 
 def _domain(value):
@@ -1523,7 +1527,7 @@ async def record_discovery_cost(request: Request):
         operation = _clean(payload.get("operation"),100)
         if not operation:
             raise ValueError("operation is required")
-        run_id = _clean(payload.get("run_id"),64)
+        run_id = _strict_identifier(payload.get("run_id"),"run_id")
     except (ValueError,TypeError,InvalidOperation) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
@@ -2587,7 +2591,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         recipient = _clean(content.get("recipient_email"),254).lower()
         subject = _clean(content.get("subject"),250)
         body = content.get("body")
-        prospect_id = _clean(content.get("recipient_prospect_id"),64)
+        prospect_id = _strict_identifier(content.get("recipient_prospect_id"),"recipient_prospect_id")
         attachments = content.get("attachment_ids",[])
         if not recipient or not subject or not isinstance(body,str) or not body.strip():
             return JSONResponse({"error":"message requires a recipient, subject and body"},400)
