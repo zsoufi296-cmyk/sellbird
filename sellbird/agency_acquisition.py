@@ -2499,17 +2499,20 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             return JSONResponse({"error":"a current affirmative lead decision is required before a client message can enter review"},409)
         if decision["rules_version"] != LEAD_RULES_VERSION:
             return JSONResponse({"error":"lead decision uses outdated rules; evaluate this work run again"},409)
-        latest_evidence = await (await db.execute(
-            """SELECT MAX(stamp) AS created_at FROM (
-                 SELECT observed_at AS stamp FROM agency_company_observations
-                  WHERE company_id=? AND work_run_id=?
-                 UNION ALL
-                 SELECT created_at AS stamp FROM agency_website_audits
-                  WHERE company_id=? AND work_run_id=?
-               ) WHERE stamp IS NOT NULL AND stamp!=''""",
+        evidence_rows = await (await db.execute(
+            """SELECT observed_at AS stamp FROM agency_company_observations
+                WHERE company_id=? AND work_run_id=?
+               UNION ALL
+               SELECT created_at AS stamp FROM agency_website_audits
+                WHERE company_id=? AND work_run_id=?""",
             (run["company_id"],run_id,run["company_id"],run_id)
-        )).fetchone()
-        if latest_evidence and latest_evidence["created_at"] and str(latest_evidence["created_at"]) > str(decision["created_at"]):
+        )).fetchall()
+        latest_evidence_stamp = max(
+            (_observation_sort_timestamp(row["stamp"]) for row in evidence_rows),
+            default=float("-inf"),
+        )
+        decision_stamp = _observation_sort_timestamp(decision["created_at"])
+        if latest_evidence_stamp > decision_stamp:
             return JSONResponse({"error":"new evidence was added after the lead decision; evaluate this work run again before queueing"},409)
         artifact = await (await db.execute(
             """SELECT content_json FROM agency_run_artifacts
