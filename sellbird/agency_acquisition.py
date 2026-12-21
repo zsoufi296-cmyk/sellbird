@@ -738,14 +738,17 @@ async def import_global_leads(request: Request):
             # provider IDs. The in-batch map contains only identity-less rows.
             name_fallback_key = (name.casefold(), location.casefold())
             matched_name_fallback = False
-            if not existing and location:
+            if not existing:
                 existing = batch_by_name_location.get(name_fallback_key)
                 matched_name_fallback = bool(existing)
-            if not existing and location:
+            if not existing:
+                # Exact name + exact location (including both locations being
+                # blank) is a conservative fallback only for identity-less
+                # records. Never merge rows that already have a domain/provider ID.
                 existing = await (await db.execute(
                     "SELECT id,domain,external_id FROM companies "
                     "WHERE lower(trim(name))=lower(trim(?)) "
-                    "AND lower(trim(location))=lower(trim(?)) "
+                    "AND lower(trim(COALESCE(location,'')))=lower(trim(?)) "
                     "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
                     "ORDER BY rowid LIMIT 1", (name, location)
                 )).fetchone()
@@ -797,7 +800,7 @@ async def import_global_leads(request: Request):
                 batch_by_external_id[external_id] = identity_row
             if matched_name_fallback and (domain or external_id):
                 batch_by_name_location.pop(name_fallback_key, None)
-            if not domain and not external_id and location:
+            if not domain and not external_id:
                 batch_by_name_location[name_fallback_key] = identity_row
             discovered_companies.append({
                 "company_id":company_id,"name":name,"domain":domain,"website":website,
