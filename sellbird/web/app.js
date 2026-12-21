@@ -6847,7 +6847,7 @@ async function loadAgencyCommercialRuns(kind){
  const previous=select.value;
  if(!clientId||!projectId){select.innerHTML='<option value="">No work run — standalone draft</option>';return;}
  const result=await api('/api/agency/work-runs?client_id='+encodeURIComponent(clientId)+'&project_id='+encodeURIComponent(projectId));
- const runs=result&&Array.isArray(result.items)?result.items.filter(run=>['created','running'].includes(run.status)):[];
+ const runs=result&&Array.isArray(result.items)?result.items.filter(run=>run.run_type==='delivery'&&['created','running'].includes(run.status)):[];
  select.innerHTML='<option value="">No work run — standalone draft</option>'+runs.map(run=>'<option value="'+escHtml(run.id)+'">'+escHtml(run.title)+' · '+escHtml(run.run_type)+' · '+escHtml(run.status)+'</option>').join('');
  if(previous&&runs.some(run=>run.id===previous))select.value=previous;
 }
