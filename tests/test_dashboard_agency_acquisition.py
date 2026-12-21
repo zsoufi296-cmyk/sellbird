@@ -1790,6 +1790,22 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert evaluated_a1.status_code==200 and evaluated_a2.status_code==200
     assert evaluated_a1.json()["score"]>evaluated_a2.json()["score"]
     assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a1}).json()["items"][0]["id"]==evaluated_a1.json()["id"]
+
+    # This test exercises the downstream queue workflow, so explicitly seed a
+    # current affirmative qualification decision after all run evidence exists.
+    # A completed research run alone must never authorize a message.
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute(
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES(?,?,'accept',75,'[]',?,?,?)""",
+            ("test-affirmative-run-a1",company_a,acquisition.LEAD_RULES_VERSION,
+             datetime.now(timezone.utc).isoformat(),run_a1),
+        )
+        connection.commit()
+    finally:
+        connection.close()
     assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a2}).json()["items"][0]["id"]==evaluated_a2.json()["id"]
 
     brief_a1=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1})
