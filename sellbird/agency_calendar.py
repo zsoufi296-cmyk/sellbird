@@ -205,8 +205,8 @@ async def update_appointment(appointment_id: str, request: Request):
         appointment_id = _strict_id(appointment_id, "appointment_id", required=True)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, 400)
-    status = _clean(payload.get("status", ""), 20)
-    if status not in {"planned", "completed", "cancelled"}:
+    status = payload.get("status", "")
+    if not isinstance(status, str) or status not in {"planned", "completed", "cancelled"}:
         return JSONResponse({"error": "invalid appointment status"}, 400)
     db = await _db()
     try:
