@@ -30,6 +30,8 @@ async def link_commercial_record(db, *, work_run_id, client_id, project_id, arti
         raise ValueError("work run does not belong to this exact client and project")
     if artifact_type not in {"proposal", "invoice", "contract"}:
         raise ValueError("unsupported commercial artifact type")
+    if run["run_type"] != "delivery":
+        raise ValueError("proposal, invoice and contract records can only be attached to delivery work runs")
     table = {"proposal": "agency_proposals", "invoice": "agency_invoices", "contract": "agency_contracts"}[artifact_type]
     try:
         row = await (await db.execute(
