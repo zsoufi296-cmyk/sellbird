@@ -386,6 +386,17 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    # Work-run ownership and operation identity cannot be rewritten directly in SQLite.
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        with pytest.raises(sqlite3.IntegrityError,match="work run identity is immutable"):
+            connection.execute(
+                "UPDATE agency_work_runs SET run_type='delivery' WHERE id=?",
+                (first_id,),
+            )
+    finally:
+        connection.close()
+
     bad_message_contact_id=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"message","record_id":"",
         "content":{
