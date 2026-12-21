@@ -358,7 +358,7 @@ async def add_proposal(r:Request):
   if not project:return JSONResponse({"error":"project not found"},404)
   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
   for line in normalized:
-   service_id=clean(line.get("service_id"),64)
+   service_id=strict_id(line.get("service_id"),"service_id")
    if service_id:
     service=await (await d.execute("SELECT id,currency FROM agency_services WHERE id=?",(service_id,))).fetchone()
     if not service:return JSONResponse({"error":"proposal references an unknown service"},404)
@@ -710,7 +710,10 @@ async def _validate_run_record(d,run,artifact_type,record_id):
 @router.post("/work-runs/{run_id}/artifacts")
 async def create_run_artifact(run_id:str,r:Request):
  x=await r.json(); artifact_type=clean(x.get("artifact_type"),32)
- record_id=clean(x.get("record_id"),64)
+ try:
+  record_id=strict_id(x.get("record_id"),"record_id")
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  content=x.get("content",{})
  if artifact_type not in _ARTIFACT_TYPES or not isinstance(content,dict):
   return JSONResponse({"error":"a valid artifact_type and content object are required"},400)
