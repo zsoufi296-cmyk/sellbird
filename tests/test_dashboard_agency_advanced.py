@@ -386,6 +386,17 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    bad_message_contact_id=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"message","record_id":"",
+        "content":{
+            "recipient_email":"client@example.com","subject":"Scope check",
+            "body":"This must be rejected before linking a contact.",
+            "recipient_prospect_id":"p"*65,
+        },
+    })
+    assert bad_message_contact_id.status_code==400
+    assert "recipient_prospect_id" in bad_message_contact_id.json()["error"]
+
     bad_record_id=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
         "artifact_type":"website","record_id":"w"*65,
     })
