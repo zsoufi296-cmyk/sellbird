@@ -1096,7 +1096,12 @@ def test_research_work_runs_keep_observations_audits_and_reports_isolated(client
         assert response.status_code==200, response.text
         return response.json()
 
-    brief_a=build(company_a,run_a)
+    assert client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"running"}).status_code==200
+    auto_completed=client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"completed"})
+    assert auto_completed.status_code==200, auto_completed.text
+    auto_read=client.get(f"/api/agency/leads/{company_a}/research?work_run_id={run_a}")
+    assert auto_read.status_code==200
+    brief_a=auto_read.json()
     brief_b=build(company_a,run_b)
     brief_other=build(other_company,other_run)
     serialized_a=json.dumps(brief_a,ensure_ascii=False)
@@ -1118,13 +1123,13 @@ def test_research_work_runs_keep_observations_audits_and_reports_isolated(client
         reports=[item for item in artifacts.json()["items"] if item["artifact_type"]=="research_report"]
         assert len(reports)==1
         assert reports[0]["content"]["research_brief_id"]==brief["brief_id"]
+        if run_id==run_a:
+            assert reports[0]["content"]["generated_by"]=="work_run_completion"
 
     # A report cannot be read through a different client's company identity.
     cross_client=client.get(f"/api/agency/leads/{company_a}/research?work_run_id={other_run}")
     assert cross_client.status_code==400
 
-    # Research runs can only be completed after their own report artifact exists.
-    completed=client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"completed"})
-    assert completed.status_code==200
+    # Completion generated the run-owned report atomically; closed runs reject further evidence/report writes.
     closed_write=client.post(f"/api/agency/leads/{company_a}/research?work_run_id={run_a}")
     assert closed_write.status_code==409
