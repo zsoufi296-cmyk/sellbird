@@ -905,12 +905,6 @@ async def _create_research_schema_if_needed():
 
 async def _create_research_report_for_completion(d, run):
  """Create the missing research report from evidence owned by this exact work run."""
- from sellbird import agency_acquisition as acquisition
-
- # Initialize the acquisition evidence schema before the caller opens its write transaction.
- init_db=await acquisition._db()
- await init_db.close()
-
  client=await (await d.execute(
   "SELECT company_id FROM agency_clients WHERE id=?",
   (run["client_id"],)
