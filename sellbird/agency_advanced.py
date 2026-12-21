@@ -271,7 +271,11 @@ async def milestones(project_id:str=""):
 async def add_milestone(r:Request):
  x=await r.json(); d=await dbopen()
  try:
-  p=clean(x.get("project_id"),64); title=clean(x.get("title"),180)
+  try:
+   p=strict_id(x.get("project_id"),"project_id",required=True)
+  except ValueError as e:
+   return JSONResponse({"error":str(e)},400)
+  title=clean(x.get("title"),180)
   if not title:return JSONResponse({"error":"title is required"},400)
   if not await exists(d,"agency_projects",p):return JSONResponse({"error":"project not found"},404)
   due=datecheck(x.get("due_date")); i=ident(); t=now()
@@ -333,6 +337,7 @@ async def add_proposal(r:Request):
  if not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
  try:
   c=strict_id(x.get("client_id"),"client_id",required=True)
+  p=strict_id(x.get("project_id"),"project_id",required=True)
   total=0; normalized=[]
   for line in lines:
    if not isinstance(line,dict):raise ValueError("each proposal line must be an object")
@@ -353,7 +358,6 @@ async def add_proposal(r:Request):
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
-  p=strict_id(x.get("project_id"),"project_id",required=True)
   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
   if not project:return JSONResponse({"error":"project not found"},404)
   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
@@ -398,8 +402,12 @@ async def onboarding(client_id:str):
  finally:await d.close()
 @router.post("/onboarding")
 async def add_onboarding(r:Request):
- x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); d=await dbopen()
+ x=await r.json(); title=clean(x.get("title"),180); d=await dbopen()
  try:
+  try:
+   c=strict_id(x.get("client_id"),"client_id",required=True)
+  except ValueError as e:
+   return JSONResponse({"error":str(e)},400)
   if not title:return JSONResponse({"error":"title is required"},400)
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
   i=ident(); t=now(); await d.execute("INSERT INTO agency_onboarding_items VALUES(?,?,?,?,?,?,?,?,?)",(i,c,title,clean(x.get("description"),2000),"todo",int(x.get("sort_order") or 0),"",t,t)); await d.commit()
