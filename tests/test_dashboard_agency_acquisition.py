@@ -176,6 +176,42 @@ def test_import_does_not_merge_different_domains_by_name_and_location(client):
     assert {item["domain"] for item in leads}=={"regional-one.example","regional-two.example"}
 
 
+def test_import_rejects_preexisting_duplicate_domain_or_external_identity(client, acquisition_env):
+    connection = sqlite3.connect(acquisition.DB)
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(companies)")}
+        connection.execute(
+            "INSERT INTO companies(id,name,domain) VALUES(?,?,?)",
+            ("duplicate-domain-row", "Duplicate Existing", "existing.example"),
+        )
+        assert "external_id" in columns
+        connection.execute(
+            "INSERT INTO companies(id,name,external_id) VALUES(?,?,?)",
+            ("duplicate-external-one", "Provider Duplicate One", "provider-duplicate"),
+        )
+        connection.execute(
+            "INSERT INTO companies(id,name,external_id) VALUES(?,?,?)",
+            ("duplicate-external-two", "Provider Duplicate Two", "provider-duplicate"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    domain_response = client.post("/api/agency/leads/import", json={
+        "source": "duplicate-check",
+        "leads": [{"name": "Existing Fictional Studio", "website": "https://existing.example"}],
+    })
+    assert domain_response.status_code == 400
+    assert "multiple existing companies share this domain" in domain_response.json()["error"]
+
+    external_response = client.post("/api/agency/leads/import", json={
+        "source": "duplicate-check",
+        "leads": [{"name": "Provider Duplicate", "external_id": "provider-duplicate"}],
+    })
+    assert external_response.status_code == 400
+    assert "multiple existing companies share this provider external_id" in external_response.json()["error"]
+
+
 def test_import_rejects_unidentified_duplicate_of_domain_company(client):
     seeded=client.post("/api/agency/leads/import",json={"source":"seed","leads":[
         {"name":"Regional Advisory Group","website":"https://regional-advisory.example","location":"Leeds"},
