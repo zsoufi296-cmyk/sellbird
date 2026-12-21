@@ -564,6 +564,37 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     finally:
         connection.close()
 
+    unqualified_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{queue_message.json()['id']}/queue"
+    )
+    assert unqualified_queue.status_code==409
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES('decision-reject',?,'reject',10,'[]','rules-v2','9999-01-01T00:00:00',?)""",
+            (advanced_env["company_id"],first_id),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    rejected_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{queue_message.json()['id']}/queue"
+    )
+    assert rejected_queue.status_code==409
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES('decision-accept',?,'accept',75,'[]','rules-v2','9999-01-02T00:00:00',?)""",
+            (advanced_env["company_id"],first_id),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
     async def add_global_suppression():
         state=StateManager(db_path=str(advanced.DB))
         await state.add_suppression("address","client@example.com","manual","test")
