@@ -65,17 +65,43 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
     asset = uploaded.json()["asset"]
     assert asset["media_type"] == "image/png"
     assert asset["size_bytes"] == len(PNG)
+    connection = sqlite3.connect(assets.DB)
+    try:
+        stored_name = connection.execute(
+            "SELECT stored_name FROM agency_assets WHERE id=?", (asset["id"],)
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert stored_name.startswith(asset_env["project_id"] + "/")
+    assert (assets._asset_root() / asset_env["client_id"] / stored_name).is_file()
 
-    listed = client.get("/api/agency/assets?client_id=" + asset_env["client_id"])
+    listed = client.get("/api/agency/assets?client_id=" + asset_env["client_id"] + "&project_id=" + asset_env["project_id"])
     assert listed.status_code == 200
     assert listed.json()["items"][0]["id"] == asset["id"]
+    missing_project = client.get("/api/agency/assets?client_id=" + asset_env["client_id"])
+    assert missing_project.status_code == 400
+    malformed_client = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"] + "x" * 64
+        + "&project_id=" + asset_env["project_id"]
+    )
+    assert malformed_client.status_code == 400
+    malformed_project = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"]
+        + "&project_id=" + asset_env["project_id"] + "x" * 64
+    )
+    assert malformed_project.status_code == 400
+    wrong_project = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"] +
+        "&project_id=" + asset_env["other_project_id"]
+    )
+    assert wrong_project.status_code == 400
 
     downloaded = client.get(f"/api/agency/assets/{asset['id']}/download")
     assert downloaded.status_code == 200
     assert downloaded.content == PNG
     assert "attachment" in downloaded.headers.get("content-disposition", "")
 
-    other_list = client.get("/api/agency/assets?client_id=" + asset_env["other_client_id"])
+    other_list = client.get("/api/agency/assets?client_id=" + asset_env["other_client_id"] + "&project_id=" + asset_env["other_project_id"])
     assert other_list.json()["items"] == []
     mismatch = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
@@ -85,7 +111,8 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
 
 
 def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
-    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 200
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"]).status_code == 400
+    assert client.get("/api/agency/assets?client_id=" + asset_env["client_id"] + "&project_id=" + asset_env["project_id"]).status_code == 200
     connection=sqlite3.connect(assets.DB)
     try:
         with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
@@ -103,6 +130,14 @@ def test_asset_database_trigger_rejects_cross_client_project(client, asset_env):
             ("valid-asset",asset_env["client_id"],asset_env["project_id"],
              "valid.png","valid-asset.png","image/png",len(PNG),"0"*64,"now"),
         )
+        with pytest.raises(sqlite3.IntegrityError,match="asset must reference a project"):
+            connection.execute(
+                """INSERT INTO agency_assets
+                   (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                ("unscoped-asset",asset_env["client_id"],None,
+                 "unscoped.png","unscoped.png","image/png",len(PNG),"0"*64,"now"),
+            )
         with pytest.raises(sqlite3.IntegrityError,match="asset project must belong to its client"):
             connection.execute(
                 "UPDATE agency_assets SET project_id=? WHERE id=?",
@@ -135,18 +170,39 @@ def test_asset_download_rejects_modified_or_corrupt_content(client, asset_env):
     assert "integrity" in response.json()["message"].lower()
 
 
+
+def test_asset_upload_requires_project_scope(client, asset_env):
+    response = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"],
+    }, files={"file": ("brand-logo.png", PNG, "image/png")})
+    assert response.status_code == 400
+    assert "project_id" in response.json()["message"]
+
+
 def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env):
     unsupported = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
+        "project_id": asset_env["project_id"],
     }, files={"file": ("logo.svg", b"<svg/>", "image/svg+xml")})
     assert unsupported.status_code == 415
 
     mislabelled = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
+        "project_id": asset_env["project_id"],
     }, files={"file": ("fake.png", b"not-a-png", "image/png")})
     assert mislabelled.status_code == 415
 
     oversized = client.post("/api/agency/assets", data={
         "client_id": asset_env["client_id"],
+        "project_id": asset_env["project_id"],
     }, files={"file": ("large.pdf", b"%PDF-" + b"x" * (8 * 1024 * 1024 + 1), "application/pdf")})
     assert oversized.status_code == 413
+
+
+def test_asset_upload_rejects_overlong_ownership_identifiers(client, asset_env):
+    response = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"] + "x" * 64,
+        "project_id": asset_env["project_id"],
+    }, files={"file": ("brand-logo.png", PNG, "image/png")})
+    assert response.status_code == 400
+    assert "client_id" in response.json()["message"]

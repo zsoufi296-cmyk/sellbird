@@ -64,6 +64,23 @@ def client(acquisition_env):
         yield test
 
 
+
+
+def test_company_without_domain_or_provider_id_deduplicates_by_name_and_location(acquisition_env):
+    async def add_companies():
+        state=StateManager(db_path=str(dash.DB_PATH))
+        first,second,different_location=await asyncio.gather(
+            state.add_company(Company(name="Independent Advisory",location="London")),
+            state.add_company(Company(name="independent advisory",location=" london ")),
+            state.add_company(Company(name="Independent Advisory",location="Manchester")),
+        )
+        return first,second,different_location
+
+    first,second,different_location=asyncio.run(add_companies())
+    assert first==second
+    assert different_location!=first
+
+
 def test_research_agent_only_promotes_fresh_high_confidence_source_linked_facts():
     now = datetime(2026,12,19,tzinfo=timezone.utc)
     observations = [
@@ -143,6 +160,137 @@ def test_import_deduplicates_by_domain_and_updates_existing_company(client):
     assert len(leads) == 1
     assert leads[0]["name"] == "Fictional Studio Updated"
     assert leads[0]["domain"] == "new.example"
+
+
+
+
+def test_import_does_not_merge_different_domains_by_name_and_location(client):
+    response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
+        {"name":"Regional Advisory","website":"https://regional-one.example","location":"London"},
+        {"name":"Regional Advisory","website":"https://regional-two.example","location":"London"},
+    ]})
+    assert response.status_code==200
+    assert response.json()["added"]==2
+    leads=client.get("/api/agency/leads?q=Regional%20Advisory").json()["items"]
+    assert len(leads)==2
+    assert {item["domain"] for item in leads}=={"regional-one.example","regional-two.example"}
+
+
+def test_import_rejects_preexisting_duplicate_domain_or_external_identity(client, acquisition_env):
+    connection = sqlite3.connect(acquisition.DB)
+    try:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(companies)")}
+        # Recreate a legacy/corrupt database state that predates the identity indexes.
+        connection.execute("DROP INDEX IF EXISTS uq_companies_domain")
+        connection.execute("DROP INDEX IF EXISTS uq_companies_external")
+        connection.execute(
+            "INSERT INTO companies(id,name,domain) VALUES(?,?,?)",
+            ("duplicate-domain-row", "Duplicate Existing", "existing.example"),
+        )
+        assert "external_id" in columns
+        connection.execute(
+            "INSERT INTO companies(id,name,external_id) VALUES(?,?,?)",
+            ("duplicate-external-one", "Provider Duplicate One", "provider-duplicate"),
+        )
+        connection.execute(
+            "INSERT INTO companies(id,name,external_id) VALUES(?,?,?)",
+            ("duplicate-external-two", "Provider Duplicate Two", "provider-duplicate"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    domain_response = client.post("/api/agency/leads/import", json={
+        "source": "duplicate-check",
+        "leads": [{"name": "Existing Fictional Studio", "website": "https://existing.example"}],
+    })
+    assert domain_response.status_code == 400
+    assert "multiple existing companies share this domain" in domain_response.json()["error"]
+
+    external_response = client.post("/api/agency/leads/import", json={
+        "source": "duplicate-check",
+        "leads": [{"name": "Provider Duplicate", "external_id": "provider-duplicate"}],
+    })
+    assert external_response.status_code == 400
+    assert "multiple existing companies share this provider external_id" in external_response.json()["error"]
+
+
+def test_import_rejects_unidentified_duplicate_of_domain_company(client):
+    seeded=client.post("/api/agency/leads/import",json={"source":"seed","leads":[
+        {"name":"Regional Advisory Group","website":"https://regional-advisory.example","location":"Leeds"},
+    ]})
+    assert seeded.status_code==200 and seeded.json()["added"]==1
+
+    ambiguous=client.post("/api/agency/leads/import",json={"source":"directory","leads":[
+        {"name":"Regional Advisory Group","location":"Leeds"},
+    ]})
+    assert ambiguous.status_code==400
+    assert "provide the matching domain" in ambiguous.json()["error"]
+    leads=client.get("/api/agency/leads?q=Regional%20Advisory%20Group").json()["items"]
+    assert len(leads)==1
+    assert leads[0]["domain"]=="regional-advisory.example"
+
+
+def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(client):
+    response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
+        {"name":"Independent Local Advisory","location":"Bristol"},
+        {"name":"Independent Local Advisory","location":"Bristol"},
+    ]})
+    assert response.status_code==200
+    assert response.json()["added"]==1
+    assert response.json()["updated"]==1
+    leads=client.get("/api/agency/leads?q=Independent%20Local%20Advisory").json()["items"]
+    assert len(leads)==1
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "N" * 181),
+        ("location", "L" * 181),
+        ("website", "https://" + "a" * 2042),
+        ("domain", "d" * 2049),
+        ("external_id", "x" * 241),
+    ],
+)
+def test_import_rejects_overlong_identity_fields_without_truncation(client, field, value):
+    response = client.post(
+        "/api/agency/leads/import",
+        json={"source": "strict-identity-test", "leads": [{"name": "Identity Test", field: value}]},
+    )
+    assert response.status_code == 400
+    assert field in response.json()["error"] or (
+        field == "name" and "company name" in response.json()["error"]
+    )
+    leads = client.get("/api/agency/leads?q=Identity%20Test").json()["items"]
+    assert leads == []
+
+
+def test_import_rejects_ambiguous_identityless_companies_without_location(client):
+    response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
+        {"name":"Unlocated Advisory Group"},
+        {"name":"unlocated advisory group"},
+    ]})
+    assert response.status_code==400
+    assert "provide a domain" in response.json()["error"]
+    leads=client.get("/api/agency/leads?q=Unlocated%20Advisory%20Group").json()["items"]
+    assert leads==[]
+
+
+def test_import_can_enrich_identityless_company_with_a_new_domain(client):
+    first=client.post("/api/agency/leads/import",json={"source":"manual","leads":[
+        {"name":"Local Advisory Group","location":"Bristol"},
+    ]})
+    assert first.status_code==200 and first.json()["added"]==1
+
+    enriched=client.post("/api/agency/leads/import",json={"source":"website-discovery","leads":[
+        {"name":"Local Advisory Group","website":"https://local-advisory.example","location":"Bristol"},
+    ]})
+    assert enriched.status_code==200
+    assert enriched.json()["added"]==0
+    assert enriched.json()["updated"]==1
+    leads=client.get("/api/agency/leads?q=local-advisory.example").json()["items"]
+    assert len(leads)==1
+    assert leads[0]["domain"]=="local-advisory.example"
 
 
 def test_cost_ledger_migrates_existing_table_with_source_run_id(acquisition_env):
@@ -1731,6 +1879,22 @@ def test_acquisition_evidence_research_audits_and_personalization_are_run_isolat
     assert evaluated_a1.status_code==200 and evaluated_a2.status_code==200
     assert evaluated_a1.json()["score"]>evaluated_a2.json()["score"]
     assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a1}).json()["items"][0]["id"]==evaluated_a1.json()["id"]
+
+    # This test exercises the downstream queue workflow, so explicitly seed a
+    # current affirmative qualification decision after all run evidence exists.
+    # A completed research run alone must never authorize a message.
+    connection=sqlite3.connect(dash.DB_PATH)
+    try:
+        connection.execute(
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES(?,?,'accept',75,'[]',?,?,?)""",
+            ("test-affirmative-run-a1",company_a,acquisition.LEAD_RULES_VERSION,
+             datetime.now(timezone.utc).isoformat(),run_a1),
+        )
+        connection.commit()
+    finally:
+        connection.close()
     assert client.get(f"/api/agency/leads/{company_a}/decisions",params={"work_run_id":run_a2}).json()["items"][0]["id"]==evaluated_a2.json()["id"]
 
     brief_a1=client.post(f"/api/agency/leads/{company_a}/research",params={"work_run_id":run_a1})
@@ -1872,3 +2036,35 @@ def test_agency_sender_fails_closed_when_run_ownership_validation_fails(monkeypa
     result = asyncio.run(sender._blocked(item, object(), allow_risky=False))
 
     assert result == ("failed", "agency scope: client/run ownership mismatch")
+
+
+
+@pytest.mark.parametrize("bad_id", ["x" * 65, " run-1", "run/1"])
+def test_agency_routes_reject_malformed_work_run_ids(client, acquisition_env, bad_id):
+    company_id = acquisition_env["company_id"]
+
+    listed = client.get("/api/agency/leads", params={"work_run_id": bad_id})
+    assert listed.status_code == 400
+
+    imported = client.post("/api/agency/leads/import", json={
+        "work_run_id": bad_id,
+        "leads": [{"name": "Isolated Example", "website": "https://isolated.example"}],
+    })
+    assert imported.status_code == 400
+
+    observation = client.post(f"/api/agency/leads/{company_id}/observations", json={
+        "fact_type": "services",
+        "value_text": "Property advisory",
+        "source_name": "Company website",
+        "evidence_url": "https://existing.example/services",
+        "work_run_id": bad_id,
+    })
+    assert observation.status_code == 400
+
+    audit = client.post(f"/api/agency/leads/{company_id}/audits", json={
+        "website": "https://existing.example",
+        "findings": [],
+        "evidence": [],
+        "work_run_id": bad_id,
+    })
+    assert audit.status_code == 400

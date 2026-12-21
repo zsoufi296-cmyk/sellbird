@@ -2550,7 +2550,8 @@ async function loadAgencyWebsites() {
   }
   const activeClients = clients.filter(c => !['archived', 'completed'].includes(c.status));
   fillSelect('asset-client', activeClients, c => c.company_name, 'Choose a client…');
-  fillSelect('asset-project', projects, p => p.name + ' — ' + p.company_name, 'All projects');
+  const selectedAssetClient = document.getElementById('asset-client')?.value || '';
+  fillSelect('asset-project', projects.filter(p => selectedAssetClient && p.client_id === selectedAssetClient), p => p.name + ' — ' + p.company_name, 'Choose a project…');
   projectSelect.innerHTML = '<option value="">Choose a delivery project…</option>' +
     projects.filter(p => !['completed', 'cancelled'].includes(p.status)).map(p =>
       '<option value="' + escHtml(p.id) + '">' + escHtml(p.name + ' — ' + p.company_name) + '</option>').join('');
@@ -6542,7 +6543,7 @@ async function loadAgencyOperations() {
   fillSelect('task-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('milestone-project',projects,p=>p.name+' — '+p.company_name,'Choose a project…');
   fillSelect('proposal-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('proposal-project',projects,p=>p.name,'No project');
+  refreshAgencyProposalProjectOptions();
   fillSelect('onboarding-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('invoice-client',activeClients,c=>c.company_name,'Choose a client…');
   refreshAgencyInvoiceProjectOptions();
@@ -6551,7 +6552,7 @@ async function loadAgencyOperations() {
   fillSelect('appointment-client',activeClients,c=>c.company_name,'Choose a client…');
   fillSelect('appointment-project',projects,p=>p.name+' — '+p.company_name,'No project');
   fillSelect('asset-client',activeClients,c=>c.company_name,'Choose a client…');
-  fillSelect('asset-project',projects,p=>p.name+' — '+p.company_name,'No project');
+  refreshAgencyAssetProjectOptions();
   renderAgencyMilestones(milestones.items||[]);
   renderAgencyServices(_agencyOps.services);
   renderAgencyProposals(proposals.items||[]);
@@ -6589,6 +6590,24 @@ function refreshAgencyContractProjectOptions(){
  const previous=select.value;
  const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
  fillSelect('contract-project',projects,p=>p.name,'Choose a project for this client…');
+ if(previous&&projects.some(p=>p.id===previous))select.value=previous;
+}
+
+function refreshAgencyProposalProjectOptions(){
+ const clientId=document.getElementById('proposal-client')?.value||'';
+ const select=document.getElementById('proposal-project');if(!select)return;
+ const previous=select.value;
+ const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
+ fillSelect('proposal-project',projects,p=>p.name,'Choose a project for this client…');
+ if(previous&&projects.some(p=>p.id===previous))select.value=previous;
+}
+
+function refreshAgencyAssetProjectOptions(){
+ const clientId=document.getElementById('asset-client')?.value||'';
+ const select=document.getElementById('asset-project');if(!select)return;
+ const previous=select.value;
+ const projects=_agencyOps.projects.filter(p=>clientId&&p.client_id===clientId);
+ fillSelect('asset-project',projects,p=>p.name,'Choose a project for this client…');
  if(previous&&projects.some(p=>p.id===previous))select.value=previous;
 }
 
@@ -6647,6 +6666,7 @@ function renderAgencyWorkRuns(items){
   if(open&&companyId&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='buildAgencyRunResearch(${runArg},${companyArg})'>Build research brief</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='evaluateAgencyRun(${runArg},${companyArg})'>Evaluate</button>`);
   if(open&&companyId) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='personalizeAgencyRun(${runArg},${companyArg})'>Create drafts</button>`);
+   if(open&&companyId&&run.run_type==='website') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='generateAgencyProspectDemoForRun(${runArg},${companyArg})'>Generate private website demo</button>`);
   if(open&&run.run_type==='research') actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunReport(${runArg})'>Add manual report</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='addAgencyRunMessageDraft(${runArg})'>Draft message</button>`);
   if(open) actions.push(`<button class="btn btn-secondary btn-sm" type="button" onclick='linkAgencyRunDeliverable(${runArg})'>Link deliverable</button>`);
@@ -6712,6 +6732,12 @@ async function personalizeAgencyRun(runId,companyId){
  await loadAgencyRunWorkspace();
 }
 
+async function generateAgencyProspectDemoForRun(runId,companyId){
+ selectedAgencyDemoWorkRunId=runId;
+ await selectAgencyAcquisitionCompany(companyId,runId);
+ generateAgencyProspectDemo();
+}
+
 async function addAgencyRunReport(runId){
  const report=window.prompt('Enter the client-specific research report. Check all facts and sources before saving.');
  if(!report||!report.trim())return;
@@ -6725,8 +6751,8 @@ async function addAgencyRunReport(runId){
  await loadAgencyRunWorkspace();
 }
 async function linkAgencyRunDeliverable(runId){
- const artifact_type=(window.prompt('Deliverable type: website, proposal, invoice, contract or attachment')||'').trim().toLowerCase();
- if(!['website','proposal','invoice','contract','attachment'].includes(artifact_type)){
+ const artifact_type=(window.prompt('Deliverable type: website, prospect_demo, proposal, invoice, contract or attachment')||'').trim().toLowerCase();
+ if(!['website','prospect_demo','proposal','invoice','contract','attachment'].includes(artifact_type)){
   showToast('Choose a supported deliverable type.','error');return;
  }
  const record_id=(window.prompt('Enter the existing deliverable ID from this same client project:')||'').trim();
@@ -6811,6 +6837,21 @@ async function toggleAgencyService(id,active){
  if(!r||!r.success){showToast(failMsg(r,'Could not update service.'),'error');return;}loadAgencyOperations();
 }
 let _agencyProposals=[];
+async function loadAgencyCommercialRuns(kind){
+ const fields={proposal:['proposal-client','proposal-project','proposal-work-run'],invoice:['invoice-client','invoice-project','invoice-work-run'],contract:['contract-client','contract-project','contract-work-run']}[kind];
+ if(!fields)return;
+ const clientId=document.getElementById(fields[0])?.value||'';
+ const projectId=document.getElementById(fields[1])?.value||'';
+ const select=document.getElementById(fields[2]);
+ if(!select)return;
+ const previous=select.value;
+ if(!clientId||!projectId){select.innerHTML='<option value="">No work run — standalone draft</option>';return;}
+ const result=await api('/api/agency/work-runs?client_id='+encodeURIComponent(clientId)+'&project_id='+encodeURIComponent(projectId));
+ const runs=result&&Array.isArray(result.items)?result.items.filter(run=>run.run_type==='delivery'&&['created','running'].includes(run.status)):[];
+ select.innerHTML='<option value="">No work run — standalone draft</option>'+runs.map(run=>'<option value="'+escHtml(run.id)+'">'+escHtml(run.title)+' · '+escHtml(run.run_type)+' · '+escHtml(run.status)+'</option>').join('');
+ if(previous&&runs.some(run=>run.id===previous))select.value=previous;
+}
+
 function renderAgencyProposals(items){
  _agencyProposals=Array.isArray(items)?items:[];
  const el=document.getElementById('agency-proposals-list');if(!el)return;
@@ -6841,10 +6882,10 @@ function resetAgencyLineItems(containerId){
  const el=document.getElementById(containerId);el.innerHTML=agencyLineRow();
 }
 async function addAgencyProposal(){
- const client_id=document.getElementById('proposal-client').value,title=document.getElementById('proposal-title').value.trim();
+ const client_id=document.getElementById('proposal-client').value,project_id=document.getElementById('proposal-project').value,title=document.getElementById('proposal-title').value.trim();
  const items=readAgencyLineItems('proposal-lines');
- if(!client_id||!title||!items){showToast('Complete client, title and every proposal line item.','error');return;}
- const r=await api('/api/agency/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id:document.getElementById('proposal-project').value||null,title,currency:'USD',valid_until:document.getElementById('proposal-valid').value,notes:document.getElementById('proposal-notes').value,items})});
+ if(!client_id||!project_id||!title||!items){showToast('Choose a client and project, then complete the title and every proposal line item.','error');return;}
+ const r=await api('/api/agency/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,work_run_id:document.getElementById('proposal-work-run')?.value||null,title,currency:'USD',valid_until:document.getElementById('proposal-valid').value,notes:document.getElementById('proposal-notes').value,items})});
  if(!r||!r.id){showToast(failMsg(r,'Could not save proposal.'),'error');return;}
  document.getElementById('proposal-title').value='';document.getElementById('proposal-notes').value='';document.getElementById('proposal-valid').value='';
  resetAgencyLineItems('proposal-lines');showToast('Multi-line proposal draft saved locally. Nothing was sent.','success');loadAgencyOperations();
@@ -6854,24 +6895,23 @@ async function updateAgencyProposal(id,status){
  if(!r||!r.success){showToast(failMsg(r,'Could not update proposal.'),'error');}loadAgencyOperations();
 }
 async function loadAgencyAssets(){
- const clientId=document.getElementById('asset-client').value,el=document.getElementById('agency-assets-list');
- if(!clientId){el.innerHTML=emptyState(icon('image'),'Choose a client','Select a client to view its private asset library.');return;}
- const projectId=document.getElementById('asset-project').value;
- const r=await api('/api/agency/assets?client_id='+encodeURIComponent(clientId)+(projectId?'&project_id='+encodeURIComponent(projectId):''));
+ const clientId=document.getElementById('asset-client').value,projectId=document.getElementById('asset-project').value,el=document.getElementById('agency-assets-list');
+ if(!clientId||!projectId){el.innerHTML=emptyState(icon('image'),'Choose a client and project','Select one project to view only its private assets.');return;}
+ const r=await api('/api/agency/assets?client_id='+encodeURIComponent(clientId)+'&project_id='+encodeURIComponent(projectId));
  if(!r||!Array.isArray(r.items)){el.innerHTML=offlineState();return;}
  if(!r.items.length){el.innerHTML=emptyState(icon('image'),'No assets yet','Upload a logo, image or PDF for this client.');return;}
  el.innerHTML='<div class="table-card"><table><thead><tr><th>File</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody>'+r.items.map(a=>'<tr><td><b>'+escHtml(a.original_name)+'</b><div class="muted">'+escHtml(a.created_at||'')+'</div></td><td>'+escHtml(a.media_type)+'</td><td>'+escHtml((a.size_bytes/1024).toFixed(1))+' KB</td><td><button class="btn btn-secondary btn-sm" type="button" onclick="downloadAgencyAsset('+jsq(a.id)+')">Download</button></td></tr>').join('')+'</tbody></table></div>';
 }
 async function uploadAgencyAsset(){
- const clientId=document.getElementById('asset-client').value,fileInput=document.getElementById('asset-file'),file=fileInput.files&&fileInput.files[0];
- if(!clientId||!file){showToast('Choose a client and a file first.','error');return;}
+ const clientId=document.getElementById('asset-client').value,projectId=document.getElementById('asset-project').value,fileInput=document.getElementById('asset-file'),file=fileInput.files&&fileInput.files[0];
+ if(!clientId||!projectId||!file){showToast('Choose a client, project and file first.','error');return;}
  if(file.size>8*1024*1024){showToast('File exceeds the 8 MB limit.','error');return;}
- const data=new FormData();data.append('client_id',clientId);data.append('project_id',document.getElementById('asset-project').value);data.append('file',file);
+ const data=new FormData();data.append('client_id',clientId);data.append('project_id',projectId);data.append('file',file);
  const button=document.getElementById('asset-upload');button.disabled=true;
  const r=await api('/api/agency/assets',{method:'POST',body:data});
  button.disabled=false;
  if(!r||!r.success){showToast(failMsg(r,'Could not upload asset.'),'error');return;}
- fileInput.value='';showToast('Asset saved in this client’s local library.','success');loadAgencyAssets();
+ fileInput.value='';showToast('Asset saved in this project’s private library.','success');loadAgencyAssets();
 }
 async function downloadAgencyAsset(id){
  try{
@@ -6919,7 +6959,7 @@ async function addAgencyContract(){
  const client_id=document.getElementById('contract-client').value,title=document.getElementById('contract-title').value.trim(),amount=Number(document.getElementById('contract-amount').value);
  const project_id=document.getElementById('contract-project').value;
  if(!client_id||!project_id||!title||!Number.isFinite(amount)||amount<0){showToast('Choose a client and its project, enter a title and a valid amount.','error');return;}
- const r=await api('/api/agency/contracts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,title,currency:'USD',amount_minor:Math.round(amount*100),terms:document.getElementById('contract-terms').value})});
+ const r=await api('/api/agency/contracts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,work_run_id:document.getElementById('contract-work-run')?.value||null,title,currency:'USD',amount_minor:Math.round(amount*100),terms:document.getElementById('contract-terms').value})});
  if(!r||!r.item){showToast(failMsg(r,'Could not save contract draft.'),'error');return;}
  ['contract-title','contract-amount','contract-terms'].forEach(id=>document.getElementById(id).value='');
  showToast('Contract draft saved locally. Nothing was sent or signed.','success');loadAgencyOperations();
@@ -6963,9 +7003,9 @@ async function addAgencyInvoice(){
  const tax=Number(document.getElementById('invoice-tax').value||0);
  const project_id=document.getElementById('invoice-project').value;
  if(!client_id||!project_id||!title||!items||!Number.isFinite(tax)||tax<0){showToast('Choose a client and its project, then complete the title, line items and tax.','error');return;}
- const r=await api('/api/agency/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,title,currency:'USD',due_date:document.getElementById('invoice-due').value,tax_amount:tax.toFixed(2),items})});
+ const r=await api('/api/agency/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,work_run_id:document.getElementById('invoice-work-run')?.value||null,title,currency:'USD',issue_date:document.getElementById('invoice-issue').value,due_date:document.getElementById('invoice-due').value,tax_amount:tax.toFixed(2),items})});
  if(!r||!r.id){showToast(failMsg(r,'Could not save invoice draft.'),'error');return;}
- ['invoice-title','invoice-tax','invoice-due'].forEach(id=>document.getElementById(id).value='');
+ ['invoice-title','invoice-tax','invoice-issue','invoice-due'].forEach(id=>document.getElementById(id).value='');
  resetAgencyLineItems('invoice-lines');showToast('Multi-line invoice draft saved locally. Nothing was sent and no payment was requested.','success');loadAgencyOperations();
 }
 async function updateAgencyInvoice(id,status){
@@ -6998,6 +7038,7 @@ async function updateAgencyOnboarding(id,status){
 
 // ── AI Business System: evidence-led acquisition workspace ──
 let selectedAcquisitionCompanyId = '';
+let selectedAgencyDemoWorkRunId = '';
 
 async function loadAgencyAcquisitionWorkspace() {
   await Promise.all([loadAgencyAcquisitionLeads(), loadAgencyAcquisitionSummary(), loadAgencyAcquisitionCohorts(), loadAgencySalesPipelineBoard()]);
@@ -7211,15 +7252,16 @@ async function recordAgencyAcquisitionCost() {
   await loadAgencyAcquisitionSummary();
 }
 
-async function selectAgencyAcquisitionCompany(companyId) {
+async function selectAgencyAcquisitionCompany(companyId, workRunId = '') {
   selectedAcquisitionCompanyId = companyId;
+  selectedAgencyDemoWorkRunId = workRunId || '';
   const panel = document.getElementById('agency-acq-company-detail');
   panel.innerHTML = '<span class="skel"></span>';
   const [observations, audits, decisions, demos, pipeline, contacts] = await Promise.all([
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions'),
-    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos'),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/observations' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/audits' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/decisions' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
+    api('/api/agency/leads/' + encodeURIComponent(companyId) + '/demos' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : '')),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/pipeline'),
     api('/api/agency/leads/' + encodeURIComponent(companyId) + '/contacts'),
   ]);
@@ -7230,7 +7272,7 @@ async function selectAgencyAcquisitionCompany(companyId) {
     '<div class="form-row"><button class="btn btn-primary" type="button" onclick="evaluateAgencyAcquisitionLead()">Evaluate lead</button>' +
     '<button class="btn btn-secondary" type="button" onclick="createAgencyLeadPersonalization()">Prepare personalized drafts</button>' +
     '<button class="btn btn-secondary" type="button" onclick="scanAgencyAcquisitionWebsite()">Run safe website scan</button>' +
-    '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' +
+    (selectedAgencyDemoWorkRunId ? '<button class="btn btn-secondary" type="button" onclick="generateAgencyProspectDemo()">Generate local demo website</button>' : '<button class="btn btn-secondary" type="button" disabled title="Choose an open client work run first">Select a work run to generate demo</button>') +
     '<button class="btn btn-secondary" type="button" onclick="checkAgencyEmailReadiness()">Check email DNS readiness</button>' +
     '<button class="btn btn-secondary" type="button" onclick="buildAgencyResearchBrief()">Build evidence research brief</button>' +
     '<span class="muted">Scoring is deterministic and explainable; the result is a recommendation only.</span></div>' +
@@ -7316,7 +7358,7 @@ async function buildAgencyResearchBrief() {
   const panel = document.getElementById('agency-acq-research-brief');
   if (!panel) return;
   panel.innerHTML = '<span class="skel"></span>';
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research', {method:'POST'});
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {method:'POST'});
   if (!result || result.error) {
     panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research brief unavailable.') + '</p>';
     return;
@@ -7336,7 +7378,7 @@ async function buildAgencyResearchBrief() {
     (unverified.length ? '<details><summary>Observations needing review (' + unverified.length + ')</summary>' + unverified.map(item => '<p>' + escHtml(item.fact_type) + ': ' + escHtml(item.review_reason) + '</p>').join('') + '</details>' : '') +
     '<h4>Next steps</h4><ul>' + (result.next_steps || []).map(item => '<li>' + escHtml(item) + '</li>').join('') + '</ul>' +
     '<p class="muted">' + escHtml(result.evidence_policy || '') + '</p></div>';
-  const history = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research/versions');
+  const history = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/research/versions' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''));
   if (history && !history.error && Array.isArray(history.items)) {
     panel.innerHTML += '<div class="card"><b>Research brief history</b>' +
       (history.items.length ? '<ul>' + history.items.map(item =>
@@ -7352,7 +7394,7 @@ async function loadAgencyResearchVersion(version) {
   const panel = document.getElementById('agency-acq-research-brief');
   if (!panel) return;
   const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) +
-    '/research/versions/' + Number(version));
+    '/research/versions/' + Number(version) + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''));
   if (!result || result.error) {
     panel.innerHTML = '<p class="error">' + escHtml(result?.error || 'Research version unavailable.') + '</p>';
     return;
@@ -7416,7 +7458,7 @@ async function addAgencyAcquisitionContact() {
     return;
   }
   showToast(result.created ? 'Contact linked. Email remains unverified.' : 'Existing contact reused.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 
@@ -7430,6 +7472,7 @@ async function addAgencyAcquisitionObservation() {
       confidence: document.getElementById('agency-acq-confidence').value,
       source_name: document.getElementById('agency-acq-source-name').value,
       evidence_url: document.getElementById('agency-acq-evidence').value,
+      work_run_id: selectedAgencyDemoWorkRunId,
     }),
   });
   if (!result || result.error) {
@@ -7437,12 +7480,12 @@ async function addAgencyAcquisitionObservation() {
     return;
   }
   showToast('Evidence-backed observation saved.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 async function evaluateAgencyAcquisitionLead() {
   if (!selectedAcquisitionCompanyId) return;
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/evaluate' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   if (!result || result.error) {
@@ -7452,7 +7495,7 @@ async function evaluateAgencyAcquisitionLead() {
   const reasons = (result.reasons || []).map(item =>
     item.rule + ': ' + item.points + ' points — ' + item.evidence).join('\n');
   showToast('Decision: ' + result.decision.toUpperCase() + ' · score ' + result.score + '/100', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
   const panel = document.getElementById('agency-acq-company-detail');
   const resultBox = document.createElement('pre');
   resultBox.className = 'card';
@@ -7466,7 +7509,7 @@ async function scanAgencyAcquisitionWebsite() {
   if (!selectedAcquisitionCompanyId) return;
   const panel = document.getElementById('agency-acq-company-detail');
   panel.insertAdjacentHTML('afterbegin', '<p class="muted" id="agency-acq-scan-status">Scanning up to five same-origin public HTML pages…</p>');
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/scan' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   const status = document.getElementById('agency-acq-scan-status');
@@ -7475,7 +7518,7 @@ async function scanAgencyAcquisitionWebsite() {
     return;
   }
   showToast('Website scan completed · score ' + result.score + '/100', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
   const target = document.getElementById('agency-acq-company-detail');
   const card = document.createElement('div');
   card.className = 'card';
@@ -7567,7 +7610,7 @@ async function viewAgencyAcquisitionCohort(id) {
 
 async function createAgencyLeadPersonalization() {
   if (!selectedAcquisitionCompanyId) return;
-  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/personalize', {
+  const result = await api('/api/agency/leads/' + encodeURIComponent(selectedAcquisitionCompanyId) + '/personalize' + (selectedAgencyDemoWorkRunId ? '?work_run_id=' + encodeURIComponent(selectedAgencyDemoWorkRunId) : ''), {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}',
   });
   if (!result || result.error) {
@@ -7648,6 +7691,7 @@ async function submitAgencyProspectDemo() {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       model: 'qwen2.5:3b',
+      work_run_id: selectedAgencyDemoWorkRunId,
       industry, description, services,
       audience: value('prospect-demo-audience'),
       location: value('prospect-demo-location'),
@@ -7661,7 +7705,7 @@ async function submitAgencyProspectDemo() {
     return;
   }
   showToast('Private concept demo generated from the supplied verified details. Not published.', 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 
@@ -7750,7 +7794,7 @@ async function syncAgencySalesPipelineFromContacts() {
     return;
   }
   showToast(result.synced ? 'CRM stage advanced to ' + (result.stage || '').replace(/_/g, ' ') : (result.note || 'No CRM change needed.'), 'success');
-  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId);
+  await selectAgencyAcquisitionCompany(selectedAcquisitionCompanyId, selectedAgencyDemoWorkRunId);
 }
 
 

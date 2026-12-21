@@ -876,15 +876,32 @@ class StateManager:
     async def add_company(self, company: Company) -> str:
         """Insert a company, or return the id of the one already recorded.
 
-        Identity is the normalised domain when there is one, and the
-        provider's ``external_id`` when there isn't — a business with no
-        website still has to dedup across re-runs, and for anyone selling
-        websites those are the best prospects on the list.
+        Identity prefers the normalised domain, then the provider's ``external_id``.
+        If neither exists, a non-empty name and location form the fallback key;
+        a name alone is not enough to merge two businesses safely.
         """
         if not company.id:
             company.id = _new_id()
         company.domain = _norm(company.domain)
         async with self._connect() as db:
+            # Serialize the fallback identity check so two simultaneous imports
+            # without a domain or provider ID cannot create duplicate businesses.
+            await db.execute("BEGIN" if storage.manages_schema(self.db_path) else "BEGIN IMMEDIATE")
+            if not company.domain and not company.external_id and company.name and company.location:
+                async with db.execute(
+                    """SELECT id FROM companies
+                       WHERE lower(trim(name))=lower(trim(?))
+                         AND lower(trim(location))=lower(trim(?))
+                         AND COALESCE(domain,'')=''
+                         AND COALESCE(external_id,'')=''
+                       ORDER BY rowid LIMIT 1""",
+                    (company.name, company.location),
+                ) as cur:
+                    existing = await cur.fetchone()
+                if existing:
+                    company.id = existing[0]
+                    await db.commit()
+                    return company.id
             cursor = await db.execute(
                 """INSERT OR IGNORE INTO companies
                    (id, name, domain, website, description, industry,
@@ -904,7 +921,7 @@ class StateManager:
             )
             await db.commit()
             if cursor.rowcount == 0:
-                # Uniqueness conflict: hand back the existing record's id.
+                # Domain/provider identity uniqueness is enforced by SQLite.
                 for column, value in (("domain", company.domain),
                                       ("external_id", company.external_id)):
                     if not value:
@@ -2768,7 +2785,8 @@ class StateManager:
                               r.status AS run_status,r.client_id AS run_client_id,
                               r.project_id AS run_project_id,
                               r.client_service_id AS run_service_id,
-                              r.service_id AS run_service_id_value
+                              r.service_id AS run_service_id_value,
+                              ac.company_id AS run_company_id
                        FROM agency_run_artifacts a
                        JOIN agency_work_runs r ON r.id=a.run_id
                        JOIN agency_clients ac ON ac.id=r.client_id
@@ -2792,6 +2810,37 @@ class StateManager:
                     return False, "message artifact belongs to a different client, project, service or run"
                 if row["run_status"] != "completed":
                     return False, "the linked work run must be completed before a client message can be sent"
+                # Re-check the acquisition decision at the final send gate too:
+                # a draft may have waited in review while evidence or the rules
+                # changed after it was first queued.
+                from sellbird.agency_acquisition import LEAD_RULES_VERSION, _observation_sort_timestamp
+                decision = await (await db.execute(
+                    """SELECT decision,score,rules_version,created_at
+                       FROM agency_lead_decisions
+                       WHERE company_id=? AND work_run_id=?
+                       ORDER BY created_at DESC,id DESC LIMIT 1""",
+                    (row["run_company_id"],values[4]),
+                )).fetchone()
+                if (
+                    not decision or decision["decision"] != "accept"
+                    or int(decision["score"] or 0) < 60
+                    or decision["rules_version"] != LEAD_RULES_VERSION
+                ):
+                    return False, "a current affirmative lead decision is required for this client message"
+                evidence_rows = await (await db.execute(
+                    """SELECT observed_at AS stamp FROM agency_company_observations
+                        WHERE company_id=? AND work_run_id=?
+                       UNION ALL
+                       SELECT created_at AS stamp FROM agency_website_audits
+                        WHERE company_id=? AND work_run_id=?""",
+                    (row["run_company_id"],values[4],row["run_company_id"],values[4]),
+                )).fetchall()
+                latest_evidence = max(
+                    (_observation_sort_timestamp(evidence["stamp"]) for evidence in evidence_rows),
+                    default=float("-inf"),
+                )
+                if latest_evidence > _observation_sort_timestamp(decision["created_at"]):
+                    return False, "newer evidence exists than the lead decision; re-evaluate before sending"
                 try:
                     content = json.loads(row["content_json"])
                 except (TypeError, ValueError):
@@ -2826,7 +2875,7 @@ class StateManager:
                     if not attachment:
                         return False, "an attached file is not part of the same client work run"
                 prospect = await (await db.execute(
-                    """SELECT p.email,p.email_verified,p.email_status FROM prospects p
+                    """SELECT p.email,p.email_verified,p.email_status,p.status FROM prospects p
                        JOIN agency_clients ac ON ac.company_id=p.company_id
                        WHERE p.id=? AND ac.id=?""",
                     (item.get("prospect_id"), values[0]),
@@ -2842,6 +2891,14 @@ class StateManager:
                     or str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}
                 ):
                     return False, "recipient email is no longer verified"
+                if str(prospect["status"] or "").strip().lower() in {"replied","opted_out","lost","meeting","closed"}:
+                    return False, "recipient has a stop-contact status"
+                # Suppressions can be added after an item entered pending_review
+                # or even after approval. Re-check the address and its parent
+                # domains at the final send gate, not only during queueing.
+                suppression = await self.is_suppressed(str(item.get("to_email") or ""))
+                if suppression:
+                    return False, f"recipient is globally suppressed ({suppression})"
                 return True, ""
         except Exception as exc:
             logging.getLogger(__name__).warning(

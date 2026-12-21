@@ -155,3 +155,75 @@ def test_completed_appointment_does_not_block_a_new_plan(client, calendar_env):
         **base, "title": "Replacement plan"
     })
     assert second.status_code == 200
+
+
+@pytest.mark.parametrize("bad_id", [" client ", "x" * 65, 123, "client/other"])
+def test_appointment_rejects_malformed_client_identity(client, calendar_env, bad_id):
+    payload = {
+        "client_id": bad_id,
+        "title": "Review",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    }
+    assert client.post("/api/agency/appointments", json=payload).status_code == 400
+    # Query parameters arrive as text over HTTP; an integer supplied by the test
+    # client is serialized as "123", which is a syntactically valid opaque ID.
+    if isinstance(bad_id, int):
+        assert client.get("/api/agency/appointments", params={"client_id": bad_id}).status_code == 200
+    else:
+        assert client.get("/api/agency/appointments", params={"client_id": bad_id}).status_code == 400
+
+
+@pytest.mark.parametrize("bad_id", [" " + "x", "x" * 65, 123, "project/other"])
+def test_appointment_rejects_malformed_project_identity(client, calendar_env, bad_id):
+    payload = {
+        "client_id": calendar_env["client_id"],
+        "project_id": bad_id,
+        "title": "Review",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    }
+    assert client.post("/api/agency/appointments", json=payload).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("bad_id", "expected_status"),
+    [(" appointment ", 400), ("x" * 65, 400), ("appointment/other", 404)],
+)
+def test_appointment_rejects_malformed_appointment_identity(client, bad_id, expected_status):
+    response = client.patch(f"/api/agency/appointments/{bad_id}", json={"status": "cancelled"})
+    # A slash creates a different URL path and is rejected by routing before the handler.
+    assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize("bad_time", [
+    " 2027-03-01T10:00:00Z",
+    "2027-03-01T10:00:00Z ",
+    "2027-03-01T10:00:00Ztrailing",
+    "x" * 65,
+    123,
+])
+def test_appointment_rejects_unmodified_datetime_violations(client, calendar_env, bad_time):
+    payload = {
+        "client_id": calendar_env["client_id"],
+        "title": "Review",
+        "start_at": bad_time,
+        "end_at": "2027-03-01T11:00:00Z",
+    }
+    assert client.post("/api/agency/appointments", json=payload).status_code == 400
+
+
+@pytest.mark.parametrize("bad_status", ["plannedgarbage", " planned", "cancelled" + "x" * 30, 1, None])
+def test_appointment_status_is_not_trimmed_or_truncated(client, calendar_env, bad_status):
+    created = client.post("/api/agency/appointments", json={
+        "client_id": calendar_env["client_id"],
+        "title": "Status validation",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    })
+    assert created.status_code == 200
+    response = client.patch(
+        f"/api/agency/appointments/{created.json()['id']}",
+        json={"status": bad_status},
+    )
+    assert response.status_code == 400

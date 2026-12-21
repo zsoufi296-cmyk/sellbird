@@ -4,6 +4,7 @@ These records are bookkeeping aids only: no invoices are sent and no payments
 are collected or initiated by this module.
 """
 import json
+import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from sellbird.paths import PROJECT_ROOT
 from sellbird.agency_storage import resolve_database_path
+from sellbird.agency_artifact_linking import link_commercial_record, validate_work_run_id
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
 _DEFAULT_DB = DB
@@ -36,9 +38,25 @@ def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
 
 
+def _strict_id(value, field, *, required=False):
+    """Validate opaque ownership IDs without trimming or truncating them."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a string of at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
+
+
 def _date(value):
-    # Validate the complete supplied value; never trim or truncate malformed input.
-    value = "" if value is None else str(value)
+    # Validate the complete supplied value; never coerce, trim, or truncate it.
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("date must be a string in the exact YYYY-MM-DD format")
     if value:
         parsed = date.fromisoformat(value)
         if parsed.isoformat() != value:
@@ -101,6 +119,28 @@ async def _db():
     CREATE INDEX IF NOT EXISTS idx_agency_invoice_status
       ON agency_invoices(status, currency);
     """)
+    proposal_table = await (await db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agency_proposals'"
+    )).fetchone()
+    if proposal_table:
+        await db.executescript("""
+        CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_proposal_project_insert
+        BEFORE INSERT ON agency_invoices
+        WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM agency_proposals p
+          WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+            AND p.project_id=NEW.project_id
+        )
+        BEGIN SELECT RAISE(ABORT,'invoice proposal must belong to the same client project'); END;
+        CREATE TRIGGER IF NOT EXISTS trg_agency_invoice_proposal_project_update
+        BEFORE UPDATE OF proposal_id,project_id,client_id ON agency_invoices
+        WHEN NEW.proposal_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM agency_proposals p
+          WHERE p.id=NEW.proposal_id AND p.client_id=NEW.client_id
+            AND p.project_id=NEW.project_id
+        )
+        BEGIN SELECT RAISE(ABORT,'invoice proposal must belong to the same client project'); END;
+        """)
     return db
 
 
@@ -151,6 +191,11 @@ def _normalize_items(items):
 
 @router.get("/invoices")
 async def list_invoices(client_id: str = "", project_id: str = "", status: str = ""):
+    try:
+        client_id = _strict_id(client_id, "client_id") if client_id else ""
+        project_id = _strict_id(project_id, "project_id") if project_id else ""
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
         clauses, params = [], []
@@ -180,13 +225,14 @@ async def list_invoices(client_id: str = "", project_id: str = "", status: str =
 @router.post("/invoices")
 async def create_invoice(request: Request):
     payload = await request.json()
-    client_id = _clean(payload.get("client_id"), 64)
-    project_id = _clean(payload.get("project_id"), 64)
-    proposal_id = _clean(payload.get("proposal_id"), 64)
     title = _clean(payload.get("title"), 180)
     currency = _clean(payload.get("currency", "USD"), 3).upper()
     try:
-        if not client_id or not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+        client_id = _strict_id(payload.get("client_id"), "client_id", required=True)
+        project_id = _strict_id(payload.get("project_id"), "project_id", required=True)
+        proposal_id = _strict_id(payload.get("proposal_id"), "proposal_id")
+        work_run_id = validate_work_run_id(payload.get("work_run_id"))
+        if not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise ValueError("client, title and a three-letter currency are required")
         items, subtotal = _normalize_items(payload.get("items"))
         tax_minor = _minor(payload.get("tax_amount", "0"))
@@ -226,13 +272,14 @@ async def create_invoice(request: Request):
                 return JSONResponse({"error": "proposal not found"}, 404)
             if row["client_id"] != client_id:
                 return JSONResponse({"error": "proposal does not belong to this client"}, 400)
-            if project_id and row["project_id"] and row["project_id"] != project_id:
-                return JSONResponse({"error": "proposal belongs to a different project"}, 400)
+            if row["project_id"] != project_id:
+                return JSONResponse({"error": "proposal must belong to the invoice project"}, 400)
             if row["currency"] != currency:
                 return JSONResponse({"error": "proposal currency does not match invoice currency"}, 400)
 
         invoice_id = _id()
         stamp = _now()
+        await db.execute("BEGIN IMMEDIATE")
         invoice_number = "DRAFT-" + datetime.now(timezone.utc).strftime("%Y%m%d") + "-" + invoice_id[:6].upper()
         await db.execute(
             """INSERT INTO agency_invoices
@@ -244,13 +291,20 @@ async def create_invoice(request: Request):
              subtotal + tax_minor, json.dumps(items), issue_date, due_date,
              _clean(payload.get("notes"), 5000), stamp, stamp)
         )
+        if work_run_id:
+            await link_commercial_record(db, work_run_id=work_run_id, client_id=client_id,
+                                         project_id=project_id, artifact_type="invoice", record_id=invoice_id)
         await db.commit()
         return {
             "id": invoice_id, "invoice_number": invoice_number, "status": "draft",
+            "work_run_id": work_run_id or None,
             "currency": currency, "subtotal_minor": subtotal,
             "tax_minor": tax_minor, "total_minor": subtotal + tax_minor,
             "message": "Saved as an internal draft. Nothing was sent and no payment was requested."
         }
+    except (ValueError, aiosqlite.IntegrityError) as exc:
+        await db.rollback()
+        return JSONResponse({"error": str(exc)}, 400)
     finally:
         await db.close()
 

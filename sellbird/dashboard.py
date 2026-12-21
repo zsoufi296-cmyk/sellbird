@@ -993,9 +993,13 @@ async def create_agency_client(request: Request):
     """Add an existing company to the agency client workspace. No outreach."""
     from sellbird.models.client import Client
     body = await _json_body(request)
-    company_id = str(body.get("company_id") or "").strip()
-    if not company_id:
-        return _refuse("company_id is required.", 400)
+    raw_company_id = body.get("company_id")
+    if not isinstance(raw_company_id, str) or not raw_company_id:
+        return _refuse("company_id is required and must be a string.", 400)
+    if (len(raw_company_id) > 64 or raw_company_id != raw_company_id.strip()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", raw_company_id)):
+        return _refuse("company_id must be a valid, unmodified identifier of at most 64 characters.", 400)
+    company_id = raw_company_id
     try:
         client = Client(company_id=company_id,
                         status=body.get("status", "lead"),
@@ -1020,6 +1024,10 @@ async def create_agency_client(request: Request):
 async def update_agency_client(client_id: str, request: Request):
     """Update client lifecycle or internal notes. No external action is taken."""
     from sellbird.models.client import Client
+    try:
+        client_id = _strict_agency_identifier(client_id, "client_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     if not any(key in body for key in ("status", "notes")):
         return _refuse("Give a status or notes field to update.", 400)
@@ -1040,6 +1048,16 @@ async def update_agency_client(client_id: str, request: Request):
     return {"success": True, "client": record}
 
 
+def _strict_agency_identifier(value, field: str) -> str:
+    """Reject malformed workspace IDs instead of trimming or coercing identity."""
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} is required and must be a string.")
+    if (len(value) > 64 or value != value.strip()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)):
+        raise ValueError(f"{field} must be a valid, unmodified identifier of at most 64 characters.")
+    return value
+
+
 # ── Agency delivery projects ──
 
 
@@ -1053,6 +1071,11 @@ async def get_agency_projects(client_id: str | None = None, status: str | None =
             status = Project.clean_status(status)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+    if client_id is not None:
+        try:
+            client_id = _strict_agency_identifier(client_id, "client_id")
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     return await state.list_projects(client_id=client_id, status=status, limit=limit)
@@ -1064,8 +1087,9 @@ async def create_agency_project(request: Request):
     from sellbird.models.project import Project
     body = await _json_body(request)
     try:
+        client_id = _strict_agency_identifier(body.get("client_id"), "client_id")
         project = Project(
-            client_id=str(body.get("client_id") or "").strip(),
+            client_id=client_id,
             name=str(body.get("name") or ""),
             description=str(body.get("description") or "")[:8000],
             status=body.get("status", "planning"),
@@ -1091,6 +1115,10 @@ async def create_agency_project(request: Request):
 async def update_agency_project(project_id: str, request: Request):
     """Update project progress or internal delivery notes; no external action."""
     from sellbird.models.project import Project
+    try:
+        project_id = _strict_agency_identifier(project_id, "project_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     allowed = ("status", "description", "due_date", "notes")
     if not any(key in body for key in allowed):
@@ -1136,6 +1164,11 @@ async def get_agency_tasks(project_id: str | None = None, status: str | None = N
             status = AgencyTask.clean_status(status)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+    if project_id is not None:
+        try:
+            project_id = _strict_agency_identifier(project_id, "project_id")
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     return await state.list_agency_tasks(project_id=project_id, status=status, limit=limit)
@@ -1147,8 +1180,9 @@ async def create_agency_task(request: Request):
     from sellbird.models.task import AgencyTask
     body = await _json_body(request)
     try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
         task = AgencyTask(
-            project_id=str(body.get("project_id") or "").strip(),
+            project_id=project_id,
             title=str(body.get("title") or ""),
             description=str(body.get("description") or "")[:8000],
             status=body.get("status", "todo"),
@@ -1175,6 +1209,10 @@ async def create_agency_task(request: Request):
 async def update_agency_task(task_id: str, request: Request):
     """Update internal task progress; no external action is performed."""
     from sellbird.models.task import AgencyTask
+    try:
+        task_id = _strict_agency_identifier(task_id, "task_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     allowed = ("title", "description", "status", "priority", "due_date", "assigned_to", "notes")
     if not any(key in body for key in allowed):
@@ -1212,6 +1250,11 @@ async def update_agency_task(task_id: str, request: Request):
 @app.get("/api/agency/websites")
 async def get_agency_websites(project_id: str | None = None, limit: int = 100):
     """List local website drafts; this route never publishes or contacts anyone."""
+    if project_id is not None:
+        try:
+            project_id = _strict_agency_identifier(project_id, "project_id")
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     return await state.list_websites(project_id=project_id, limit=limit)
@@ -1223,8 +1266,9 @@ async def create_agency_website(request: Request):
     from sellbird.models.website import Website, WebsiteVersion
     body = await _json_body(request)
     try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
         website = Website(
-            project_id=str(body.get("project_id") or "").strip(),
+            project_id=project_id,
             name=str(body.get("name") or ""),
             slug=str(body.get("slug") or ""),
             status=body.get("status", "draft"),
@@ -1272,7 +1316,10 @@ async def generate_agency_website(request: Request):
         "contact_phone": str(brief.get("contact_phone") or "").strip()[:32],
         "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
     }
-    project_id = str(body.get("project_id") or "").strip()
+    try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     name = str(body.get("name") or brief["business_name"]).strip()[:180]
     slug = str(body.get("slug") or "").strip()
     model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
@@ -4166,7 +4213,10 @@ async def estimate_discovery(request: Request):
 
         body = await request.json()
         provider = body.get("provider") or ""
-        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        try:
+            work_run_id = _parse_discovery_work_run_id(body.get("work_run_id"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if work_run_id:
             from sellbird.agency_acquisition import validate_discovery_work_run
             work_run_check = await validate_discovery_work_run(work_run_id)
@@ -4189,6 +4239,21 @@ async def estimate_discovery(request: Request):
         }
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+def _parse_discovery_work_run_id(raw):
+    """Validate an optional agency work-run ID without silently changing it."""
+    if raw is None or raw == "":
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("work_run_id must be a string")
+    if raw != raw.strip():
+        raise ValueError("work_run_id must not contain surrounding whitespace")
+    if len(raw) > 64:
+        raise ValueError("work_run_id must be at most 64 characters")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", raw):
+        raise ValueError("work_run_id contains invalid characters")
+    return raw
 
 
 def _parse_discovery_spend_cap(raw):
@@ -4222,7 +4287,10 @@ async def start_discovery(request: Request):
         from sellbird.pipeline import run_prospecting
 
         body = await request.json()
-        work_run_id = str(body.get("work_run_id") or "").strip()[:64]
+        try:
+            work_run_id = _parse_discovery_work_run_id(body.get("work_run_id"))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
         if work_run_id:
             from sellbird.agency_acquisition import validate_discovery_work_run
             work_run_check = await validate_discovery_work_run(work_run_id)

@@ -72,19 +72,27 @@ validated production release:
   installed; no hosted AI API is called by this feature.
 - **Client asset library:** local client-scoped storage for PNG, JPEG, WEBP and
   PDF files, with 8 MiB upload limits, file-signature checks, random storage
-  names, optional project ownership and authenticated downloads. SVG and
-  arbitrary HTML are rejected.
+  names, mandatory project ownership, project-specific storage paths and
+  authenticated downloads. SVG and arbitrary HTML are rejected.
 - **Reporting:** a read-only agency overview reports client, project, task, website,
   proposal, invoice and asset counts, overdue tasks, and currency-separated invoice totals.
 - **Tests and documentation:** dedicated API tests and implementation notes
   have been added for the new agency modules.
 
-**Validation still outstanding:** the Python test suite has not been run, no
-GitHub Actions run has been observed for the current pull request, and the
-GrapesJS/JSZip browser bundles have not yet been installed or exercised in a
-real browser. Local Ollama generation is covered with a stubbed test only; no
-real model call has been run. Do not treat these modules as production-ready
-until those checks pass.
+**Validation status (2026-12-21):** commit
+`602b5b8412afd09e5cc235c646fff1bd8d1516c6` on pull request #5 passed the
+GitHub Actions matrix on Ubuntu, macOS and Windows with Python 3.11 and 3.12;
+the full pytest suite passed in all six jobs. On Linux and macOS, the
+installed-wheel packaging test and the Codex CLI surface test against
+localhost mocks also passed. Subsequent commits add decision-freshness checks
+at message queueing and the final sender gate; their full matrix is being
+re-run and must pass before this branch is considered validated. This is
+automated CI evidence, not a production certification: no real customer
+mailbox, live provider, production deployment, payment flow or real Ollama
+model call has been exercised. The GrapesJS/JSZip bundles are installed during
+CI, but a real interactive browser acceptance test is still outstanding.
+PR #5 remains unmerged; its branch changes must not be described as released
+on the default branch.
 
 The next major gaps are a secure client review portal and version-bound
 approvals, printable proposal/invoice documents, calendar-provider availability
@@ -119,6 +127,14 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 The current scanner is a bounded structural multi-page audit, not a full
 Lighthouse/PageSpeed, browser-rendered accessibility or performance audit.
 
+The agency message workflow now requires the latest work-run qualification
+decision to be an affirmative score of at least 60 under the current rules.
+Queueing is blocked when newer evidence exists than that decision, and the
+same decision/evidence check is repeated immediately before sending. Human
+approval, verified recipient checks, STOP statuses and global suppression
+checks remain separate mandatory gates; qualification never sends a message
+by itself.
+
 Live discovery is available through Sellbird's existing
 `sellbird.collectors.discover` engine and dashboard endpoints
 (`/api/discover/providers`, `/api/discover/estimate`, and
@@ -146,10 +162,13 @@ source, run status and cost consistently.
 
 Saved cohorts with allow-listed AND filters and dated membership snapshots,
 plus evidence-linked personalization briefs and editable message/follow-up
-drafts, are now present. Configurable signal/rule authoring, broader
-multi-source research automation and AI reasoning remain future work. Phase
-5's demo-site generator exists as a separate local-first website studio and
-needs the acquisition evidence-to-demo workflow to be connected.
+drafts, are present. The acquisition workflow now links private prospect
+website demos to an exact client, project and website work run; cross-run
+linking and unscoped client demos are rejected, and the demo can be recorded
+as the website deliverable for that run. Work-run IDs are validated strictly
+instead of silently trimmed or truncated. Configurable signal/rule authoring,
+broader multi-source research automation and a unified multi-agent decision
+orchestrator remain future work.
 
 No email mailbox is accessed, no message is sent, no WhatsApp outreach is
 performed, no website is published, and no paid discovery provider is enabled.

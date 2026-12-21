@@ -48,6 +48,36 @@ def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
 
 
+def _strict_lead_text(value, field, limit):
+    """Reject overlong identity fields instead of truncating them into collisions."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    if len(value) > limit:
+        raise ValueError(f"{field} must be at most {limit} characters")
+    return value.strip()
+
+
+def _strict_identifier(value, field, *, required=False):
+    """Validate an opaque database identifier without coercion or truncation."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    if len(value) > 64:
+        raise ValueError(f"{field} must be at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
+
+
+def _strict_work_run_id(value, *, required=False):
+    return _strict_identifier(value, "work_run_id", required=required)
+
+
 def _domain(value):
     raw = _clean(value, 2048)
     if not raw:
@@ -200,7 +230,10 @@ async def _db():
 
 async def _validate_work_run(db, work_run_id: str, company_id: str):
     """Return a client-scoped run or None; reject missing/cross-company links."""
-    run_id = _clean(work_run_id, 64)
+    try:
+        run_id = _strict_work_run_id(work_run_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     if not run_id:
         return None
     try:
@@ -222,13 +255,16 @@ async def _validate_work_run(db, work_run_id: str, company_id: str):
 
 
 def _work_run_filter(work_run_id: str, column: str = "work_run_id"):
-    value = _clean(work_run_id, 64)
+    value = _strict_work_run_id(work_run_id)
     return (f" AND {column}=?", [value]) if value else ("", [])
 
 
 async def validate_discovery_work_run(work_run_id: str):
     """Fail before any provider call unless this exact client operation is open."""
-    run_id = _clean(work_run_id, 64)
+    try:
+        run_id = _strict_work_run_id(work_run_id)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     if not run_id:
         return None
     db = await _db()
@@ -248,10 +284,8 @@ async def validate_discovery_work_run(work_run_id: str):
 async def attach_external_discovery_to_work_run(work_run_id: str, source_run_id: str,
                                                 report_data: dict):
     """Persist one core collector run and its evidence as one client-owned report."""
-    work_run_id = _clean(work_run_id,64)
-    source_run_id = _clean(source_run_id,64)
-    if not work_run_id or not source_run_id:
-        raise ValueError("work_run_id and source_run_id are required")
+    work_run_id = _strict_work_run_id(work_run_id, required=True)
+    source_run_id = _strict_work_run_id(source_run_id, required=True)
     db = await _db()
     discovery_id = _id()
     stamp = _now()
@@ -365,7 +399,10 @@ async def list_global_leads(q: str = "", industry: str = "", location: str = "",
             if value:
                 clauses.append(f"{column} LIKE ?")
                 params.append("%" + value + "%")
-        work_run_id = _clean(work_run_id, 64)
+        try:
+            work_run_id = _strict_work_run_id(work_run_id)
+        except ValueError as exc:
+            return JSONResponse({"error":str(exc)},400)
         if work_run_id:
             run = await (await db.execute(
                 "SELECT id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
@@ -639,7 +676,10 @@ async def import_global_leads(request: Request):
     payload = await request.json()
     records = payload.get("leads") if isinstance(payload, dict) else None
     source = _clean(payload.get("source", "manual_import"), 80) if isinstance(payload, dict) else ""
-    work_run_id = _clean(payload.get("work_run_id"), 64) if isinstance(payload, dict) else ""
+    try:
+        work_run_id = _strict_work_run_id(payload.get("work_run_id")) if isinstance(payload, dict) else ""
+    except ValueError as exc:
+        return JSONResponse({"error":str(exc)},400)
     if not isinstance(records, list) or not records or len(records) > MAX_BATCH:
         return JSONResponse({"error": f"leads must contain 1-{MAX_BATCH} records"}, 400)
 
@@ -656,12 +696,14 @@ async def import_global_leads(request: Request):
         await db.execute("BEGIN IMMEDIATE")
         if work_run_id:
             work_run = await (await db.execute(
-                "SELECT id,client_id,project_id,client_service_id,service_id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+                "SELECT id,client_id,project_id,client_service_id,service_id,run_type,status FROM agency_work_runs WHERE id=?", (work_run_id,)
             )).fetchone()
             if not work_run:
                 return JSONResponse({"error":"work run not found"},404)
             if work_run["status"] not in {"created","running"}:
                 return JSONResponse({"error":"work run is closed; discovery results cannot be added"},409)
+            if work_run["run_type"] != "research":
+                return JSONResponse({"error":"lead discovery reports can only be attached to research work runs"},409)
         await db.execute(
             "INSERT INTO agency_discovery_runs(id,source,query,work_run_id,status,records_seen,started_at,completed_at) "
             "VALUES(?,?,?,?,'running',?,?,?)",
@@ -670,17 +712,18 @@ async def import_global_leads(request: Request):
         for record in records:
             if not isinstance(record, dict):
                 raise ValueError("each lead must be an object")
-            name = _clean(record.get("name"), 180)
+            name = _strict_lead_text(record.get("name"), "company name", 180)
             if not name:
                 raise ValueError("each lead requires a company name")
-            domain = _domain(record.get("website") or record.get("domain"))
-            website = _clean(record.get("website"), 2048)
+            website = _strict_lead_text(record.get("website"), "website", 2048)
+            supplied_domain = _strict_lead_text(record.get("domain"), "domain", 2048)
+            domain = _domain(website or supplied_domain)
             if website and "://" not in website:
                 website = "https://" + website
-            location = _clean(record.get("location"), 180)
+            location = _strict_lead_text(record.get("location"), "location", 180)
             industry = _clean(record.get("industry"), 120)
             company_size = _clean(record.get("company_size") or record.get("size"), 80)
-            external_id = _clean(record.get("external_id"), 240)
+            external_id = _strict_lead_text(record.get("external_id"), "external_id", 240)
             record_source = _clean(record.get("source"), 80) or source or "manual_import"
             source_url = _http_url(record.get("source_url"))
 
@@ -688,18 +731,30 @@ async def import_global_leads(request: Request):
             if domain:
                 by_domain = batch_by_domain.get(domain)
                 if by_domain is None:
-                    by_domain = await (await db.execute(
+                    domain_matches = await (await db.execute(
                         "SELECT id,domain,external_id FROM companies "
-                        "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
+                        "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? "
+                        "ORDER BY rowid LIMIT 2",
                         (domain,)
-                    )).fetchone()
+                    )).fetchall()
+                    if len(domain_matches) > 1:
+                        raise ValueError(
+                            "multiple existing companies share this domain; resolve the duplicate records before importing"
+                        )
+                    by_domain = domain_matches[0] if domain_matches else None
             by_external_id = None
             if external_id:
                 by_external_id = batch_by_external_id.get(external_id)
                 if by_external_id is None:
-                    by_external_id = await (await db.execute(
-                        "SELECT id,domain,external_id FROM companies WHERE external_id=? LIMIT 1", (external_id,)
-                    )).fetchone()
+                    external_matches = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies WHERE external_id=? ORDER BY rowid LIMIT 2",
+                        (external_id,)
+                    )).fetchall()
+                    if len(external_matches) > 1:
+                        raise ValueError(
+                            "multiple existing companies share this provider external_id; resolve the duplicate records before importing"
+                        )
+                    by_external_id = external_matches[0] if external_matches else None
             if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
                 raise ValueError("domain and external_id identify different existing companies")
             if by_domain and external_id and by_domain["external_id"] and by_domain["external_id"] != external_id:
@@ -708,15 +763,55 @@ async def import_global_leads(request: Request):
                 raise ValueError("external_id is already linked to a different company domain")
 
             existing = by_domain or by_external_id
-            if not existing:
-                existing = batch_by_name_location.get((name.casefold(), location.casefold()))
-            if not existing:
-                existing = await (await db.execute(
-                    "SELECT id,domain,external_id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
-                    "AND lower(trim(location))=lower(trim(?)) LIMIT 1", (name, location)
+            # Name/location can enrich an identity-less legacy row, but must
+            # never merge two companies that already have different domains or
+            # provider IDs. The in-batch map contains only identity-less rows.
+            name_fallback_key = (name.casefold(), location.casefold())
+            matched_name_fallback = False
+            if not existing and location:
+                existing = batch_by_name_location.get(name_fallback_key)
+                matched_name_fallback = bool(existing)
+            if not existing and location:
+                # Name + a non-empty exact location may enrich one legacy row
+                # with no stronger identity. If the incoming record itself has
+                # no strong identity, an existing domain/provider ID is an
+                # ambiguity, not permission to create a second company.
+                if not domain and not external_id:
+                    candidates = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies "
+                        "WHERE lower(trim(name))=lower(trim(?)) "
+                        "AND lower(trim(location))=lower(trim(?)) "
+                        "ORDER BY rowid LIMIT 2", (name, location)
+                    )).fetchall()
+                    if len(candidates) > 1 or any(
+                        row["domain"] or row["external_id"] for row in candidates
+                    ):
+                        raise ValueError(
+                            "company name and location match an existing identified or ambiguous record; "
+                            "provide the matching domain or provider external_id"
+                        )
+                    existing = candidates[0] if candidates else None
+                else:
+                    existing = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies "
+                        "WHERE lower(trim(name))=lower(trim(?)) "
+                        "AND lower(trim(location))=lower(trim(?)) "
+                        "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
+                        "ORDER BY rowid LIMIT 1", (name, location)
+                    )).fetchone()
+                matched_name_fallback = bool(existing)
+            if not existing and not location:
+                # A name alone is not a safe identity. Refuse ambiguous imports
+                # rather than silently creating duplicates or merging distinct firms.
+                same_name = await (await db.execute(
+                    "SELECT id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
+                    "ORDER BY rowid LIMIT 1", (name,)
                 )).fetchone()
-                if existing and external_id and existing["external_id"] and existing["external_id"] != external_id:
-                    raise ValueError("company name and location match a record with a different external_id")
+                if same_name:
+                    raise ValueError(
+                        "company name already exists; provide a domain, provider external_id, "
+                        "or non-empty location to safely identify it"
+                    )
 
             description = _clean(record.get("description"), 2000)
             phone = _clean(record.get("phone"), 80)
@@ -762,7 +857,10 @@ async def import_global_leads(request: Request):
                 batch_by_domain[domain] = identity_row
             if external_id:
                 batch_by_external_id[external_id] = identity_row
-            batch_by_name_location[(name.casefold(), location.casefold())] = identity_row
+            if matched_name_fallback and (domain or external_id):
+                batch_by_name_location.pop(name_fallback_key, None)
+            if not domain and not external_id and location:
+                batch_by_name_location[name_fallback_key] = identity_row
             discovered_companies.append({
                 "company_id":company_id,"name":name,"domain":domain,"website":website,
                 "industry":industry,"location":location,"source":record_source,
@@ -811,6 +909,20 @@ async def import_global_leads(request: Request):
         await db.close()
 
 
+async def _research_contact_count(db, *, work_run_scoped: bool, company_id: str) -> int:
+    """Return only contacts whose scope is valid for the requested report.
+
+    The legacy prospects table is company-global, not work-run-owned, so it
+    must never contribute to a client-operation research brief.
+    """
+    if work_run_scoped:
+        return 0
+    row = await (await db.execute(
+        "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
+    )).fetchone()
+    return int(row[0])
+
+
 @router.post("/leads/{company_id}/research")
 async def build_company_research_brief(company_id: str, work_run_id: str = ""):
     """Build a versioned brief from this company and, when supplied, one exact work run."""
@@ -822,6 +934,8 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
             return run
         if run and run["status"] not in {"created", "running"}:
             return JSONResponse({"error":"work run is closed; its research brief cannot be changed"},409)
+        if run and run["run_type"] != "research":
+            return JSONResponse({"error":"research briefs require a research work run"},409)
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
                FROM companies WHERE id=?""",
@@ -870,9 +984,9 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
                    ORDER BY created_at DESC LIMIT 1""",
                 (company_id,)
             )).fetchone()
-        contact_row = await (await db.execute(
-            "SELECT COUNT(*) FROM prospects WHERE company_id=?", (company_id,)
-        )).fetchone()
+        scoped_contact_count = await _research_contact_count(
+            db, work_run_scoped=bool(run), company_id=company_id
+        )
         # Versions stay unique per company for the existing UNIQUE(company_id, version)
         # constraint; each version still carries its exact work_run_id for retrieval.
         version_row = await (await db.execute(
@@ -884,7 +998,7 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
             dict(company),
             [dict(row) for row in agency_rows] + [dict(row) for row in core_rows],
             dict(audit) if audit else None,
-            contact_count=int(contact_row[0]),
+            contact_count=scoped_contact_count,
         )
         brief_id = _id()
         stamp = _now()
@@ -1098,7 +1212,7 @@ async def add_observation(company_id: str, request: Request):
         evidence_url = _http_url(payload.get("evidence_url"))
         observed_at = _clean(payload.get("observed_at"), 64) or _now()
         datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
-        work_run_id = _clean(payload.get("work_run_id"),64)
+        work_run_id = _strict_work_run_id(payload.get("work_run_id"))
     except (ValueError, TypeError) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
@@ -1159,7 +1273,7 @@ async def save_website_audit(company_id: str, request: Request):
                 "captured_at": _clean(item.get("captured_at"), 64) or _now(),
             })
         website = _clean(payload.get("website"), 2048)
-        work_run_id = _clean(payload.get("work_run_id"),64)
+        work_run_id = _strict_work_run_id(payload.get("work_run_id"))
         if website:
             _domain(website)
         else:
@@ -1417,7 +1531,7 @@ async def record_discovery_cost(request: Request):
         operation = _clean(payload.get("operation"),100)
         if not operation:
             raise ValueError("operation is required")
-        run_id = _clean(payload.get("run_id"),64)
+        run_id = _strict_identifier(payload.get("run_id"),"run_id")
     except (ValueError,TypeError,InvalidOperation) as exc:
         return JSONResponse({"error":str(exc)},400)
     db = await _db()
@@ -2434,6 +2548,36 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             return JSONResponse({"error":"work run not found"},404)
         if run["status"] != "completed":
             return JSONResponse({"error":"a client message can only be queued after its work run is completed"},409)
+        # A completed work run is not itself permission to contact a prospect.
+        # Require the latest decision for this exact client operation to be an
+        # affirmative, current-rules recommendation, and ensure no newer
+        # evidence has appeared since that decision was recorded.
+        decision = await (await db.execute(
+            """SELECT decision,score,rules_version,created_at
+               FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=?
+               ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (run["company_id"],run_id)
+        )).fetchone()
+        if not decision or decision["decision"] != "accept" or int(decision["score"] or 0) < 60:
+            return JSONResponse({"error":"a current affirmative lead decision is required before a client message can enter review"},409)
+        if decision["rules_version"] != LEAD_RULES_VERSION:
+            return JSONResponse({"error":"lead decision uses outdated rules; evaluate this work run again"},409)
+        evidence_rows = await (await db.execute(
+            """SELECT observed_at AS stamp FROM agency_company_observations
+                WHERE company_id=? AND work_run_id=?
+               UNION ALL
+               SELECT created_at AS stamp FROM agency_website_audits
+                WHERE company_id=? AND work_run_id=?""",
+            (run["company_id"],run_id,run["company_id"],run_id)
+        )).fetchall()
+        latest_evidence_stamp = max(
+            (_observation_sort_timestamp(row["stamp"]) for row in evidence_rows),
+            default=float("-inf"),
+        )
+        decision_stamp = _observation_sort_timestamp(decision["created_at"])
+        if latest_evidence_stamp > decision_stamp:
+            return JSONResponse({"error":"new evidence was added after the lead decision; evaluate this work run again before queueing"},409)
         artifact = await (await db.execute(
             """SELECT content_json FROM agency_run_artifacts
                WHERE id=? AND run_id=? AND client_id=? AND project_id=?
@@ -2451,7 +2595,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         recipient = _clean(content.get("recipient_email"),254).lower()
         subject = _clean(content.get("subject"),250)
         body = content.get("body")
-        prospect_id = _clean(content.get("recipient_prospect_id"),64)
+        prospect_id = _strict_identifier(content.get("recipient_prospect_id"),"recipient_prospect_id")
         attachments = content.get("attachment_ids",[])
         if not recipient or not subject or not isinstance(body,str) or not body.strip():
             return JSONResponse({"error":"message requires a recipient, subject and body"},400)
@@ -2459,7 +2603,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             return JSONResponse({"error":"email attachment delivery is not implemented yet; remove attachments before queueing"},409)
         if prospect_id:
             prospect = await (await db.execute(
-                """SELECT id,email,email_verified,email_status FROM prospects
+                """SELECT id,email,email_verified,email_status,status FROM prospects
                    WHERE id=? AND company_id=?""",
                 (prospect_id,run["company_id"])
             )).fetchone()
@@ -2467,7 +2611,7 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             # Manual drafts may carry only an email address. Resolve it strictly
             # inside this client's company; never search the global contact list.
             matches = await (await db.execute(
-                """SELECT id,email,email_verified,email_status FROM prospects
+                """SELECT id,email,email_verified,email_status,status FROM prospects
                    WHERE company_id=? AND lower(trim(email))=? ORDER BY id LIMIT 2""",
                 (run["company_id"],recipient)
             )).fetchall()
@@ -2477,19 +2621,24 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
         prospect_id = prospect["id"]
         if str(prospect["email"] or "").strip().lower() != recipient:
             return JSONResponse({"error":"message recipient email does not match the linked contact"},400)
+        if str(prospect["status"] or "").strip().lower() in {"replied","opted_out","lost","meeting","closed"}:
+            return JSONResponse({"error":"recipient has a stop-contact status and cannot enter the outbox"},409)
         if not prospect["email_verified"]:
             return JSONResponse({"error":"recipient email must be verified before it can enter the send queue"},409)
         if str(prospect["email_status"] or "").strip().lower() not in {"verified","valid"}:
             return JSONResponse({"error":"recipient email status must be verified before queueing"},409)
+        from sellbird.state import StateManager
+        state = StateManager(db_path=str(_db_path()))
+        await state.init_db()
+        suppression = await state.is_suppressed(recipient)
+        if suppression:
+            return JSONResponse({"error":f"recipient is globally suppressed ({suppression}) and cannot enter the outbox"},409)
         existing = await (await db.execute(
             "SELECT id,status FROM outbox WHERE agency_message_artifact_id=?",
             (artifact_id,)
         )).fetchone()
         if existing:
             return JSONResponse({"error":"this message artifact has already been queued","outbox_id":existing["id"],"status":existing["status"]},409)
-        from sellbird.state import StateManager
-        state = StateManager(db_path=str(_db_path()))
-        await state.init_db()
         outbox_id = await state.add_outbox_item(
             prospect_id=prospect_id,
             to_email=recipient,

@@ -1,4 +1,5 @@
 """Internal agency appointment planning; no external calendar or booking side effects."""
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -30,11 +31,23 @@ def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
 
 
+def _strict_id(value, field, *, required=False):
+    """Validate opaque IDs without coercion, trimming, or truncation."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if (not isinstance(value, str) or len(value) > 64
+            or value != value.strip()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)):
+        raise ValueError(f"{field} must be an unmodified identifier of at most 64 characters")
+    return value
+
+
 def _instant(value):
-    raw = _clean(value, 64)
-    if not raw:
-        raise ValueError("start_at and end_at are required")
-    parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if not isinstance(value, str) or not value or len(value) > 64 or value != value.strip():
+        raise ValueError("date-times must be unmodified ISO strings with a timezone offset")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("date-times must include a timezone offset")
     return parsed.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -83,6 +96,7 @@ async def _db():
 @router.get("/appointments")
 async def list_appointments(client_id: str = "", from_at: str = "", to_at: str = ""):
     try:
+        client_id = _strict_id(client_id, "client_id")
         start = _instant(from_at) if from_at else ""
         end = _instant(to_at) if to_at else ""
         if start and end and end <= start:
@@ -116,10 +130,10 @@ async def list_appointments(client_id: str = "", from_at: str = "", to_at: str =
 @router.post("/appointments")
 async def create_appointment(request: Request):
     payload = await request.json()
-    client_id = _clean(payload.get("client_id"), 64)
-    project_id = _clean(payload.get("project_id"), 64)
     title = _clean(payload.get("title"), 180)
     try:
+        client_id = _strict_id(payload.get("client_id"), "client_id", required=True)
+        project_id = _strict_id(payload.get("project_id"), "project_id")
         start = _instant(payload.get("start_at"))
         end = _instant(payload.get("end_at"))
         if end <= start:
@@ -187,8 +201,12 @@ async def create_appointment(request: Request):
 @router.patch("/appointments/{appointment_id}")
 async def update_appointment(appointment_id: str, request: Request):
     payload = await request.json()
-    status = _clean(payload.get("status", ""), 20)
-    if status not in {"planned", "completed", "cancelled"}:
+    try:
+        appointment_id = _strict_id(appointment_id, "appointment_id", required=True)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
+    status = payload.get("status", "")
+    if not isinstance(status, str) or status not in {"planned", "completed", "cancelled"}:
         return JSONResponse({"error": "invalid appointment status"}, 400)
     db = await _db()
     try:

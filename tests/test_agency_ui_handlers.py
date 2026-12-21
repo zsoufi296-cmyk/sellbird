@@ -46,7 +46,7 @@ def test_invoice_and_contract_forms_require_a_project_owned_by_selected_client()
         )
         assert client_select and "required" in client_select.group(1)
         assert project_select and "required" in project_select.group(1)
-        assert f'onchange="refreshAgency{form.title()}ProjectOptions()"' in client_select.group(1)
+        assert re.search(rf'onchange="refreshAgency{form.title()}ProjectOptions\(\)(?:;|")', client_select.group(1))
 
     assert "p.client_id===clientId" in javascript
     assert "const project_id=document.getElementById('invoice-project').value;" in javascript

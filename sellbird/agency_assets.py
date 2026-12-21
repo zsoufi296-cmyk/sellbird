@@ -1,6 +1,7 @@
 """Client-scoped local asset library with strict file validation."""
 import hashlib
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -42,6 +43,19 @@ def _clean(value, limit=180):
     return str(value or "").strip()[:limit]
 
 
+def _strict_id(value, field, *, required=False):
+    """Validate opaque ownership IDs without trimming or truncating them."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a string of at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
+
+
 async def _db():
     db_path = _db_path()
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,6 +90,14 @@ async def _db():
       WHERE p.id=NEW.project_id AND p.client_id=NEW.client_id
     )
     BEGIN SELECT RAISE(ABORT,'asset project must belong to its client'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_required_insert
+    BEFORE INSERT ON agency_assets
+    WHEN NEW.project_id IS NULL
+    BEGIN SELECT RAISE(ABORT,'asset must reference a project'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_agency_asset_project_required_update
+    BEFORE UPDATE OF project_id ON agency_assets
+    WHEN NEW.project_id IS NULL
+    BEGIN SELECT RAISE(ABORT,'asset must reference a project'); END;
     """)
     return db
 
@@ -99,15 +121,25 @@ def _sniff(extension, content):
 
 @router.get("/assets")
 async def list_assets(client_id: str, project_id: str = ""):
+    try:
+        client_id = _strict_id(client_id, "client_id", required=True)
+        project_id = _strict_id(project_id, "project_id", required=True)
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, 400)
     db = await _db()
     try:
-        query = "SELECT id,client_id,project_id,original_name,media_type,size_bytes,sha256,created_at FROM agency_assets WHERE client_id=?"
-        params = [client_id]
-        if project_id:
-            query += " AND project_id=?"
-            params.append(project_id)
-        query += " ORDER BY created_at DESC"
-        rows = await (await db.execute(query, tuple(params))).fetchall()
+        project = await (await db.execute(
+            "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
+        )).fetchone()
+        if not project:
+            return JSONResponse({"success": False, "message": "Project not found."}, 404)
+        if project["client_id"] != client_id:
+            return JSONResponse({"success": False, "message": "Project does not belong to this client."}, 400)
+        rows = await (await db.execute(
+            """SELECT id,client_id,project_id,original_name,media_type,size_bytes,sha256,created_at
+               FROM agency_assets WHERE client_id=? AND project_id=? ORDER BY created_at DESC""",
+            (client_id, project_id)
+        )).fetchall()
         return {"items": [dict(row) for row in rows]}
     finally:
         await db.close()
@@ -126,11 +158,14 @@ async def upload_asset(request: Request):
         form = await request.form()
     except Exception:
         return JSONResponse({"success": False, "message": "Send a multipart form with client_id and file."}, 400)
-    client_id = _clean(form.get("client_id"), 64)
-    project_id = _clean(form.get("project_id"), 64)
+    try:
+        client_id = _strict_id(form.get("client_id"), "client_id", required=True)
+        project_id = _strict_id(form.get("project_id"), "project_id", required=True)
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, 400)
     upload = form.get("file")
-    if not client_id or upload is None or not hasattr(upload, "read"):
-        return JSONResponse({"success": False, "message": "client_id and a file are required."}, 400)
+    if not client_id or not project_id or upload is None or not hasattr(upload, "read"):
+        return JSONResponse({"success": False, "message": "client_id, project_id and a file are required."}, 400)
 
     if getattr(upload, "size", None) is not None and upload.size > MAX_UPLOAD_BYTES:
         await upload.close()
@@ -154,20 +189,19 @@ async def upload_asset(request: Request):
         )).fetchone()
         if not client:
             return JSONResponse({"success": False, "message": "Client not found."}, 404)
-        if project_id:
-            project = await (await db.execute(
-                "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
-            )).fetchone()
-            if not project:
-                return JSONResponse({"success": False, "message": "Project not found."}, 404)
-            if project["client_id"] != client_id:
-                return JSONResponse({"success": False, "message": "Project does not belong to this client."}, 400)
+        project = await (await db.execute(
+            "SELECT id,client_id FROM agency_projects WHERE id=?", (project_id,)
+        )).fetchone()
+        if not project:
+            return JSONResponse({"success": False, "message": "Project not found."}, 404)
+        if project["client_id"] != client_id:
+            return JSONResponse({"success": False, "message": "Project does not belong to this client."}, 400)
 
         asset_id = _id()
-        stored_name = asset_id + extension
-        folder = _asset_root() / client_id
+        stored_name = project_id + "/" + asset_id + extension
+        folder = _asset_root() / client_id / project_id
         folder.mkdir(parents=True, exist_ok=True)
-        destination = folder / stored_name
+        destination = folder / (asset_id + extension)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         descriptor = os.open(destination, flags, 0o600)
         try:
@@ -181,14 +215,14 @@ async def upload_asset(request: Request):
             """INSERT INTO agency_assets
             (id,client_id,project_id,original_name,stored_name,media_type,size_bytes,sha256,created_at)
             VALUES(?,?,?,?,?,?,?,?,?)""",
-            (asset_id, client_id, project_id or None, original_name or ("asset" + extension),
+            (asset_id, client_id, project_id, original_name or ("asset" + extension),
              stored_name, media_type, len(content), hashlib.sha256(content).hexdigest(), _now())
         )
         await db.commit()
         return {
             "success": True,
             "asset": {
-                "id": asset_id, "client_id": client_id, "project_id": project_id or None,
+                "id": asset_id, "client_id": client_id, "project_id": project_id,
                 "original_name": original_name or ("asset" + extension),
                 "media_type": media_type, "size_bytes": len(content),
                 "sha256": hashlib.sha256(content).hexdigest(),
@@ -216,8 +250,12 @@ async def download_asset(asset_id: str):
         )).fetchone()
         if not row:
             return JSONResponse({"success": False, "message": "Asset not found."}, 404)
-        path = _asset_root() / row["client_id"] / row["stored_name"]
-        if not path.is_file() or path.is_symlink():
+        client_root = (_asset_root() / row["client_id"]).resolve()
+        candidate = client_root / row["stored_name"]
+        if candidate.is_symlink():
+            return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
+        path = candidate.resolve()
+        if not path.is_relative_to(client_root) or not path.is_file():
             return JSONResponse({"success": False, "message": "Stored asset is unavailable."}, 404)
         # Verify the stored bytes before returning a client document. This
         # detects disk corruption or an unexpected local modification rather
