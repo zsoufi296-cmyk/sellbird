@@ -202,3 +202,19 @@ def test_appointment_rejects_unmodified_datetime_violations(client, calendar_env
         "end_at": "2027-03-01T11:00:00Z",
     }
     assert client.post("/api/agency/appointments", json=payload).status_code == 400
+
+
+@pytest.mark.parametrize("bad_status", ["plannedgarbage", " planned", "cancelled" + "x" * 30, 1, None])
+def test_appointment_status_is_not_trimmed_or_truncated(client, calendar_env, bad_status):
+    created = client.post("/api/agency/appointments", json={
+        "client_id": calendar_env["client_id"],
+        "title": "Status validation",
+        "start_at": "2027-03-01T10:00:00Z",
+        "end_at": "2027-03-01T11:00:00Z",
+    })
+    assert created.status_code == 200
+    response = client.patch(
+        f"/api/agency/appointments/{created.json()['id']}",
+        json={"status": bad_status},
+    )
+    assert response.status_code == 400
