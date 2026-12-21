@@ -6988,9 +6988,9 @@ async function addAgencyInvoice(){
  const tax=Number(document.getElementById('invoice-tax').value||0);
  const project_id=document.getElementById('invoice-project').value;
  if(!client_id||!project_id||!title||!items||!Number.isFinite(tax)||tax<0){showToast('Choose a client and its project, then complete the title, line items and tax.','error');return;}
- const r=await api('/api/agency/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,title,currency:'USD',due_date:document.getElementById('invoice-due').value,tax_amount:tax.toFixed(2),items})});
+ const r=await api('/api/agency/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id,project_id,title,currency:'USD',issue_date:document.getElementById('invoice-issue').value,due_date:document.getElementById('invoice-due').value,tax_amount:tax.toFixed(2),items})});
  if(!r||!r.id){showToast(failMsg(r,'Could not save invoice draft.'),'error');return;}
- ['invoice-title','invoice-tax','invoice-due'].forEach(id=>document.getElementById(id).value='');
+ ['invoice-title','invoice-tax','invoice-issue','invoice-due'].forEach(id=>document.getElementById(id).value='');
  resetAgencyLineItems('invoice-lines');showToast('Multi-line invoice draft saved locally. Nothing was sent and no payment was requested.','success');loadAgencyOperations();
 }
 async function updateAgencyInvoice(id,status){
