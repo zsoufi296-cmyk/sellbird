@@ -595,6 +595,34 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     finally:
         connection.close()
 
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            """INSERT INTO agency_company_observations
+               (id,company_id,fact_type,value_text,value_num,source_name,evidence_url,confidence,observed_at,created_at,work_run_id)
+               VALUES('late-evidence',?,'services','New evidence',NULL,'test','https://acme.example/services',0.9,
+                      '9999-01-03T00:00:00','9999-01-03T00:00:00',?)""",
+            (advanced_env["company_id"],first_id),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    stale_decision_queue=client.post(
+        f"/api/agency/work-runs/{first_id}/messages/{queue_message.json()['id']}/queue"
+    )
+    assert stale_decision_queue.status_code==409
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        connection.execute(
+            """INSERT INTO agency_lead_decisions
+               (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+               VALUES('decision-refreshed',?,'accept',75,'[]','rules-v2','9999-01-04T00:00:00',?)""",
+            (advanced_env["company_id"],first_id),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
     async def add_global_suppression():
         state=StateManager(db_path=str(advanced.DB))
         await state.add_suppression("address","client@example.com","manual","test")
