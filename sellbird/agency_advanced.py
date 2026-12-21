@@ -349,10 +349,11 @@ async def add_proposal(r:Request):
    unit=int(unit_value)
    if not qty.is_finite() or qty<=0 or qty>100000 or unit<0 or unit>999999999999 or not desc:
     raise ValueError("invalid proposal line")
+   service_id=strict_id(line.get("service_id"),"service_id")
    amount=int((qty*unit).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
    total+=amount
    if total>999999999999:raise ValueError("proposal total is too large")
-   normalized.append({"description":desc,"quantity":str(qty),"unit_price_minor":unit,"line_total_minor":amount,"service_id":line.get("service_id")})
+   normalized.append({"description":desc,"quantity":str(qty),"unit_price_minor":unit,"line_total_minor":amount,"service_id":service_id or None})
   valid=datecheck(x.get("valid_until"))
  except (ValueError,TypeError,InvalidOperation) as e:return JSONResponse({"error":str(e)},400)
  d=await dbopen()
@@ -362,7 +363,7 @@ async def add_proposal(r:Request):
   if not project:return JSONResponse({"error":"project not found"},404)
   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
   for line in normalized:
-   service_id=strict_id(line.get("service_id"),"service_id")
+   service_id=line["service_id"]
    if service_id:
     service=await (await d.execute("SELECT id,currency FROM agency_services WHERE id=?",(service_id,))).fetchone()
     if not service:return JSONResponse({"error":"proposal references an unknown service"},404)
