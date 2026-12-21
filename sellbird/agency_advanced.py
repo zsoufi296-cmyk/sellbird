@@ -9,6 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sellbird.paths import PROJECT_ROOT
 from sellbird.agency_storage import resolve_database_path
+from sellbird.agency_artifact_linking import link_commercial_record, validate_work_run_id
 DB=PROJECT_ROOT/"data"/"sellbird.db"
 _DEFAULT_DB = DB
 
@@ -349,6 +350,7 @@ async def add_proposal(r:Request):
  try:
   c=strict_id(x.get("client_id"),"client_id",required=True)
   p=strict_id(x.get("project_id"),"project_id",required=True)
+  work_run_id=validate_work_run_id(x.get("work_run_id"))
   total=0; normalized=[]
   for line in lines:
    if not isinstance(line,dict):raise ValueError("each proposal line must be an object")
@@ -383,8 +385,15 @@ async def add_proposal(r:Request):
    else:
     line["service_id"]=None
   i=ident(); t=now()
-  await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t)); await d.commit()
-  return {"id":i,"status":"draft","currency":currency,"total_minor":total,"message":"Saved as an internal draft. Nothing was sent to the client."}
+  await d.execute("BEGIN IMMEDIATE")
+  await d.execute("INSERT INTO agency_proposals VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(i,c,p or None,title,"draft",currency,total,__import__("json").dumps(normalized),clean(x.get("notes"),5000),valid,t,t))
+  if work_run_id:
+   await link_commercial_record(d,work_run_id=work_run_id,client_id=c,project_id=p,artifact_type="proposal",record_id=i)
+  await d.commit()
+  return {"id":i,"status":"draft","currency":currency,"total_minor":total,"work_run_id":work_run_id or None,"message":"Saved as an internal draft. Nothing was sent to the client."}
+ except (ValueError, aiosqlite.IntegrityError) as e:
+  await d.rollback()
+  return JSONResponse({"error":str(e)},400)
  finally:await d.close()
 @router.patch("/proposals/{i}")
 async def edit_proposal(i:str,r:Request):
@@ -525,6 +534,7 @@ async def create_contract(r:Request):
   c=strict_id(x.get("client_id"),"client_id",required=True)
   p=strict_id(x.get("project_id"),"project_id",required=True)
   proposal_id=strict_id(x.get("proposal_id"),"proposal_id")
+  work_run_id=validate_work_run_id(x.get("work_run_id"))
   amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
  if not c or not p or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
@@ -544,13 +554,19 @@ async def create_contract(r:Request):
    if proposal["project_id"] != p:return JSONResponse({"error":"proposal must belong to the contract project"},400)
    if proposal["currency"]!=currency or proposal["total_minor"]!=amount:return JSONResponse({"error":"contract currency and amount must match its proposal"},400)
   i=ident(); stamp=now()
+  await d.execute("BEGIN IMMEDIATE")
   await d.execute("""INSERT INTO agency_contracts
    (id,client_id,project_id,proposal_id,title,status,currency,amount_minor,terms,created_at,updated_at)
    VALUES(?,?,?,?,?,'draft',?,?,?,?,?)""",
    (i,c,p or None,proposal_id or None,title,currency,amount,clean(x.get("terms"),20000),stamp,stamp))
+  if work_run_id:
+   await link_commercial_record(d,work_run_id=work_run_id,client_id=c,project_id=p,artifact_type="contract",record_id=i)
   await d.commit()
   row=await (await d.execute("SELECT * FROM agency_contracts WHERE id=?",(i,))).fetchone()
-  return {"item":dict(row),"message":"Saved as an internal draft. No contract was sent or signed."}
+  return {"item":dict(row),"work_run_id":work_run_id or None,"message":"Saved as an internal draft. No contract was sent or signed."}
+ except (ValueError, aiosqlite.IntegrityError) as e:
+  await d.rollback()
+  return JSONResponse({"error":str(e)},400)
  finally: await d.close()
 
 @router.patch("/contracts/{contract_id}")
