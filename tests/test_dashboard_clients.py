@@ -70,7 +70,7 @@ def test_agency_client_api_create_list_and_update(client, client_env):
     assert updated.json()["client"]["notes"] == "Project accepted"
 
 
-def test_agency_client_api_rejects_invalid_and_missing_data(client):
+def test_agency_client_api_rejects_invalid_and_missing_data(client, client_env):
     assert client.post("/api/agency/clients", json={}).status_code == 400
     assert client.post("/api/agency/clients", json={
         "company_id": "x" * 65,
