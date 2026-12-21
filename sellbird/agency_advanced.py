@@ -264,6 +264,10 @@ def datecheck(v):
  return value
 @router.get("/milestones")
 async def milestones(project_id:str=""):
+ try:
+  project_id=strict_id(project_id,"project_id") if project_id else ""
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   q="SELECT * FROM agency_milestones"+(" WHERE project_id=?" if project_id else "")+" ORDER BY due_date,sort_order"
@@ -329,6 +333,10 @@ async def edit_service(i:str,r:Request):
  finally:await d.close()
 @router.get("/proposals")
 async def proposals(client_id:str=""):
+ try:
+  client_id=strict_id(client_id,"client_id") if client_id else ""
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   q="SELECT p.*,c.name AS client_name FROM agency_proposals p JOIN agency_clients ac ON ac.id=p.client_id JOIN companies c ON c.id=ac.company_id"+(" WHERE p.client_id=?" if client_id else "")+" ORDER BY p.created_at DESC"
@@ -400,6 +408,10 @@ async def edit_proposal(i:str,r:Request):
  finally:await d.close()
 @router.get("/onboarding")
 async def onboarding(client_id:str):
+ try:
+  client_id=strict_id(client_id,"client_id",required=True)
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   rows=await (await d.execute("SELECT * FROM agency_onboarding_items WHERE client_id=? ORDER BY sort_order,created_at",(client_id,))).fetchall(); return {"items":[dict(x) for x in rows]}
@@ -492,6 +504,10 @@ async def _ensure_contracts(d):
 
 @router.get("/contracts")
 async def list_contracts(client_id:str=""):
+ try:
+  client_id=strict_id(client_id,"client_id") if client_id else ""
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   await _ensure_contracts(d)
@@ -574,6 +590,11 @@ _EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9
 
 @router.get("/client-services")
 async def list_client_services(client_id:str,project_id:str=""):
+ try:
+  client_id=strict_id(client_id,"client_id",required=True)
+  project_id=strict_id(project_id,"project_id") if project_id else ""
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",client_id):
@@ -630,6 +651,12 @@ async def assign_client_service(r:Request):
 
 @router.get("/work-runs")
 async def list_work_runs(client_id:str,project_id:str="",client_service_id:str=""):
+ try:
+  client_id=strict_id(client_id,"client_id",required=True)
+  project_id=strict_id(project_id,"project_id") if project_id else ""
+  client_service_id=strict_id(client_service_id,"client_service_id") if client_service_id else ""
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",client_id):
