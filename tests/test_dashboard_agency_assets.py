@@ -80,6 +80,16 @@ def test_asset_upload_list_and_download_are_client_scoped(client, asset_env):
     assert listed.json()["items"][0]["id"] == asset["id"]
     missing_project = client.get("/api/agency/assets?client_id=" + asset_env["client_id"])
     assert missing_project.status_code == 400
+    malformed_client = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"] + "x" * 64
+        + "&project_id=" + asset_env["project_id"]
+    )
+    assert malformed_client.status_code == 400
+    malformed_project = client.get(
+        "/api/agency/assets?client_id=" + asset_env["client_id"]
+        + "&project_id=" + asset_env["project_id"] + "x" * 64
+    )
+    assert malformed_project.status_code == 400
     wrong_project = client.get(
         "/api/agency/assets?client_id=" + asset_env["client_id"] +
         "&project_id=" + asset_env["other_project_id"]
