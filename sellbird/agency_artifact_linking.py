@@ -2,6 +2,8 @@
 import re
 import uuid
 
+import aiosqlite
+
 
 def validate_work_run_id(value):
     if value is None or value == "":
@@ -13,9 +15,12 @@ def validate_work_run_id(value):
 
 async def link_commercial_record(db, *, work_run_id, client_id, project_id, artifact_type, record_id):
     """Attach a just-created commercial row to a matching open run on the same DB transaction."""
-    run = await (await db.execute(
-        "SELECT * FROM agency_work_runs WHERE id=?", (work_run_id,)
-    )).fetchone()
+    try:
+        run = await (await db.execute(
+            "SELECT * FROM agency_work_runs WHERE id=?", (work_run_id,)
+        )).fetchone()
+    except aiosqlite.OperationalError as exc:
+        raise ValueError("work-run artifact storage is not initialized") from exc
     if not run:
         raise ValueError("work run not found")
     if run["status"] not in {"created", "running"}:
@@ -31,13 +36,16 @@ async def link_commercial_record(db, *, work_run_id, client_id, project_id, arti
     if not row or row["client_id"] != client_id or row["project_id"] != project_id:
         raise ValueError("commercial record ownership does not match the work run")
     artifact_id = uuid.uuid4().hex[:12]
-    await db.execute(
-        """INSERT INTO agency_run_artifacts
-        (id,run_id,client_id,project_id,client_service_id,service_id,
-         artifact_type,artifact_key,record_id,content_json,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))""",
-        (artifact_id, work_run_id, run["client_id"], run["project_id"],
-         run["client_service_id"], run["service_id"], artifact_type,
-         "record:" + record_id, record_id, "{}")
-    )
+    try:
+        await db.execute(
+            """INSERT INTO agency_run_artifacts
+            (id,run_id,client_id,project_id,client_service_id,service_id,
+             artifact_type,artifact_key,record_id,content_json,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))""",
+            (artifact_id, work_run_id, run["client_id"], run["project_id"],
+             run["client_service_id"], run["service_id"], artifact_type,
+             "record:" + record_id, record_id, "{}")
+        )
+    except aiosqlite.OperationalError as exc:
+        raise ValueError("work-run artifact storage is not initialized") from exc
     return artifact_id
