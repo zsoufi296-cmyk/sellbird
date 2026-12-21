@@ -681,6 +681,11 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         )
         plain_item=await state.get_outbox_item(plain_id)
         valid=await state.validate_agency_outbox_item(plain_item)
+        await state.add_suppression("domain","example.com","late-domain-block","test-after-queue")
+        late_suppressed=await state.validate_agency_outbox_item(plain_item)
+        suppressions=await state.list_suppressions()
+        late_suppression_id=next(item["id"] for item in suppressions if item["value"]=="example.com")
+        await state.remove_suppression(late_suppression_id)
         connection=sqlite3.connect(advanced.DB)
         try:
             connection.execute(
@@ -706,11 +711,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
             connection.close()
         refreshed=await state.validate_agency_outbox_item(plain_item)
         mismatched=await state.validate_agency_outbox_item({**plain_item,"subject":"Changed after approval"})
-        return attachment_verdict,valid,revoked,refreshed,mismatched
-    attachment_verdict,valid,revoked,refreshed,mismatched=asyncio.run(queue_and_validate())
+        return attachment_verdict,valid,revoked,refreshed,mismatched,late_suppressed
+    attachment_verdict,valid,revoked,refreshed,mismatched,late_suppressed=asyncio.run(queue_and_validate())
     assert attachment_verdict[0] is False
     assert "plain-text only" in attachment_verdict[1]
     assert valid==(True,"")
+    assert late_suppressed[0] is False and "globally suppressed" in late_suppressed[1]
     assert revoked[0] is False and "affirmative lead decision" in revoked[1]
     assert refreshed==(True,"")
     assert mismatched[0] is False
