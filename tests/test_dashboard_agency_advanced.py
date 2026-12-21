@@ -88,6 +88,31 @@ def client(advanced_env):
     with TestClient(dash.app,base_url=ORIGIN,headers={"Authorization":f"Bearer {advanced_env['token']}"}) as test:
         yield test
 
+def test_proposal_milestone_and_onboarding_reject_truncated_scope_ids(client,advanced_env):
+    oversized_project=advanced_env["project_id"]+"x"*64
+    proposal=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":oversized_project,
+        "title":"Must not truncate project identity",
+        "items":[{"description":"Work","quantity":1,"unit_price_minor":100}],
+    })
+    assert proposal.status_code==400
+    assert "project_id" in proposal.json()["error"]
+
+    milestone=client.post("/api/agency/milestones",json={
+        "project_id":oversized_project,"title":"Must not truncate project identity",
+    })
+    assert milestone.status_code==400
+    assert "project_id" in milestone.json()["error"]
+
+    onboarding=client.post("/api/agency/onboarding",json={
+        "client_id":advanced_env["client_id"]+"x"*64,
+        "title":"Must not truncate client identity",
+    })
+    assert onboarding.status_code==400
+    assert "client_id" in onboarding.json()["error"]
+
+
 def test_advanced_agency_records_create_list_and_update(client,advanced_env):
     project=advanced_env["project_id"]
     client_id=advanced_env["client_id"]
