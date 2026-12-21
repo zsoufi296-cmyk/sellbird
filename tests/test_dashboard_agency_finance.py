@@ -60,6 +60,7 @@ def test_invoice_draft_and_finance_summary(client, finance_env):
             {"description": "Development", "quantity": 2, "unit_price_minor": 80000},
         ],
         "tax_amount": "20.00",
+        "issue_date": "2027-02-01",
         "due_date": "2027-03-01",
     })
     assert created.status_code == 200
@@ -72,6 +73,8 @@ def test_invoice_draft_and_finance_summary(client, finance_env):
     listed = client.get("/api/agency/invoices?client_id=" + finance_env["client_id"])
     assert listed.status_code == 200
     assert listed.json()["items"][0]["invoice_number"] == body["invoice_number"]
+    assert listed.json()["items"][0]["issue_date"] == "2027-02-01"
+    assert listed.json()["items"][0]["due_date"] == "2027-03-01"
 
     invoice_id = body["id"]
     approved = client.patch(f"/api/agency/invoices/{invoice_id}", json={"status": "approved"})
