@@ -294,6 +294,17 @@ def test_contract_rejects_cross_client_projects_and_invalid_currency(client,adva
     assert client.get("/api/agency/contracts?client_id="+advanced_env["client_id"]).json()["items"]==[]
 
 
+def test_work_run_rejects_overlong_ownership_identifiers(client,advanced_env):
+    response=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["client_id"]+"x"*64,
+        "project_id":advanced_env["project_id"],
+        "client_service_id":"missing",
+        "run_type":"research","title":"Malformed ownership ID",
+    })
+    assert response.status_code==400
+    assert "client_id" in response.json()["error"]
+
+
 def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_env):
     a=client.post("/api/agency/services",json={
         "name":"Research package","category":"Research","price_minor":10000,"currency":"USD"
