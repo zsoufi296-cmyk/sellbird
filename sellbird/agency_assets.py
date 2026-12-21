@@ -121,8 +121,11 @@ def _sniff(extension, content):
 
 @router.get("/assets")
 async def list_assets(client_id: str, project_id: str = ""):
-    if not client_id or not project_id:
-        return JSONResponse({"success": False, "message": "client_id and project_id are required."}, 400)
+    try:
+        client_id = _strict_id(client_id, "client_id", required=True)
+        project_id = _strict_id(project_id, "project_id", required=True)
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, 400)
     db = await _db()
     try:
         project = await (await db.execute(
