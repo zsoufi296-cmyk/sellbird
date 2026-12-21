@@ -330,7 +330,7 @@ async def proposals(client_id:str=""):
 @router.post("/proposals")
 async def add_proposal(r:Request):
  x=await r.json(); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
- if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
+ if not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
  try:
   c=strict_id(x.get("client_id"),"client_id",required=True)
   total=0; normalized=[]
@@ -580,7 +580,8 @@ async def list_client_services(client_id:str,project_id:str=""):
 
 @router.post("/client-services")
 async def assign_client_service(r:Request):
- x=await r.json(); try:
+ x=await r.json()
+ try:
   client_id=strict_id(x.get("client_id"),"client_id",required=True)
   project_id=strict_id(x.get("project_id"),"project_id",required=True)
   service_id=strict_id(x.get("service_id"),"service_id",required=True)
