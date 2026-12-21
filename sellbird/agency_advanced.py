@@ -492,10 +492,12 @@ async def list_contracts(client_id:str=""):
 @router.post("/contracts")
 async def create_contract(r:Request):
  x=await r.json()
- c=strict_id(x.get("client_id"),"client_id",required=True); p=strict_id(x.get("project_id"),"project_id",required=True)
- proposal_id=strict_id(x.get("proposal_id"),"proposal_id")
  title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
- try: amount=minor_units(x.get("amount_minor",0))
+ try:
+  c=strict_id(x.get("client_id"),"client_id",required=True)
+  p=strict_id(x.get("project_id"),"project_id",required=True)
+  proposal_id=strict_id(x.get("proposal_id"),"proposal_id")
+  amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
  if not c or not p or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha():
   return JSONResponse({"error":"client, project, title and three-letter currency are required"},400)
@@ -578,10 +580,12 @@ async def list_client_services(client_id:str,project_id:str=""):
 
 @router.post("/client-services")
 async def assign_client_service(r:Request):
- x=await r.json(); client_id=strict_id(x.get("client_id"),"client_id",required=True)
- project_id=strict_id(x.get("project_id"),"project_id",required=True); service_id=strict_id(x.get("service_id"),"service_id",required=True)
- if not client_id or not project_id or not service_id:
-  return JSONResponse({"error":"client_id, project_id and service_id are required"},400)
+ x=await r.json(); try:
+  client_id=strict_id(x.get("client_id"),"client_id",required=True)
+  project_id=strict_id(x.get("project_id"),"project_id",required=True)
+  service_id=strict_id(x.get("service_id"),"service_id",required=True)
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
  d=await dbopen()
  try:
   await d.execute("BEGIN IMMEDIATE")
@@ -630,8 +634,13 @@ async def list_work_runs(client_id:str,project_id:str="",client_service_id:str="
 @router.post("/work-runs")
 async def create_work_run(r:Request):
  x=await r.json()
- client_id=strict_id(x.get("client_id"),"client_id",required=True); project_id=strict_id(x.get("project_id"),"project_id",required=True)
- assignment_id=strict_id(x.get("client_service_id"),"client_service_id",required=True); run_type=clean(x.get("run_type","research"),24)
+ try:
+  client_id=strict_id(x.get("client_id"),"client_id",required=True)
+  project_id=strict_id(x.get("project_id"),"project_id",required=True)
+  assignment_id=strict_id(x.get("client_service_id"),"client_service_id",required=True)
+ except ValueError as e:
+  return JSONResponse({"error":str(e)},400)
+ run_type=clean(x.get("run_type","research"),24)
  title=clean(x.get("title") or x.get("query"),180); query=clean(x.get("query"),4000)
  source_input=x.get("input",{})
  if not isinstance(source_input,dict) or len(json.dumps(source_input,ensure_ascii=False))>100000:
