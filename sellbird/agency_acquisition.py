@@ -742,15 +742,33 @@ async def import_global_leads(request: Request):
                 existing = batch_by_name_location.get(name_fallback_key)
                 matched_name_fallback = bool(existing)
             if not existing and location:
-                # Name + a non-empty exact location can enrich an identity-less
-                # row. Rows with stronger identifiers are never merged here.
-                existing = await (await db.execute(
-                    "SELECT id,domain,external_id FROM companies "
-                    "WHERE lower(trim(name))=lower(trim(?)) "
-                    "AND lower(trim(location))=lower(trim(?)) "
-                    "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
-                    "ORDER BY rowid LIMIT 1", (name, location)
-                )).fetchone()
+                # Name + a non-empty exact location may enrich one legacy row
+                # with no stronger identity. If the incoming record itself has
+                # no strong identity, an existing domain/provider ID is an
+                # ambiguity, not permission to create a second company.
+                if not domain and not external_id:
+                    candidates = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies "
+                        "WHERE lower(trim(name))=lower(trim(?)) "
+                        "AND lower(trim(location))=lower(trim(?)) "
+                        "ORDER BY rowid LIMIT 2", (name, location)
+                    )).fetchall()
+                    if len(candidates) > 1 or any(
+                        row["domain"] or row["external_id"] for row in candidates
+                    ):
+                        raise ValueError(
+                            "company name and location match an existing identified or ambiguous record; "
+                            "provide the matching domain or provider external_id"
+                        )
+                    existing = candidates[0] if candidates else None
+                else:
+                    existing = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies "
+                        "WHERE lower(trim(name))=lower(trim(?)) "
+                        "AND lower(trim(location))=lower(trim(?)) "
+                        "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
+                        "ORDER BY rowid LIMIT 1", (name, location)
+                    )).fetchone()
                 matched_name_fallback = bool(existing)
             if not existing and not location:
                 # A name alone is not a safe identity. Refuse ambiguous imports
