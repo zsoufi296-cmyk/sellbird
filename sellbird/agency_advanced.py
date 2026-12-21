@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sellbird.paths import PROJECT_ROOT
 from sellbird.agency_storage import resolve_database_path
 from sellbird.agency_artifact_linking import link_commercial_record, validate_work_run_id
+from sellbird.agents.research import ResearchAgent
 DB=PROJECT_ROOT/"data"/"sellbird.db"
 _DEFAULT_DB = DB
 
@@ -896,10 +897,80 @@ async def list_run_artifacts(run_id:str):
  finally: await d.close()
 
 
+async def _create_research_schema_if_needed():
+ from sellbird import agency_acquisition as acquisition
+ init_db=await acquisition._db()
+ await init_db.close()
+
+
+async def _create_research_report_for_completion(d, run):
+ """Create the missing research report from evidence owned by this exact work run."""
+ from sellbird import agency_acquisition as acquisition
+
+ # Initialize the acquisition evidence schema before the caller opens its write transaction.
+ init_db=await acquisition._db()
+ await init_db.close()
+
+ company=await (await d.execute(
+  "SELECT id,name,domain,website,industry,company_size,location FROM companies WHERE id=?",
+  (run["company_id"],)
+ )).fetchone()
+ if not company:
+  raise ValueError("research company record is missing")
+ observations=await (await d.execute(
+  """SELECT fact_type,value_text,value_num,confidence,source_name,
+            evidence_url AS source_url,observed_at
+     FROM agency_company_observations
+     WHERE company_id=? AND work_run_id=?
+     ORDER BY observed_at DESC""",
+  (run["company_id"],run["id"])
+ )).fetchall()
+ audit=await (await d.execute(
+  """SELECT website,findings_json,created_at FROM agency_website_audits
+     WHERE company_id=? AND work_run_id=?
+     ORDER BY created_at DESC LIMIT 1""",
+  (run["company_id"],run["id"])
+ )).fetchone()
+ brief=ResearchAgent.build_brief(
+  dict(company),[dict(row) for row in observations],
+  dict(audit) if audit else None,contact_count=0,
+ )
+ version_row=await (await d.execute(
+  "SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs WHERE company_id=?",
+  (run["company_id"],)
+ )).fetchone()
+ version=int(version_row[0])
+ brief_id=ident()
+ stamp=now()
+ await d.execute(
+  """INSERT INTO agency_research_briefs
+     (id,company_id,version,brief_json,created_at,work_run_id)
+     VALUES(?,?,?,?,?,?)""",
+  (brief_id,run["company_id"],version,json.dumps(brief,ensure_ascii=False),stamp,run["id"])
+ )
+ artifact_content=json.dumps({
+  "research_brief_id":brief_id,"version":version,"brief":brief,
+  "review_status":"needs_operator_review","generated_by":"work_run_completion",
+ },ensure_ascii=False,separators=(",",":"))
+ await d.execute(
+  """INSERT INTO agency_run_artifacts
+     (id,run_id,client_id,project_id,client_service_id,service_id,
+      artifact_type,artifact_key,record_id,content_json,created_at)
+     VALUES(?,?,?,?,?,?,'research_report',?,'',?,?)""",
+  (ident(),run["id"],run["client_id"],run["project_id"],
+   run["client_service_id"],run["service_id"],
+   "research-auto-"+brief_id,artifact_content,stamp)
+ )
+ return brief_id
+
+
 @router.patch("/work-runs/{run_id}")
 async def update_work_run(run_id:str,r:Request):
  x=await r.json(); d=await dbopen()
  try:
+  old=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
+  if old and clean(x.get("status",old["status"]),20)=="completed" and old["run_type"]=="research":
+   await _create_research_schema_if_needed()
   await d.execute("BEGIN IMMEDIATE")
   old=await (await d.execute("SELECT * FROM agency_work_runs WHERE id=?",(run_id,))).fetchone()
   if not old:return JSONResponse({"error":"work run not found"},404)
@@ -910,6 +981,17 @@ async def update_work_run(run_id:str,r:Request):
   if status not in transitions.get(old["status"],set()):
    return JSONResponse({"error":f"work run cannot transition from {old['status']} to {status}"},400)
   if status=="completed":
+   if old["run_type"]=="research":
+    found=await (await d.execute(
+     "SELECT 1 FROM agency_run_artifacts WHERE run_id=? AND artifact_type='research_report' LIMIT 1",
+     (run_id,)
+    )).fetchone()
+    if not found:
+     try:
+      await _create_research_report_for_completion(d,dict(old))
+     except (ValueError,aiosqlite.IntegrityError) as exc:
+      await d.rollback()
+      return JSONResponse({"error":"research report could not be generated for this work run: "+str(exc)},409)
    required={"research":"research_report","website":"website","automation":"automation"}
    required_type=required.get(old["run_type"])
    if old["run_type"]=="website":
