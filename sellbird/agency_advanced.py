@@ -228,6 +228,9 @@ async def dbopen():
    AND cs.project_id=NEW.project_id AND cs.service_id=NEW.service_id
  )
  BEGIN SELECT RAISE(ABORT,'run service_id must match the client service assignment'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_work_run_scope_immutable
+ BEFORE UPDATE OF id,run_type,client_id,project_id,client_service_id,service_id ON agency_work_runs
+ BEGIN SELECT RAISE(ABORT,'work run identity is immutable'); END;
  CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_identity_insert
  BEFORE INSERT ON agency_run_artifacts
  WHEN NOT EXISTS(
