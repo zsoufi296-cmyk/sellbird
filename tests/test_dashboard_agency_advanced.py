@@ -99,6 +99,15 @@ def test_proposal_milestone_and_onboarding_reject_truncated_scope_ids(client,adv
     assert proposal.status_code==400
     assert "project_id" in proposal.json()["error"]
 
+    invalid_service=client.post("/api/agency/proposals",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "title":"Must reject malformed service identity",
+        "items":[{"description":"Work","quantity":1,"unit_price_minor":100,"service_id":"s"*65}],
+    })
+    assert invalid_service.status_code==400
+    assert "service_id" in invalid_service.json()["error"]
+
     milestone=client.post("/api/agency/milestones",json={
         "project_id":oversized_project,"title":"Must not truncate project identity",
     })
