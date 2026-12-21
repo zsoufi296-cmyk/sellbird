@@ -228,3 +228,17 @@ def test_invoice_rejects_overlong_ownership_identifiers(client, finance_env):
     assert client.post("/api/agency/invoices", json={
         **base, "project_id": finance_env["project_id"] + "x" * 64,
     }).status_code == 400
+
+
+def test_invoice_list_rejects_overlong_ownership_identifiers(client, finance_env):
+    bad_client = client.get(
+        "/api/agency/invoices?client_id=" + finance_env["client_id"] + "x" * 64
+    )
+    assert bad_client.status_code == 400
+    assert "client_id" in bad_client.json()["error"]
+
+    bad_project = client.get(
+        "/api/agency/invoices?project_id=" + finance_env["project_id"] + "x" * 64
+    )
+    assert bad_project.status_code == 400
+    assert "project_id" in bad_project.json()["error"]
