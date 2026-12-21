@@ -250,6 +250,30 @@ async def dbopen():
    AND r.service_id=NEW.service_id
  )
  BEGIN SELECT RAISE(ABORT,'artifact service_id must match the linked work run'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_type_insert
+ BEFORE INSERT ON agency_run_artifacts
+ WHEN EXISTS(
+  SELECT 1 FROM agency_work_runs r
+  WHERE r.id=NEW.run_id AND (
+   (NEW.artifact_type='research_report' AND r.run_type!='research') OR
+   (NEW.artifact_type IN ('website','prospect_demo') AND r.run_type!='website') OR
+   (NEW.artifact_type='automation' AND r.run_type!='automation') OR
+   (NEW.artifact_type IN ('proposal','invoice','contract') AND r.run_type!='delivery')
+  )
+ )
+ BEGIN SELECT RAISE(ABORT,'artifact type must match the work run type'); END;
+ CREATE TRIGGER IF NOT EXISTS trg_agency_run_artifact_type_update
+ BEFORE UPDATE OF run_id,artifact_type ON agency_run_artifacts
+ WHEN EXISTS(
+  SELECT 1 FROM agency_work_runs r
+  WHERE r.id=NEW.run_id AND (
+   (NEW.artifact_type='research_report' AND r.run_type!='research') OR
+   (NEW.artifact_type IN ('website','prospect_demo') AND r.run_type!='website') OR
+   (NEW.artifact_type='automation' AND r.run_type!='automation') OR
+   (NEW.artifact_type IN ('proposal','invoice','contract') AND r.run_type!='delivery')
+  )
+ )
+ BEGIN SELECT RAISE(ABORT,'artifact type must match the work run type'); END;
  """)
  return d
 async def exists(d,t,i): return await (await d.execute(f"SELECT id FROM {t} WHERE id=?",(i,))).fetchone() is not None
