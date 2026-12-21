@@ -79,11 +79,14 @@ validated production release:
 - **Tests and documentation:** dedicated API tests and implementation notes
   have been added for the new agency modules.
 
-**Validation status (2026-12-21):** pull request #5's GitHub Actions
-matrix completed successfully on the latest branch commit. The six jobs cover
-Ubuntu, macOS and Windows with Python 3.11 and 3.12; the full pytest suite
-passed in all six jobs. On Linux and macOS, the installed-wheel packaging test
-and the Codex CLI surface test against localhost mocks also passed. This is
+**Validation status (2026-12-21):** commit
+`602b5b8412afd09e5cc235c646fff1bd8d1516c6` on pull request #5 passed the
+GitHub Actions matrix on Ubuntu, macOS and Windows with Python 3.11 and 3.12;
+the full pytest suite passed in all six jobs. On Linux and macOS, the
+installed-wheel packaging test and the Codex CLI surface test against
+localhost mocks also passed. Subsequent commits add decision-freshness checks
+at message queueing and the final sender gate; their full matrix is being
+re-run and must pass before this branch is considered validated. This is
 automated CI evidence, not a production certification: no real customer
 mailbox, live provider, production deployment, payment flow or real Ollama
 model call has been exercised. The GrapesJS/JSZip bundles are installed during
@@ -123,6 +126,14 @@ is the active foundation and reuses Sellbird's canonical `companies` records:
 
 The current scanner is a bounded structural multi-page audit, not a full
 Lighthouse/PageSpeed, browser-rendered accessibility or performance audit.
+
+The agency message workflow now requires the latest work-run qualification
+decision to be an affirmative score of at least 60 under the current rules.
+Queueing is blocked when newer evidence exists than that decision, and the
+same decision/evidence check is repeated immediately before sending. Human
+approval, verified recipient checks, STOP statuses and global suppression
+checks remain separate mandatory gates; qualification never sends a message
+by itself.
 
 Live discovery is available through Sellbird's existing
 `sellbird.collectors.discover` engine and dashboard endpoints
