@@ -193,7 +193,7 @@ def test_advanced_agency_api_rejects_invalid_records(client,advanced_env):
         "items":[{"description":"Work","unit_price_minor":100,"service_id":"missing"}],
     })
     assert missing.status_code==404
-    assert client.post("/api/agency/proposals",json={"client_id":"missing","title":"No client","items":[{"description":"Line","unit_price_minor":100}]}).status_code==404
+    assert client.post("/api/agency/proposals",json={"client_id":"missing","project_id":advanced_env["project_id"],"title":"No client","items":[{"description":"Line","unit_price_minor":100}]}).status_code==404
     assert client.post("/api/agency/onboarding",json={"client_id":"missing","title":"Orphan"}).status_code==404
     assert client.patch("/api/agency/milestones/missing",json={"status":"done"}).status_code==404
 
