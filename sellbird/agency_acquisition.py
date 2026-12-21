@@ -2484,6 +2484,33 @@ async def queue_run_message_for_human_approval(run_id: str, artifact_id: str):
             return JSONResponse({"error":"work run not found"},404)
         if run["status"] != "completed":
             return JSONResponse({"error":"a client message can only be queued after its work run is completed"},409)
+        # A completed work run is not itself permission to contact a prospect.
+        # Require the latest decision for this exact client operation to be an
+        # affirmative, current-rules recommendation, and ensure no newer
+        # evidence has appeared since that decision was recorded.
+        decision = await (await db.execute(
+            """SELECT decision,score,rules_version,created_at
+               FROM agency_lead_decisions
+               WHERE company_id=? AND work_run_id=?
+               ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (run["company_id"],run_id)
+        )).fetchone()
+        if not decision or decision["decision"] != "accept" or int(decision["score"] or 0) < 60:
+            return JSONResponse({"error":"a current affirmative lead decision is required before a client message can enter review"},409)
+        if decision["rules_version"] != LEAD_RULES_VERSION:
+            return JSONResponse({"error":"lead decision uses outdated rules; evaluate this work run again"},409)
+        latest_evidence = await (await db.execute(
+            """SELECT MAX(stamp) AS created_at FROM (
+                 SELECT observed_at AS stamp FROM agency_company_observations
+                  WHERE company_id=? AND work_run_id=?
+                 UNION ALL
+                 SELECT created_at AS stamp FROM agency_website_audits
+                  WHERE company_id=? AND work_run_id=?
+               ) WHERE stamp IS NOT NULL AND stamp!=''""",
+            (run["company_id"],run_id,run["company_id"],run_id)
+        )).fetchone()
+        if latest_evidence and latest_evidence["created_at"] and str(latest_evidence["created_at"]) > str(decision["created_at"]):
+            return JSONResponse({"error":"new evidence was added after the lead decision; evaluate this work run again before queueing"},409)
         artifact = await (await db.execute(
             """SELECT content_json FROM agency_run_artifacts
                WHERE id=? AND run_id=? AND client_id=? AND project_id=?
