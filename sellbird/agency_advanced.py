@@ -758,9 +758,13 @@ async def create_run_artifact(run_id:str,r:Request):
    return JSONResponse({"error":"artifacts cannot be added to a closed work run"},409)
   if artifact_type=="message":
    if content.get("recipient_prospect_id"):
+    try:
+     recipient_prospect_id=strict_id(content.get("recipient_prospect_id"),"recipient_prospect_id",required=True)
+    except ValueError as e:
+     return JSONResponse({"error":str(e)},400)
     prospect=await (await d.execute("""SELECT p.email FROM prospects p
      JOIN agency_clients c ON c.company_id=p.company_id
-     WHERE p.id=? AND c.id=?""",(clean(content.get("recipient_prospect_id"),64),run["client_id"]))).fetchone()
+     WHERE p.id=? AND c.id=?""",(recipient_prospect_id,run["client_id"]))).fetchone()
     if not prospect or str(prospect["email"] or "").strip().lower()!=content["recipient_email"].lower():
      return JSONResponse({"error":"message recipient prospect does not belong to this client or its email does not match"},400)
    for attachment_id in content.get("attachment_ids",[]):
