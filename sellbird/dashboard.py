@@ -1024,6 +1024,10 @@ async def create_agency_client(request: Request):
 async def update_agency_client(client_id: str, request: Request):
     """Update client lifecycle or internal notes. No external action is taken."""
     from sellbird.models.client import Client
+    try:
+        client_id = _strict_agency_identifier(client_id, "client_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     if not any(key in body for key in ("status", "notes")):
         return _refuse("Give a status or notes field to update.", 400)
@@ -1065,6 +1069,11 @@ async def get_agency_projects(client_id: str | None = None, status: str | None =
     if status is not None:
         try:
             status = Project.clean_status(status)
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
+    if client_id is not None:
+        try:
+            client_id = _strict_agency_identifier(client_id, "client_id")
         except ValueError as exc:
             return _refuse(str(exc), 400)
     state = _state()
@@ -1155,6 +1164,11 @@ async def get_agency_tasks(project_id: str | None = None, status: str | None = N
             status = AgencyTask.clean_status(status)
         except ValueError as exc:
             return _refuse(str(exc), 400)
+    if project_id is not None:
+        try:
+            project_id = _strict_agency_identifier(project_id, "project_id")
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     return await state.list_agency_tasks(project_id=project_id, status=status, limit=limit)
@@ -1236,6 +1250,11 @@ async def update_agency_task(task_id: str, request: Request):
 @app.get("/api/agency/websites")
 async def get_agency_websites(project_id: str | None = None, limit: int = 100):
     """List local website drafts; this route never publishes or contacts anyone."""
+    if project_id is not None:
+        try:
+            project_id = _strict_agency_identifier(project_id, "project_id")
+        except ValueError as exc:
+            return _refuse(str(exc), 400)
     state = _state()
     await state.init_db()
     return await state.list_websites(project_id=project_id, limit=limit)
