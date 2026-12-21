@@ -4,6 +4,7 @@ These records are bookkeeping aids only: no invoices are sent and no payments
 are collected or initiated by this module.
 """
 import json
+import re
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -34,6 +35,19 @@ def _now():
 
 def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
+
+
+def _strict_id(value, field, *, required=False):
+    """Validate opaque ownership IDs without trimming or truncating them."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a string of at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
 
 
 def _date(value):
@@ -205,13 +219,13 @@ async def list_invoices(client_id: str = "", project_id: str = "", status: str =
 @router.post("/invoices")
 async def create_invoice(request: Request):
     payload = await request.json()
-    client_id = _clean(payload.get("client_id"), 64)
-    project_id = _clean(payload.get("project_id"), 64)
-    proposal_id = _clean(payload.get("proposal_id"), 64)
     title = _clean(payload.get("title"), 180)
     currency = _clean(payload.get("currency", "USD"), 3).upper()
     try:
-        if not client_id or not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+        client_id = _strict_id(payload.get("client_id"), "client_id", required=True)
+        project_id = _strict_id(payload.get("project_id"), "project_id", required=True)
+        proposal_id = _strict_id(payload.get("proposal_id"), "proposal_id")
+        if not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise ValueError("client, title and a three-letter currency are required")
         items, subtotal = _normalize_items(payload.get("items"))
         tax_minor = _minor(payload.get("tax_amount", "0"))
