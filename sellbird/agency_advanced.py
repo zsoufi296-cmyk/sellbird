@@ -911,9 +911,16 @@ async def _create_research_report_for_completion(d, run):
  init_db=await acquisition._db()
  await init_db.close()
 
+ client=await (await d.execute(
+  "SELECT company_id FROM agency_clients WHERE id=?",
+  (run["client_id"],)
+ )).fetchone()
+ if not client:
+  raise ValueError("research client record is missing")
+ company_id=client["company_id"]
  company=await (await d.execute(
   "SELECT id,name,domain,website,industry,company_size,location FROM companies WHERE id=?",
-  (run["company_id"],)
+  (company_id,)
  )).fetchone()
  if not company:
   raise ValueError("research company record is missing")
@@ -923,13 +930,13 @@ async def _create_research_report_for_completion(d, run):
      FROM agency_company_observations
      WHERE company_id=? AND work_run_id=?
      ORDER BY observed_at DESC""",
-  (run["company_id"],run["id"])
+  (company_id,run["id"])
  )).fetchall()
  audit=await (await d.execute(
   """SELECT website,findings_json,created_at FROM agency_website_audits
      WHERE company_id=? AND work_run_id=?
      ORDER BY created_at DESC LIMIT 1""",
-  (run["company_id"],run["id"])
+  (company_id,run["id"])
  )).fetchone()
  brief=ResearchAgent.build_brief(
   dict(company),[dict(row) for row in observations],
@@ -937,7 +944,7 @@ async def _create_research_report_for_completion(d, run):
  )
  version_row=await (await d.execute(
   "SELECT COALESCE(MAX(version),0)+1 FROM agency_research_briefs WHERE company_id=?",
-  (run["company_id"],)
+  (company_id,)
  )).fetchone()
  version=int(version_row[0])
  brief_id=ident()
@@ -946,7 +953,7 @@ async def _create_research_report_for_completion(d, run):
   """INSERT INTO agency_research_briefs
      (id,company_id,version,brief_json,created_at,work_run_id)
      VALUES(?,?,?,?,?,?)""",
-  (brief_id,run["company_id"],version,json.dumps(brief,ensure_ascii=False),stamp,run["id"])
+  (brief_id,company_id,version,json.dumps(brief,ensure_ascii=False),stamp,run["id"])
  )
  artifact_content=json.dumps({
   "research_brief_id":brief_id,"version":version,"brief":brief,
