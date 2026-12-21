@@ -725,18 +725,30 @@ async def import_global_leads(request: Request):
             if domain:
                 by_domain = batch_by_domain.get(domain)
                 if by_domain is None:
-                    by_domain = await (await db.execute(
+                    domain_matches = await (await db.execute(
                         "SELECT id,domain,external_id FROM companies "
-                        "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? LIMIT 1",
+                        "WHERE lower(CASE WHEN lower(domain) LIKE 'www.%' THEN substr(domain,5) ELSE domain END)=? "
+                        "ORDER BY rowid LIMIT 2",
                         (domain,)
-                    )).fetchone()
+                    )).fetchall()
+                    if len(domain_matches) > 1:
+                        raise ValueError(
+                            "multiple existing companies share this domain; resolve the duplicate records before importing"
+                        )
+                    by_domain = domain_matches[0] if domain_matches else None
             by_external_id = None
             if external_id:
                 by_external_id = batch_by_external_id.get(external_id)
                 if by_external_id is None:
-                    by_external_id = await (await db.execute(
-                        "SELECT id,domain,external_id FROM companies WHERE external_id=? LIMIT 1", (external_id,)
-                    )).fetchone()
+                    external_matches = await (await db.execute(
+                        "SELECT id,domain,external_id FROM companies WHERE external_id=? ORDER BY rowid LIMIT 2",
+                        (external_id,)
+                    )).fetchall()
+                    if len(external_matches) > 1:
+                        raise ValueError(
+                            "multiple existing companies share this provider external_id; resolve the duplicate records before importing"
+                        )
+                    by_external_id = external_matches[0] if external_matches else None
             if by_domain and by_external_id and by_domain["id"] != by_external_id["id"]:
                 raise ValueError("domain and external_id identify different existing companies")
             if by_domain and external_id and by_domain["external_id"] and by_domain["external_id"] != external_id:
