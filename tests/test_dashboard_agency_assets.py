@@ -187,3 +187,12 @@ def test_asset_upload_rejects_unsupported_or_mislabelled_files(client, asset_env
         "project_id": asset_env["project_id"],
     }, files={"file": ("large.pdf", b"%PDF-" + b"x" * (8 * 1024 * 1024 + 1), "application/pdf")})
     assert oversized.status_code == 413
+
+
+def test_asset_upload_rejects_overlong_ownership_identifiers(client, asset_env):
+    response = client.post("/api/agency/assets", data={
+        "client_id": asset_env["client_id"] + "x" * 64,
+        "project_id": asset_env["project_id"],
+    }, files={"file": ("brand-logo.png", PNG, "image/png")})
+    assert response.status_code == 400
+    assert "client_id" in response.json()["message"]
