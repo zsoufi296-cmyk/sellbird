@@ -352,6 +352,12 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    bad_record_id=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"website","record_id":"w"*65,
+    })
+    assert bad_record_id.status_code==400
+    assert "record_id" in bad_record_id.json()["error"]
+
     connection=sqlite3.connect(advanced.DB)
     try:
         company_id=connection.execute(
