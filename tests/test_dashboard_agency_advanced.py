@@ -1062,8 +1062,14 @@ def test_research_work_runs_keep_observations_audits_and_reports_isolated(client
     run_b=create_run(advanced_env["client_id"],advanced_env["project_id"],assignment_b,"Research B")
     other_run=create_run(advanced_env["other_client_id"],advanced_env["other_project_id"],other_assignment,"Other client research")
     company_a=advanced_env["company_id"]
-    company_b=client.get("/api/agency/clients").json()["items"]
-    other_company=next(item["company_id"] for item in company_b if item["id"]==advanced_env["other_client_id"])
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        other_company=connection.execute(
+            "SELECT company_id FROM agency_clients WHERE id=?",
+            (advanced_env["other_client_id"],),
+        ).fetchone()[0]
+    finally:
+        connection.close()
 
     def add_evidence(company_id,run_id,token):
         observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
