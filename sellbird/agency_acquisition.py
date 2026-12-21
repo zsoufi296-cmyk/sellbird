@@ -696,12 +696,14 @@ async def import_global_leads(request: Request):
         await db.execute("BEGIN IMMEDIATE")
         if work_run_id:
             work_run = await (await db.execute(
-                "SELECT id,client_id,project_id,client_service_id,service_id,status FROM agency_work_runs WHERE id=?", (work_run_id,)
+                "SELECT id,client_id,project_id,client_service_id,service_id,run_type,status FROM agency_work_runs WHERE id=?", (work_run_id,)
             )).fetchone()
             if not work_run:
                 return JSONResponse({"error":"work run not found"},404)
             if work_run["status"] not in {"created","running"}:
                 return JSONResponse({"error":"work run is closed; discovery results cannot be added"},409)
+            if work_run["run_type"] != "research":
+                return JSONResponse({"error":"lead discovery reports can only be attached to research work runs"},409)
         await db.execute(
             "INSERT INTO agency_discovery_runs(id,source,query,work_run_id,status,records_seen,started_at,completed_at) "
             "VALUES(?,?,?,?,'running',?,?,?)",
@@ -932,6 +934,8 @@ async def build_company_research_brief(company_id: str, work_run_id: str = ""):
             return run
         if run and run["status"] not in {"created", "running"}:
             return JSONResponse({"error":"work run is closed; its research brief cannot be changed"},409)
+        if run and run["run_type"] != "research":
+            return JSONResponse({"error":"research briefs require a research work run"},409)
         company = await (await db.execute(
             """SELECT id,name,domain,website,industry,company_size,location
                FROM companies WHERE id=?""",
