@@ -556,7 +556,7 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     assert "Run two private finding" in [item["value"] for item in second_brief["verified_facts"]]
     assert "Run one private finding" not in [item["value"] for item in second_brief["verified_facts"]]
 
-    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==3
+    assert client.get("/api/agency/work-runs?client_id="+advanced_env["client_id"]).json()["total"]==4
     assert client.get("/api/agency/work-runs?client_id="+advanced_env["other_client_id"]).json()["total"]==0
 
     uploaded=client.post("/api/agency/assets",data={
