@@ -1081,7 +1081,7 @@ def test_research_work_runs_keep_observations_audits_and_reports_isolated(client
         audit=client.post(f"/api/agency/leads/{company_id}/audits",json={
             "website":"https://"+("acme.example" if company_id==company_a else "other.example"),
             "summary":token+" audit summary",
-            "findings":[{"category":"content","severity":"medium","title":token+" audit finding","detail":"Run-specific evidence"}],
+            "findings":[{"category":"content","severity":"warning","title":token+" audit finding","detail":token+" audit detail"}],
             "evidence":[{"url":"https://example.com/evidence","description":token}],
             "work_run_id":run_id,
         })
