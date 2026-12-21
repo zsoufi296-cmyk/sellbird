@@ -406,6 +406,24 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     })
     assert wrong_delivery_report.status_code==400
 
+    # The database itself rejects the same mismatch, even if an API check is bypassed.
+    connection=sqlite3.connect(advanced.DB)
+    try:
+        run_scope=connection.execute(
+            "SELECT client_id,project_id,client_service_id,service_id FROM agency_work_runs WHERE id=?",
+            (delivery_id,),
+        ).fetchone()
+        with pytest.raises(sqlite3.IntegrityError,match="artifact type must match the work run type"):
+            connection.execute(
+                """INSERT INTO agency_run_artifacts
+                   (id,run_id,client_id,project_id,client_service_id,service_id,
+                    artifact_type,artifact_key,record_id,content_json,created_at)
+                   VALUES(?,?,?,?,?,?,'research_report','wrong-type','','{}','2026-12-21T00:00:00')""",
+                ("wrong-type-artifact",delivery_id,*run_scope),
+            )
+    finally:
+        connection.close()
+
     # Work-run ownership and operation identity cannot be rewritten directly in SQLite.
     connection=sqlite3.connect(advanced.DB)
     try:
