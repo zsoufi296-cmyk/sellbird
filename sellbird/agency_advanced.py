@@ -601,6 +601,15 @@ async def update_contract(contract_id:str,r:Request):
 # output is attached to the exact client, project, service assignment and run.
 _RUN_TYPES={"research","website","automation","delivery","other"}
 _ARTIFACT_TYPES={"research_report","website","prospect_demo","proposal","invoice","contract","message","attachment","automation","other"}
+_ARTIFACT_RUN_TYPES={
+ "research_report":{"research"},
+ "website":{"website"},
+ "prospect_demo":{"website"},
+ "automation":{"automation"},
+ "proposal":{"delivery"},
+ "invoice":{"delivery"},
+ "contract":{"delivery"},
+}
 _EMAIL_RE=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:[.][A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
 
 
@@ -820,6 +829,10 @@ async def create_run_artifact(run_id:str,r:Request):
      (attachment_id,run_id,run["client_id"],run["project_id"],run["client_service_id"],run["service_id"]))).fetchone()
     if not attachment:
      return JSONResponse({"error":"every message attachment must be an attachment artifact from this exact run"},400)
+  allowed_run_types=_ARTIFACT_RUN_TYPES.get(artifact_type)
+  if allowed_run_types and run["run_type"] not in allowed_run_types:
+   expected=", ".join(sorted(allowed_run_types))
+   return JSONResponse({"error":f"{artifact_type} artifacts require a {expected} work run"},400)
   valid,reason=await _validate_run_record(d,run,artifact_type,record_id)
   if not valid:
    status_code=409 if "already linked to a different work run" in reason else 400
