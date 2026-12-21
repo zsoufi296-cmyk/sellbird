@@ -203,6 +203,29 @@ def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(cli
     leads=client.get("/api/agency/leads?q=Independent%20Local%20Advisory").json()["items"]
     assert len(leads)==1
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("name", "N" * 181),
+        ("location", "L" * 181),
+        ("website", "https://" + "a" * 2042),
+        ("domain", "d" * 2049),
+        ("external_id", "x" * 241),
+    ],
+)
+def test_import_rejects_overlong_identity_fields_without_truncation(client, field, value):
+    response = client.post(
+        "/api/agency/leads/import",
+        json={"source": "strict-identity-test", "leads": [{"name": "Identity Test", field: value}]},
+    )
+    assert response.status_code == 400
+    assert field in response.json()["error"] or (
+        field == "name" and "company name" in response.json()["error"]
+    )
+    leads = client.get("/api/agency/leads?q=Identity%20Test").json()["items"]
+    assert leads == []
+
+
 def test_import_rejects_ambiguous_identityless_companies_without_location(client):
     response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
         {"name":"Unlocated Advisory Group"},
