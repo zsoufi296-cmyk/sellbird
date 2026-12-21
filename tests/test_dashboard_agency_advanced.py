@@ -386,6 +386,26 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
     second_id=second.json()["run"]["id"]
     assert first_id!=second_id
 
+    # Artifact categories must match the kind of operation, not merely its client/project.
+    wrong_report=client.post(f"/api/agency/work-runs/{first_id}/artifacts",json={
+        "artifact_type":"automation","record_id":"",
+        "content":{"summary":"This is not an automation run."},
+    })
+    assert wrong_report.status_code==400
+    delivery=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "client_service_id":assignment_a_id,
+        "run_type":"delivery","title":"Commercial delivery operation",
+    })
+    assert delivery.status_code==200
+    delivery_id=delivery.json()["run"]["id"]
+    wrong_delivery_report=client.post(f"/api/agency/work-runs/{delivery_id}/artifacts",json={
+        "artifact_type":"research_report","record_id":"",
+        "content":{"summary":"Wrong operation type."},
+    })
+    assert wrong_delivery_report.status_code==400
+
     # Work-run ownership and operation identity cannot be rewritten directly in SQLite.
     connection=sqlite3.connect(advanced.DB)
     try:
