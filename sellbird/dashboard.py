@@ -993,9 +993,13 @@ async def create_agency_client(request: Request):
     """Add an existing company to the agency client workspace. No outreach."""
     from sellbird.models.client import Client
     body = await _json_body(request)
-    company_id = str(body.get("company_id") or "").strip()
-    if not company_id:
-        return _refuse("company_id is required.", 400)
+    raw_company_id = body.get("company_id")
+    if not isinstance(raw_company_id, str) or not raw_company_id:
+        return _refuse("company_id is required and must be a string.", 400)
+    if (len(raw_company_id) > 64 or raw_company_id != raw_company_id.strip()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", raw_company_id)):
+        return _refuse("company_id must be a valid, unmodified identifier of at most 64 characters.", 400)
+    company_id = raw_company_id
     try:
         client = Client(company_id=company_id,
                         status=body.get("status", "lead"),
