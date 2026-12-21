@@ -2068,19 +2068,3 @@ def test_agency_routes_reject_malformed_work_run_ids(client, acquisition_env, ba
         "work_run_id": bad_id,
     })
     assert audit.status_code == 400
-
-
-def test_research_brief_rejects_non_research_work_run(client, acquisition_env):
-    company_id = acquisition_env["company_id"]
-    created = client.post("/api/agency/work-runs", json={
-        "client_id": "missing-client",
-        "project_id": "missing-project",
-        "client_service_id": "missing-assignment",
-        "run_type": "website",
-        "title": "Website work",
-    })
-    # The API validates ownership before the work-run type; invalid ownership
-    # must not create a run that could be used to bypass research isolation.
-    assert created.status_code in {400, 404}
-    response = client.post(f"/api/agency/leads/{company_id}/research?work_run_id=not-a-run")
-    assert response.status_code == 404

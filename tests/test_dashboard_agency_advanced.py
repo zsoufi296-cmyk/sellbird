@@ -60,6 +60,8 @@ def advanced_env(tmp_path,monkeypatch):
     database=tmp_path/"data"/"sellbird.db"
     monkeypatch.setattr(dash,"DB_PATH",database)
     monkeypatch.setattr(advanced,"DB",database)
+    monkeypatch.setattr(acquisition,"DB",database)
+    monkeypatch.setattr(acquisition,"_DEFAULT_DB",database)
     monkeypatch.setattr(assets,"DB",database)
     monkeypatch.setattr(demos,"DB",database)
     dash.token_store.configure(tmp_path/"data"/"dashboard-token")
@@ -992,3 +994,38 @@ def test_agency_list_filters_reject_overlong_ownership_identifiers(client, advan
                       + "&project_id=" + oversized).status_code == 400
     assert client.get("/api/agency/work-runs?client_id=" + client_id
                       + "&client_service_id=" + oversized).status_code == 400
+
+
+def test_research_brief_and_discovery_report_require_research_run_type(client,advanced_env):
+    service=client.post("/api/agency/services",json={
+        "name":"Research and website service","category":"Research","price_minor":10000,"currency":"USD"
+    })
+    assert service.status_code==200
+    assignment=client.post("/api/agency/client-services",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "service_id":service.json()["item"]["id"],
+    })
+    assert assignment.status_code==200
+    assignment_id=assignment.json()["item"]["id"]
+    website_run=client.post("/api/agency/work-runs",json={
+        "client_id":advanced_env["client_id"],
+        "project_id":advanced_env["project_id"],
+        "client_service_id":assignment_id,
+        "run_type":"website","title":"Website delivery",
+    })
+    assert website_run.status_code==200
+    run_id=website_run.json()["run"]["id"]
+    company_id=advanced_env["company_id"]
+
+    brief=client.post(f"/api/agency/leads/{company_id}/research?work_run_id={run_id}")
+    assert brief.status_code==409
+    assert "research work run" in brief.json()["error"]
+
+    imported=client.post("/api/agency/leads/import",json={
+        "work_run_id":run_id,
+        "source":"test",
+        "leads":[{"name":"Isolated Test Company","website":"https://isolated.example"}],
+    })
+    assert imported.status_code==409
+    assert "research work runs" in imported.json()["error"]
