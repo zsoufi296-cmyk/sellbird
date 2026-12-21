@@ -77,8 +77,8 @@ def advanced_env(tmp_path,monkeypatch):
         other_company=await state.add_company(Company(name="Other Client",domain="other.example"))
         other_client_id=await state.add_client(Client(company_id=other_company,status="active"))
         other_project_id=await state.add_project(Project(client_id=other_client_id,name="Other project"))
-        return client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id
-    client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id=asyncio.run(seed())
+        return company,client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id
+    company,client_id,project_id,second_project_id,other_client_id,other_project_id,prospect_id=asyncio.run(seed())
     return {"token":dash.token_store.get(),"company_id":company,"client_id":client_id,"project_id":project_id,
             "second_project_id":second_project_id,"other_client_id":other_client_id,
             "other_project_id":other_project_id,"prospect_id":prospect_id}
