@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from sellbird.paths import PROJECT_ROOT
 from sellbird.agency_storage import resolve_database_path
+from sellbird.agency_artifact_linking import link_commercial_record, validate_work_run_id
 
 DB = PROJECT_ROOT / "data" / "sellbird.db"
 _DEFAULT_DB = DB
@@ -230,6 +231,7 @@ async def create_invoice(request: Request):
         client_id = _strict_id(payload.get("client_id"), "client_id", required=True)
         project_id = _strict_id(payload.get("project_id"), "project_id", required=True)
         proposal_id = _strict_id(payload.get("proposal_id"), "proposal_id")
+        work_run_id = validate_work_run_id(payload.get("work_run_id"))
         if not title or len(currency) != 3 or not currency.isascii() or not currency.isalpha():
             raise ValueError("client, title and a three-letter currency are required")
         items, subtotal = _normalize_items(payload.get("items"))
@@ -277,6 +279,7 @@ async def create_invoice(request: Request):
 
         invoice_id = _id()
         stamp = _now()
+        await db.execute("BEGIN IMMEDIATE")
         invoice_number = "DRAFT-" + datetime.now(timezone.utc).strftime("%Y%m%d") + "-" + invoice_id[:6].upper()
         await db.execute(
             """INSERT INTO agency_invoices
@@ -288,13 +291,20 @@ async def create_invoice(request: Request):
              subtotal + tax_minor, json.dumps(items), issue_date, due_date,
              _clean(payload.get("notes"), 5000), stamp, stamp)
         )
+        if work_run_id:
+            await link_commercial_record(db, work_run_id=work_run_id, client_id=client_id,
+                                         project_id=project_id, artifact_type="invoice", record_id=invoice_id)
         await db.commit()
         return {
             "id": invoice_id, "invoice_number": invoice_number, "status": "draft",
+            "work_run_id": work_run_id or None,
             "currency": currency, "subtotal_minor": subtotal,
             "tax_minor": tax_minor, "total_minor": subtotal + tax_minor,
             "message": "Saved as an internal draft. Nothing was sent and no payment was requested."
         }
+    except (ValueError, aiosqlite.IntegrityError) as exc:
+        await db.rollback()
+        return JSONResponse({"error": str(exc)}, 400)
     finally:
         await db.close()
 
