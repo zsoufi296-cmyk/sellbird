@@ -634,10 +634,11 @@
   <section class="sec">
     <h2>Draft proposals / quotations</h2>
     <div class="form-row">
-      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client" onchange="refreshAgencyProposalProjectOptions()"><option value="">Choose a client…</option></select></div>
-      <div class="form-group"><label class="form-label" for="proposal-project">Project (required)</label><select class="form-input" id="proposal-project"><option value="">Choose a project…</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-client">Client</label><select class="form-input" id="proposal-client" onchange="refreshAgencyProposalProjectOptions();loadAgencyCommercialRuns('proposal')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="proposal-project">Project (required)</label><select class="form-input" id="proposal-project" onchange="loadAgencyCommercialRuns('proposal')"><option value="">Choose a project…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="proposal-title">Proposal title</label><input class="form-input" id="proposal-title" maxlength="180" placeholder="Website build proposal"></div>
     </div>
+    <div class="form-group"><label class="form-label" for="proposal-work-run">Link to work operation (optional)</label><select class="form-input" id="proposal-work-run"><option value="">No work run — standalone draft</option></select></div>
     <div id="proposal-lines">
       <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
         <div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Website design and development"></div>
@@ -663,10 +664,11 @@
     <h2>Invoice drafts</h2>
     <p class="muted">Internal bookkeeping only. Saving or changing a status never sends an invoice or collects payment.</p>
     <div class="form-row">
-      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client" required onchange="refreshAgencyInvoiceProjectOptions()"><option value="">Choose a client…</option></select></div>
-      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (required)</label><select class="form-input" id="invoice-project" required><option value="">Choose a client first…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-client">Client</label><select class="form-input" id="invoice-client" required onchange="refreshAgencyInvoiceProjectOptions();loadAgencyCommercialRuns('invoice')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group" style="flex:2"><label class="form-label" for="invoice-project">Project (required)</label><select class="form-input" id="invoice-project" required onchange="loadAgencyCommercialRuns('invoice')"><option value="">Choose a client first…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="invoice-title">Invoice title</label><input class="form-input" id="invoice-title" maxlength="180" placeholder="Website delivery"></div>
     </div>
+    <div class="form-group"><label class="form-label" for="invoice-work-run">Link to work operation (optional)</label><select class="form-input" id="invoice-work-run"><option value="">No work run — standalone draft</option></select></div>
     <div id="invoice-lines">
       <div class="form-row agency-line-row" style="align-items:end;margin:8px 0">
         <div class="form-group" style="flex:3"><label class="form-label">Description</label><input class="form-input" data-line-description maxlength="500" placeholder="Design and development"></div>
@@ -687,11 +689,12 @@
     <h2>Internal contracts</h2>
     <p class="muted">Create and track contract records locally. Acceptance is recorded manually; this is not an e-signature service and nothing is sent to a client.</p>
     <div class="form-row">
-      <div class="form-group"><label class="form-label" for="contract-client">Client</label><select class="form-input" id="contract-client" required onchange="refreshAgencyContractProjectOptions()"><option value="">Choose a client…</option></select></div>
-      <div class="form-group"><label class="form-label" for="contract-project">Project (required)</label><select class="form-input" id="contract-project" required><option value="">Choose a client first…</option></select></div>
+      <div class="form-group"><label class="form-label" for="contract-client">Client</label><select class="form-input" id="contract-client" required onchange="refreshAgencyContractProjectOptions();loadAgencyCommercialRuns('contract')"><option value="">Choose a client…</option></select></div>
+      <div class="form-group"><label class="form-label" for="contract-project">Project (required)</label><select class="form-input" id="contract-project" required onchange="loadAgencyCommercialRuns('contract')"><option value="">Choose a client first…</option></select></div>
       <div class="form-group" style="flex:2"><label class="form-label" for="contract-title">Contract title</label><input class="form-input" id="contract-title" maxlength="180" placeholder="Website services agreement"></div>
       <div class="form-group"><label class="form-label" for="contract-amount">Amount (USD)</label><input class="form-input" id="contract-amount" type="number" min="0" step="0.01" placeholder="4500"></div>
     </div>
+    <div class="form-group"><label class="form-label" for="contract-work-run">Link to work operation (optional)</label><select class="form-input" id="contract-work-run"><option value="">No work run — standalone draft</option></select></div>
     <div class="form-group"><label class="form-label" for="contract-terms">Scope and terms</label><textarea class="form-input" id="contract-terms" maxlength="20000" rows="3" placeholder="Scope, deliverables, payment schedule and responsibilities"></textarea></div>
     <button class="btn btn-primary" id="contract-add" type="button" onclick="addAgencyContract()">Save contract draft</button>
     <div id="agency-contracts-list" style="margin-top:14px"></div>
