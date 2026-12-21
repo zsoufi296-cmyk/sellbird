@@ -176,6 +176,22 @@ def test_import_does_not_merge_different_domains_by_name_and_location(client):
     assert {item["domain"] for item in leads}=={"regional-one.example","regional-two.example"}
 
 
+def test_import_rejects_unidentified_duplicate_of_domain_company(client):
+    seeded=client.post("/api/agency/leads/import",json={"source":"seed","leads":[
+        {"name":"Regional Advisory Group","website":"https://regional-advisory.example","location":"Leeds"},
+    ]})
+    assert seeded.status_code==200 and seeded.json()["added"]==1
+
+    ambiguous=client.post("/api/agency/leads/import",json={"source":"directory","leads":[
+        {"name":"Regional Advisory Group","location":"Leeds"},
+    ]})
+    assert ambiguous.status_code==400
+    assert "provide the matching domain" in ambiguous.json()["error"]
+    leads=client.get("/api/agency/leads?q=Regional%20Advisory%20Group").json()["items"]
+    assert len(leads)==1
+    assert leads[0]["domain"]=="regional-advisory.example"
+
+
 def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(client):
     response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
         {"name":"Independent Local Advisory","location":"Bristol"},
