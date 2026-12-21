@@ -1,4 +1,5 @@
 """Internal agency appointment planning; no external calendar or booking side effects."""
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -38,7 +39,7 @@ def _strict_id(value, field, *, required=False):
         return ""
     if (not isinstance(value, str) or len(value) > 64
             or value != value.strip()
-            or not __import__("re").fullmatch(r"[A-Za-z0-9_-]{1,64}", value)):
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)):
         raise ValueError(f"{field} must be an unmodified identifier of at most 64 characters")
     return value
 
