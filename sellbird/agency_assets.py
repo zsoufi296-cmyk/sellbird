@@ -1,6 +1,7 @@
 """Client-scoped local asset library with strict file validation."""
 import hashlib
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -40,6 +41,19 @@ def _now():
 
 def _clean(value, limit=180):
     return str(value or "").strip()[:limit]
+
+
+def _strict_id(value, field, *, required=False):
+    """Validate opaque ownership IDs without trimming or truncating them."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a string of at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
 
 
 async def _db():
@@ -141,8 +155,11 @@ async def upload_asset(request: Request):
         form = await request.form()
     except Exception:
         return JSONResponse({"success": False, "message": "Send a multipart form with client_id and file."}, 400)
-    client_id = _clean(form.get("client_id"), 64)
-    project_id = _clean(form.get("project_id"), 64)
+    try:
+        client_id = _strict_id(form.get("client_id"), "client_id", required=True)
+        project_id = _strict_id(form.get("project_id"), "project_id", required=True)
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, 400)
     upload = form.get("file")
     if not client_id or not project_id or upload is None or not hasattr(upload, "read"):
         return JSONResponse({"success": False, "message": "client_id, project_id and a file are required."}, 400)
