@@ -738,21 +738,32 @@ async def import_global_leads(request: Request):
             # provider IDs. The in-batch map contains only identity-less rows.
             name_fallback_key = (name.casefold(), location.casefold())
             matched_name_fallback = False
-            if not existing:
+            if not existing and location:
                 existing = batch_by_name_location.get(name_fallback_key)
                 matched_name_fallback = bool(existing)
-            if not existing:
-                # Exact name + exact location (including both locations being
-                # blank) is a conservative fallback only for identity-less
-                # records. Never merge rows that already have a domain/provider ID.
+            if not existing and location:
+                # Name + a non-empty exact location can enrich an identity-less
+                # row. Rows with stronger identifiers are never merged here.
                 existing = await (await db.execute(
                     "SELECT id,domain,external_id FROM companies "
                     "WHERE lower(trim(name))=lower(trim(?)) "
-                    "AND lower(trim(COALESCE(location,'')))=lower(trim(?)) "
+                    "AND lower(trim(location))=lower(trim(?)) "
                     "AND COALESCE(domain,'')='' AND COALESCE(external_id,'')='' "
                     "ORDER BY rowid LIMIT 1", (name, location)
                 )).fetchone()
                 matched_name_fallback = bool(existing)
+            if not existing and not location:
+                # A name alone is not a safe identity. Refuse ambiguous imports
+                # rather than silently creating duplicates or merging distinct firms.
+                same_name = await (await db.execute(
+                    "SELECT id FROM companies WHERE lower(trim(name))=lower(trim(?)) "
+                    "ORDER BY rowid LIMIT 1", (name,)
+                )).fetchone()
+                if same_name:
+                    raise ValueError(
+                        "company name already exists; provide a domain, provider external_id, "
+                        "or non-empty location to safely identify it"
+                    )
 
             description = _clean(record.get("description"), 2000)
             phone = _clean(record.get("phone"), 80)
@@ -800,7 +811,7 @@ async def import_global_leads(request: Request):
                 batch_by_external_id[external_id] = identity_row
             if matched_name_fallback and (domain or external_id):
                 batch_by_name_location.pop(name_fallback_key, None)
-            if not domain and not external_id:
+            if not domain and not external_id and location:
                 batch_by_name_location[name_fallback_key] = identity_row
             discovered_companies.append({
                 "company_id":company_id,"name":name,"domain":domain,"website":website,
