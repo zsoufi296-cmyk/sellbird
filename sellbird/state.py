@@ -2893,6 +2893,12 @@ class StateManager:
                     return False, "recipient email is no longer verified"
                 if str(prospect["status"] or "").strip().lower() in {"replied","opted_out","lost","meeting","closed"}:
                     return False, "recipient has a stop-contact status"
+                # Suppressions can be added after an item entered pending_review
+                # or even after approval. Re-check the address and its parent
+                # domains at the final send gate, not only during queueing.
+                suppression = await self.is_suppressed(str(item.get("to_email") or ""))
+                if suppression:
+                    return False, f"recipient is globally suppressed ({suppression})"
                 return True, ""
         except Exception as exc:
             logging.getLogger(__name__).warning(
