@@ -91,6 +91,46 @@ def test_agency_client_api_rejects_invalid_and_missing_data(client, client_env):
     assert client.patch("/api/agency/clients/missing", json={}).status_code == 400
 
 
+def test_agency_project_task_and_website_apis_reject_malformed_scope_ids(client, client_env):
+    created = client.post("/api/agency/clients", json={
+        "company_id": client_env["company_id"],
+    })
+    assert created.status_code == 201
+    client_id = created.json()["client"]["id"]
+
+    bad_project = client.post("/api/agency/projects", json={
+        "client_id": client_id + "x" * 64,
+        "name": "Must reject malformed client scope",
+    })
+    assert bad_project.status_code == 400
+
+    project = client.post("/api/agency/projects", json={
+        "client_id": client_id,
+        "name": "Valid project",
+    })
+    assert project.status_code == 201
+    project_id = project.json()["project"]["id"]
+
+    bad_task = client.post("/api/agency/tasks", json={
+        "project_id": project_id + "x" * 64,
+        "title": "Must reject malformed project scope",
+    })
+    assert bad_task.status_code == 400
+
+    bad_website = client.post("/api/agency/websites", json={
+        "project_id": project_id + "x" * 64,
+        "name": "Must reject malformed project scope",
+        "slug": "bad-scope",
+        "project_data": {"pages": []},
+    })
+    assert bad_website.status_code == 400
+
+    bad_patch = client.patch(f"/api/agency/projects/{project_id}{'x' * 64}", json={
+        "notes": "Must not match a truncated project ID",
+    })
+    assert bad_patch.status_code == 400
+
+
 def test_agency_client_api_requires_dashboard_token(client_env):
     with TestClient(dash.app, base_url=ORIGIN) as locked:
         response = locked.get("/api/agency/clients")
