@@ -1044,6 +1044,16 @@ async def update_agency_client(client_id: str, request: Request):
     return {"success": True, "client": record}
 
 
+def _strict_agency_identifier(value, field: str) -> str:
+    """Reject malformed workspace IDs instead of trimming or coercing identity."""
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} is required and must be a string.")
+    if (len(value) > 64 or value != value.strip()
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)):
+        raise ValueError(f"{field} must be a valid, unmodified identifier of at most 64 characters.")
+    return value
+
+
 # ── Agency delivery projects ──
 
 
@@ -1068,8 +1078,9 @@ async def create_agency_project(request: Request):
     from sellbird.models.project import Project
     body = await _json_body(request)
     try:
+        client_id = _strict_agency_identifier(body.get("client_id"), "client_id")
         project = Project(
-            client_id=str(body.get("client_id") or "").strip(),
+            client_id=client_id,
             name=str(body.get("name") or ""),
             description=str(body.get("description") or "")[:8000],
             status=body.get("status", "planning"),
@@ -1095,6 +1106,10 @@ async def create_agency_project(request: Request):
 async def update_agency_project(project_id: str, request: Request):
     """Update project progress or internal delivery notes; no external action."""
     from sellbird.models.project import Project
+    try:
+        project_id = _strict_agency_identifier(project_id, "project_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     allowed = ("status", "description", "due_date", "notes")
     if not any(key in body for key in allowed):
@@ -1151,8 +1166,9 @@ async def create_agency_task(request: Request):
     from sellbird.models.task import AgencyTask
     body = await _json_body(request)
     try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
         task = AgencyTask(
-            project_id=str(body.get("project_id") or "").strip(),
+            project_id=project_id,
             title=str(body.get("title") or ""),
             description=str(body.get("description") or "")[:8000],
             status=body.get("status", "todo"),
@@ -1179,6 +1195,10 @@ async def create_agency_task(request: Request):
 async def update_agency_task(task_id: str, request: Request):
     """Update internal task progress; no external action is performed."""
     from sellbird.models.task import AgencyTask
+    try:
+        task_id = _strict_agency_identifier(task_id, "task_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     body = await _json_body(request)
     allowed = ("title", "description", "status", "priority", "due_date", "assigned_to", "notes")
     if not any(key in body for key in allowed):
@@ -1227,8 +1247,9 @@ async def create_agency_website(request: Request):
     from sellbird.models.website import Website, WebsiteVersion
     body = await _json_body(request)
     try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
         website = Website(
-            project_id=str(body.get("project_id") or "").strip(),
+            project_id=project_id,
             name=str(body.get("name") or ""),
             slug=str(body.get("slug") or ""),
             status=body.get("status", "draft"),
@@ -1276,7 +1297,10 @@ async def generate_agency_website(request: Request):
         "contact_phone": str(brief.get("contact_phone") or "").strip()[:32],
         "call_to_action": str(brief.get("call_to_action") or "").strip()[:80],
     }
-    project_id = str(body.get("project_id") or "").strip()
+    try:
+        project_id = _strict_agency_identifier(body.get("project_id"), "project_id")
+    except ValueError as exc:
+        return _refuse(str(exc), 400)
     name = str(body.get("name") or brief["business_name"]).strip()[:180]
     slug = str(body.get("slug") or "").strip()
     model = str(body.get("model") or "qwen2.5:3b").strip()[:100]
