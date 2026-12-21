@@ -1029,3 +1029,96 @@ def test_research_brief_and_discovery_report_require_research_run_type(client,ad
     })
     assert imported.status_code==409
     assert "research work runs" in imported.json()["error"]
+
+
+
+def test_research_work_runs_keep_observations_audits_and_reports_isolated(client,advanced_env):
+    service=client.post("/api/agency/services",json={
+        "name":"Scoped research","category":"Research","price_minor":10000,"currency":"USD"
+    })
+    assert service.status_code==200
+    service_id=service.json()["item"]["id"]
+
+    def assign(client_id,project_id):
+        response=client.post("/api/agency/client-services",json={
+            "client_id":client_id,"project_id":project_id,"service_id":service_id,
+        })
+        assert response.status_code==200
+        return response.json()["item"]["id"]
+
+    assignment_a=assign(advanced_env["client_id"],advanced_env["project_id"])
+    assignment_b=assign(advanced_env["client_id"],advanced_env["project_id"])
+    other_assignment=assign(advanced_env["other_client_id"],advanced_env["other_project_id"])
+
+    def create_run(client_id,project_id,assignment_id,title):
+        response=client.post("/api/agency/work-runs",json={
+            "client_id":client_id,"project_id":project_id,
+            "client_service_id":assignment_id,"run_type":"research","title":title,
+        })
+        assert response.status_code==200
+        return response.json()["run"]["id"]
+
+    run_a=create_run(advanced_env["client_id"],advanced_env["project_id"],assignment_a,"Research A")
+    run_b=create_run(advanced_env["client_id"],advanced_env["project_id"],assignment_b,"Research B")
+    other_run=create_run(advanced_env["other_client_id"],advanced_env["other_project_id"],other_assignment,"Other client research")
+    company_a=advanced_env["company_id"]
+    company_b=client.get("/api/agency/clients").json()["items"]
+    other_company=next(item["company_id"] for item in company_b if item["id"]==advanced_env["other_client_id"])
+
+    def add_evidence(company_id,run_id,token):
+        observation=client.post(f"/api/agency/leads/{company_id}/observations",json={
+            "fact_type":"service_detail","value_text":token,
+            "source_name":"isolated-test","evidence_url":"https://example.com/evidence",
+            "confidence":0.99,"work_run_id":run_id,
+        })
+        assert observation.status_code==200
+        audit=client.post(f"/api/agency/leads/{company_id}/audits",json={
+            "website":"https://"+("acme.example" if company_id==company_a else "other.example"),
+            "summary":token+" audit summary",
+            "findings":[{"category":"content","severity":"medium","title":token+" audit finding","detail":"Run-specific evidence"}],
+            "evidence":[{"url":"https://example.com/evidence","description":token}],
+            "work_run_id":run_id,
+        })
+        assert audit.status_code==200
+
+    add_evidence(company_a,run_a,"RUN_A_ONLY_FACT_91")
+    add_evidence(company_a,run_b,"RUN_B_ONLY_FACT_72")
+    add_evidence(other_company,other_run,"OTHER_CLIENT_ONLY_FACT_53")
+
+    def build(company_id,run_id):
+        response=client.post(f"/api/agency/leads/{company_id}/research?work_run_id={run_id}")
+        assert response.status_code==200, response.text
+        return response.json()
+
+    brief_a=build(company_a,run_a)
+    brief_b=build(company_a,run_b)
+    brief_other=build(other_company,other_run)
+    serialized_a=json.dumps(brief_a,ensure_ascii=False)
+    serialized_b=json.dumps(brief_b,ensure_ascii=False)
+    serialized_other=json.dumps(brief_other,ensure_ascii=False)
+    assert "RUN_A_ONLY_FACT_91" in serialized_a
+    assert "RUN_B_ONLY_FACT_72" not in serialized_a
+    assert "OTHER_CLIENT_ONLY_FACT_53" not in serialized_a
+    assert "RUN_B_ONLY_FACT_72" in serialized_b
+    assert "RUN_A_ONLY_FACT_91" not in serialized_b
+    assert "OTHER_CLIENT_ONLY_FACT_53" not in serialized_b
+    assert "OTHER_CLIENT_ONLY_FACT_53" in serialized_other
+    assert "RUN_A_ONLY_FACT_91" not in serialized_other
+    assert "RUN_B_ONLY_FACT_72" not in serialized_other
+
+    for run_id,brief in ((run_a,brief_a),(run_b,brief_b),(other_run,brief_other)):
+        artifacts=client.get(f"/api/agency/work-runs/{run_id}/artifacts")
+        assert artifacts.status_code==200
+        reports=[item for item in artifacts.json()["items"] if item["artifact_type"]=="research_report"]
+        assert len(reports)==1
+        assert reports[0]["content"]["research_brief_id"]==brief["brief_id"]
+
+    # A report cannot be read through a different client's company identity.
+    cross_client=client.get(f"/api/agency/leads/{company_a}/research?work_run_id={other_run}")
+    assert cross_client.status_code==400
+
+    # Research runs can only be completed after their own report artifact exists.
+    completed=client.patch(f"/api/agency/work-runs/{run_a}",json={"status":"completed"})
+    assert completed.status_code==200
+    closed_write=client.post(f"/api/agency/leads/{company_a}/research?work_run_id={run_a}")
+    assert closed_write.status_code==409
