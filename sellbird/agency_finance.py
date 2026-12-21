@@ -190,6 +190,11 @@ def _normalize_items(items):
 
 @router.get("/invoices")
 async def list_invoices(client_id: str = "", project_id: str = "", status: str = ""):
+    try:
+        client_id = _strict_id(client_id, "client_id") if client_id else ""
+        project_id = _strict_id(project_id, "project_id") if project_id else ""
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, 400)
     db = await _db()
     try:
         clauses, params = [], []
