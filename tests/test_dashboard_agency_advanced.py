@@ -681,12 +681,38 @@ def test_client_scoped_service_runs_and_artifacts_are_isolated(client,advanced_e
         )
         plain_item=await state.get_outbox_item(plain_id)
         valid=await state.validate_agency_outbox_item(plain_item)
+        connection=sqlite3.connect(advanced.DB)
+        try:
+            connection.execute(
+                """INSERT INTO agency_lead_decisions
+                   (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+                   VALUES('decision-revoked',?,'reject',5,'[]','rules-v2','9999-01-05T00:00:00',?)""",
+                (advanced_env["company_id"],first_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        revoked=await state.validate_agency_outbox_item(plain_item)
+        connection=sqlite3.connect(advanced.DB)
+        try:
+            connection.execute(
+                """INSERT INTO agency_lead_decisions
+                   (id,company_id,decision,score,reasons_json,rules_version,created_at,work_run_id)
+                   VALUES('decision-restored',?,'accept',75,'[]','rules-v2','9999-01-06T00:00:00',?)""",
+                (advanced_env["company_id"],first_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        refreshed=await state.validate_agency_outbox_item(plain_item)
         mismatched=await state.validate_agency_outbox_item({**plain_item,"subject":"Changed after approval"})
-        return attachment_verdict,valid,mismatched
-    attachment_verdict,valid,mismatched=asyncio.run(queue_and_validate())
+        return attachment_verdict,valid,revoked,refreshed,mismatched
+    attachment_verdict,valid,revoked,refreshed,mismatched=asyncio.run(queue_and_validate())
     assert attachment_verdict[0] is False
     assert "plain-text only" in attachment_verdict[1]
     assert valid==(True,"")
+    assert revoked[0] is False and "affirmative lead decision" in revoked[1]
+    assert refreshed==(True,"")
     assert mismatched[0] is False
 
 
