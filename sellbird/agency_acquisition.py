@@ -48,6 +48,17 @@ def _clean(value, limit=500):
     return str(value or "").strip()[:limit]
 
 
+def _strict_lead_text(value, field, limit):
+    """Reject overlong identity fields instead of truncating them into collisions."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    if len(value) > limit:
+        raise ValueError(f"{field} must be at most {limit} characters")
+    return value.strip()
+
+
 def _strict_work_run_id(value, *, required=False):
     """Validate run identity without coercion, trimming, or silent truncation."""
     if value is None or value == "":
@@ -695,17 +706,18 @@ async def import_global_leads(request: Request):
         for record in records:
             if not isinstance(record, dict):
                 raise ValueError("each lead must be an object")
-            name = _clean(record.get("name"), 180)
+            name = _strict_lead_text(record.get("name"), "company name", 180)
             if not name:
                 raise ValueError("each lead requires a company name")
-            domain = _domain(record.get("website") or record.get("domain"))
-            website = _clean(record.get("website"), 2048)
+            website = _strict_lead_text(record.get("website"), "website", 2048)
+            supplied_domain = _strict_lead_text(record.get("domain"), "domain", 2048)
+            domain = _domain(website or supplied_domain)
             if website and "://" not in website:
                 website = "https://" + website
-            location = _clean(record.get("location"), 180)
+            location = _strict_lead_text(record.get("location"), "location", 180)
             industry = _clean(record.get("industry"), 120)
             company_size = _clean(record.get("company_size") or record.get("size"), 80)
-            external_id = _clean(record.get("external_id"), 240)
+            external_id = _strict_lead_text(record.get("external_id"), "external_id", 240)
             record_source = _clean(record.get("source"), 80) or source or "manual_import"
             source_url = _http_url(record.get("source_url"))
 
