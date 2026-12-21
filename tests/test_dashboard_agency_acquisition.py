@@ -187,16 +187,15 @@ def test_import_uses_name_and_location_only_when_no_stronger_identity_exists(cli
     leads=client.get("/api/agency/leads?q=Independent%20Local%20Advisory").json()["items"]
     assert len(leads)==1
 
-def test_import_deduplicates_identityless_companies_when_location_is_missing(client):
+def test_import_rejects_ambiguous_identityless_companies_without_location(client):
     response=client.post("/api/agency/leads/import",json={"source":"dedup-test","leads":[
         {"name":"Unlocated Advisory Group"},
         {"name":"unlocated advisory group"},
     ]})
-    assert response.status_code==200
-    assert response.json()["added"]==1
-    assert response.json()["updated"]==1
+    assert response.status_code==400
+    assert "provide a domain" in response.json()["error"]
     leads=client.get("/api/agency/leads?q=Unlocated%20Advisory%20Group").json()["items"]
-    assert len(leads)==1
+    assert leads==[]
 
 
 def test_import_can_enrich_identityless_company_with_a_new_domain(client):
