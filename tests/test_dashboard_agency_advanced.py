@@ -937,3 +937,20 @@ def test_prospect_website_demo_is_scoped_to_exact_work_run(client,advanced_env,m
     finally:
         connection.close()
 
+def test_agency_list_filters_reject_overlong_ownership_identifiers(client, advanced_env):
+    client_id = advanced_env["client_id"]
+    project_id = advanced_env["project_id"]
+    oversized = "x" * 65
+
+    assert client.get("/api/agency/milestones?project_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/proposals?client_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/onboarding?client_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/contracts?client_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/client-services?client_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/client-services?client_id=" + client_id
+                      + "&project_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/work-runs?client_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/work-runs?client_id=" + client_id
+                      + "&project_id=" + oversized).status_code == 400
+    assert client.get("/api/agency/work-runs?client_id=" + client_id
+                      + "&client_service_id=" + oversized).status_code == 400
