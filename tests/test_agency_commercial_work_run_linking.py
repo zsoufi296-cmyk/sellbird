@@ -10,7 +10,7 @@ async def _db():
     await db.executescript("""
     CREATE TABLE agency_work_runs (
       id TEXT PRIMARY KEY, client_id TEXT, project_id TEXT,
-      client_service_id TEXT, service_id TEXT, status TEXT
+      client_service_id TEXT, service_id TEXT, run_type TEXT, status TEXT
     );
     CREATE TABLE agency_proposals (id TEXT PRIMARY KEY, client_id TEXT, project_id TEXT);
     CREATE TABLE agency_invoices (id TEXT PRIMARY KEY, client_id TEXT, project_id TEXT);
@@ -23,7 +23,7 @@ async def _db():
       UNIQUE(artifact_type, record_id)
     );
     INSERT INTO agency_work_runs VALUES
-      ('run-1','client-1','project-1','assignment-1','service-1','running');
+      ('run-1','client-1','project-1','assignment-1','service-1','delivery','running');
     INSERT INTO agency_proposals VALUES ('proposal-1','client-1','project-1');
     INSERT INTO agency_invoices VALUES ('invoice-1','client-1','project-1');
     INSERT INTO agency_contracts VALUES ('contract-1','client-1','project-1');
@@ -68,4 +68,18 @@ async def test_link_rejects_wrong_client_project_and_closed_run():
             db, work_run_id="run-1", client_id="client-1",
             project_id="project-1", artifact_type="proposal", record_id="proposal-1",
         )
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_commercial_records_reject_non_delivery_work_runs():
+    db = await _db()
+    await db.execute("UPDATE agency_work_runs SET run_type='research' WHERE id='run-1'")
+    with pytest.raises(ValueError, match="only be attached to delivery work runs"):
+        await link_commercial_record(
+            db, work_run_id="run-1", client_id="client-1",
+            project_id="project-1", artifact_type="invoice", record_id="invoice-1",
+        )
+    count = await (await db.execute("SELECT COUNT(*) FROM agency_run_artifacts")).fetchone()
+    assert count[0] == 0
     await db.close()
