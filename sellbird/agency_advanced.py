@@ -932,6 +932,8 @@ async def _create_research_report_for_completion(d, run):
      ORDER BY created_at DESC LIMIT 1""",
   (company_id,run["id"])
  )).fetchone()
+ if not observations and not audit:
+  raise ValueError("research run has no run-scoped observations or website audit evidence")
  brief=ResearchAgent.build_brief(
   dict(company),[dict(row) for row in observations],
   dict(audit) if audit else None,contact_count=0,
