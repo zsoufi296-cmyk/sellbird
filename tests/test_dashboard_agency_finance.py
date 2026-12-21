@@ -213,3 +213,18 @@ def test_invoice_rejects_proposal_from_another_project_of_same_client(client, fi
             )
     finally:
         connection.close()
+
+
+def test_invoice_rejects_overlong_ownership_identifiers(client, finance_env):
+    base = {
+        "client_id": finance_env["client_id"],
+        "project_id": finance_env["project_id"],
+        "title": "Strict ownership IDs",
+        "items": [{"description": "Work", "quantity": 1, "unit_price_minor": 100}],
+    }
+    assert client.post("/api/agency/invoices", json={
+        **base, "client_id": finance_env["client_id"] + "x" * 64,
+    }).status_code == 400
+    assert client.post("/api/agency/invoices", json={
+        **base, "project_id": finance_env["project_id"] + "x" * 64,
+    }).status_code == 400
