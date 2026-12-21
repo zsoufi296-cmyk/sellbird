@@ -19,6 +19,19 @@ router=APIRouter(prefix="/api/agency",tags=["agency-advanced"])
 def ident(): return uuid.uuid4().hex[:12]
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
 def clean(v,n=500): return str(v or "").strip()[:n]
+def strict_id(value, field, *, required=False):
+    """Validate opaque ownership IDs without trimming or truncating them."""
+    if value is None or value == "":
+        if required:
+            raise ValueError(f"{field} is required")
+        return ""
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a string of at most 64 characters")
+    if value != value.strip() or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ValueError(f"{field} contains invalid whitespace or characters")
+    return value
+
+
 def minor_units(value):
  try:
   amount=Decimal(str(value))
@@ -316,9 +329,10 @@ async def proposals(client_id:str=""):
  finally:await d.close()
 @router.post("/proposals")
 async def add_proposal(r:Request):
- x=await r.json(); c=clean(x.get("client_id"),64); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
+ x=await r.json(); title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper(); lines=x.get("items",[])
  if not c or not title or len(currency)!=3 or not currency.isascii() or not currency.isalpha() or not isinstance(lines,list) or not lines or len(lines)>100:return JSONResponse({"error":"client, title, currency and 1-100 items are required"},400)
  try:
+  c=strict_id(x.get("client_id"),"client_id",required=True)
   total=0; normalized=[]
   for line in lines:
    if not isinstance(line,dict):raise ValueError("each proposal line must be an object")
@@ -339,8 +353,7 @@ async def add_proposal(r:Request):
  d=await dbopen()
  try:
   if not await exists(d,"agency_clients",c):return JSONResponse({"error":"client not found"},404)
-  p=clean(x.get("project_id"),64)
-  if not p:return JSONResponse({"error":"project_id is required for every proposal"},400)
+  p=strict_id(x.get("project_id"),"project_id",required=True)
   project=await (await d.execute("SELECT id,client_id FROM agency_projects WHERE id=?",(p,))).fetchone()
   if not project:return JSONResponse({"error":"project not found"},404)
   if project["client_id"]!=c:return JSONResponse({"error":"project does not belong to this client"},400)
@@ -479,8 +492,8 @@ async def list_contracts(client_id:str=""):
 @router.post("/contracts")
 async def create_contract(r:Request):
  x=await r.json()
- c=clean(x.get("client_id"),64); p=clean(x.get("project_id"),64)
- proposal_id=clean(x.get("proposal_id"),64)
+ c=strict_id(x.get("client_id"),"client_id",required=True); p=strict_id(x.get("project_id"),"project_id",required=True)
+ proposal_id=strict_id(x.get("proposal_id"),"proposal_id")
  title=clean(x.get("title"),180); currency=clean(x.get("currency","USD"),3).upper()
  try: amount=minor_units(x.get("amount_minor",0))
  except ValueError as e: return JSONResponse({"error":str(e)},400)
@@ -565,8 +578,8 @@ async def list_client_services(client_id:str,project_id:str=""):
 
 @router.post("/client-services")
 async def assign_client_service(r:Request):
- x=await r.json(); client_id=clean(x.get("client_id"),64)
- project_id=clean(x.get("project_id"),64); service_id=clean(x.get("service_id"),64)
+ x=await r.json(); client_id=strict_id(x.get("client_id"),"client_id",required=True)
+ project_id=strict_id(x.get("project_id"),"project_id",required=True); service_id=strict_id(x.get("service_id"),"service_id",required=True)
  if not client_id or not project_id or not service_id:
   return JSONResponse({"error":"client_id, project_id and service_id are required"},400)
  d=await dbopen()
@@ -617,8 +630,8 @@ async def list_work_runs(client_id:str,project_id:str="",client_service_id:str="
 @router.post("/work-runs")
 async def create_work_run(r:Request):
  x=await r.json()
- client_id=clean(x.get("client_id"),64); project_id=clean(x.get("project_id"),64)
- assignment_id=clean(x.get("client_service_id"),64); run_type=clean(x.get("run_type","research"),24)
+ client_id=strict_id(x.get("client_id"),"client_id",required=True); project_id=strict_id(x.get("project_id"),"project_id",required=True)
+ assignment_id=strict_id(x.get("client_service_id"),"client_service_id",required=True); run_type=clean(x.get("run_type","research"),24)
  title=clean(x.get("title") or x.get("query"),180); query=clean(x.get("query"),4000)
  source_input=x.get("input",{})
  if not isinstance(source_input,dict) or len(json.dumps(source_input,ensure_ascii=False))>100000:
