@@ -73,6 +73,15 @@ def test_agency_client_api_create_list_and_update(client, client_env):
 def test_agency_client_api_rejects_invalid_and_missing_data(client):
     assert client.post("/api/agency/clients", json={}).status_code == 400
     assert client.post("/api/agency/clients", json={
+        "company_id": "x" * 65,
+    }).status_code == 400
+    assert client.post("/api/agency/clients", json={
+        "company_id": " " + client_env["company_id"],
+    }).status_code == 400
+    assert client.post("/api/agency/clients", json={
+        "company_id": client_env["company_id"] + "x" * 64,
+    }).status_code == 400
+    assert client.post("/api/agency/clients", json={
         "company_id": "not-a-company",
     }).status_code == 404
     assert client.get("/api/agency/clients?status=autopilot").status_code == 400
