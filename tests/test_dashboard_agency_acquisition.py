@@ -180,6 +180,9 @@ def test_import_rejects_preexisting_duplicate_domain_or_external_identity(client
     connection = sqlite3.connect(acquisition.DB)
     try:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(companies)")}
+        # Recreate a legacy/corrupt database state that predates the identity indexes.
+        connection.execute("DROP INDEX IF EXISTS uq_companies_domain")
+        connection.execute("DROP INDEX IF EXISTS uq_companies_external")
         connection.execute(
             "INSERT INTO companies(id,name,domain) VALUES(?,?,?)",
             ("duplicate-domain-row", "Duplicate Existing", "existing.example"),
