@@ -1,6 +1,7 @@
 """Atomic linking of commercial records to their exact agency work run."""
 import re
 import uuid
+from datetime import datetime, timezone
 
 import aiosqlite
 
@@ -30,9 +31,12 @@ async def link_commercial_record(db, *, work_run_id, client_id, project_id, arti
     if artifact_type not in {"proposal", "invoice", "contract"}:
         raise ValueError("unsupported commercial artifact type")
     table = {"proposal": "agency_proposals", "invoice": "agency_invoices", "contract": "agency_contracts"}[artifact_type]
-    row = await (await db.execute(
-        f"SELECT client_id,project_id FROM {table} WHERE id=?", (record_id,)
-    )).fetchone()
+    try:
+        row = await (await db.execute(
+            f"SELECT client_id,project_id FROM {table} WHERE id=?", (record_id,)
+        )).fetchone()
+    except aiosqlite.OperationalError as exc:
+        raise ValueError("commercial record storage is not initialized") from exc
     if not row or row["client_id"] != client_id or row["project_id"] != project_id:
         raise ValueError("commercial record ownership does not match the work run")
     artifact_id = uuid.uuid4().hex[:12]
@@ -41,10 +45,11 @@ async def link_commercial_record(db, *, work_run_id, client_id, project_id, arti
             """INSERT INTO agency_run_artifacts
             (id,run_id,client_id,project_id,client_service_id,service_id,
              artifact_type,artifact_key,record_id,content_json,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))""",
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (artifact_id, work_run_id, run["client_id"], run["project_id"],
              run["client_service_id"], run["service_id"], artifact_type,
-             "record:" + record_id, record_id, "{}")
+             "record:" + record_id, record_id, "{}",
+             datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
         )
     except aiosqlite.OperationalError as exc:
         raise ValueError("work-run artifact storage is not initialized") from exc
